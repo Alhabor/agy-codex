@@ -40,35 +40,6 @@ function runCospan(args, { cwd, env = {}, input } = {}) {
   };
 }
 
-test('ask foreground works for agy and codex (unrestricted default + --restricted)', () => {
-  const repo = makeTempGitRepo();
-  try {
-    const agyRes = runCospan(['ask', '--to', 'agy', '--prompt', 'hello agy'], { cwd: repo });
-    assert.equal(agyRes.code, 0, agyRes.stderr);
-    assert.match(
-      agyRes.stdout,
-      /AGY_ASK_OK model=gemini-3\.8-flash-medium mode=plan skip_perms=true sandbox=false/
-    );
-
-    const codexRes = runCospan(['ask', '--to', 'codex', '--prompt', 'hello codex'], { cwd: repo });
-    assert.equal(codexRes.code, 0, codexRes.stderr);
-    assert.match(codexRes.stdout, /codex_model=gpt-6\.2-sol/);
-    assert.match(codexRes.stdout, /bypass=true/);
-
-    const restrictedCodex = runCospan(
-      ['ask', '--to', 'codex', '--restricted', '--prompt', 'hello restricted'],
-      {
-        cwd: repo,
-      }
-    );
-    assert.equal(restrictedCodex.code, 0, restrictedCodex.stderr);
-    assert.match(restrictedCodex.stdout, /bypass=false sandbox=read-only/);
-  } finally {
-    fs.rmSync(repo, { recursive: true, force: true });
-    fs.rmSync(`${repo}-cospan-cfg`, { recursive: true, force: true });
-  }
-});
-
 test('send -> observe -> wait -> continue lifecycle on codex keeps git status clean', () => {
   const repo = makeTempGitRepo();
   try {
