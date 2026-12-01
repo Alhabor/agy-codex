@@ -321,6 +321,21 @@ test('dsh Cordis bundle registers cospan-* skills and native cospan_* tools', as
   assert.ok(registeredDshTools.some((t) => t.name === 'cospan_wait'));
 });
 
+function assertMcpModelDescriptionContract(description) {
+  assert.match(description, /verbatim/i);
+  assert.match(description, /never guess version numbers/i);
+  for (const shortcuts of Object.values(TARGET_MODEL_SHORTCUTS)) {
+    for (const shortcut of shortcuts) {
+      const escaped = shortcut.replaceAll('.', '\\.');
+      assert.match(
+        description,
+        new RegExp(`(^|[^a-z0-9._-])${escaped}([^a-z0-9._-]|$)`, 'i'),
+        `MCP model description must include active shortcut "${shortcut}"`
+      );
+    }
+  }
+}
+
 test('stdio MCP server handles initialize, tools/list, cospan_send, and cospan_wait', async () => {
   const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'cospan-mcp-repo-'));
   spawnSync('git', ['init', '-q'], { cwd: repo });
@@ -373,8 +388,7 @@ test('stdio MCP server handles initialize, tools/list, cospan_send, and cospan_w
     const list = await rpc('tools/list', {});
     const sendTool = list.result.tools.find((t) => t.name === 'cospan_send');
     assert.ok(sendTool);
-    assert.match(sendTool.inputSchema.properties.model.description, /verbatim/i);
-    assert.match(sendTool.inputSchema.properties.model.description, /never guess version numbers/i);
+    assertMcpModelDescriptionContract(sendTool.inputSchema.properties.model.description);
     const waitTool = list.result.tools.find((t) => t.name === 'cospan_wait');
     assert.ok(waitTool);
     assert.equal(waitTool.inputSchema.properties.ids.type, 'array');

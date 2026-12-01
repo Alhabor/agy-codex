@@ -80,12 +80,36 @@ Use the matching template in [`.github/ISSUE_TEMPLATE/`](.github/ISSUE_TEMPLATE/
    - Start with a plain-language **TL;DR** and a small **Before → After** CUJ example so a reviewer understands the user-visible impact in 10 seconds.
    - **Never narrate the diff** (no file-by-file summaries or internal function lists)—agents and reviewers inspect the git diff for implementation details; keep the PR body strictly to incremental value (intent, examples, non-obvious trade-offs/boundaries, linked issues, and verification).
    - Link related issues (`Fixes #N` / `Closes #N` / `Relates to #N`) and paste **actual observed verification results** (commands run, test pass/skip counts, and any manual/real-OS checks).
-6. **Apply GitHub labels (`--label`) on every PR and issue:** pick one **Type** label (`bug`, `feature`, `docs`, `chore`, or `tracking`) plus every affected **Area** label (`core`, `drivers`, `hosts`, `ADLC`)—for example, `bug,core` for a CLI runtime fix, `chore,docs,ADLC` for agent-automation or ADLC governance updates, or `chore` + all affected areas for a release PR.
+6. **Apply GitHub labels (`--label`) and assignees (`--assignee`) on every PR and issue:** pick one **Type** label (`bug`, `feature`, `docs`, `chore`, or `tracking`) plus every affected **Area** label (`core`, `drivers`, `hosts`, `ADLC`)—for example, `bug,core` for a CLI runtime fix, `chore,docs,ADLC` for agent-automation or ADLC governance updates, or `chore` + all affected areas for a release PR. For PR assignees, assign the contributor (`--assignee <contributor>`); when a maintainer pushes follow-up edits directly onto an external PR, assign **both** the contributor and the maintainer.
 7. Never commit local trajectory artifacts (`~/.cospan/`), `.env` files, or unrelated scratch directories.
 
 ---
 
-## 5. Release Checklist
+## 5. Model Update & Retire Checklist
+
+Classify every model change first so shortcuts, defaults, and compatibility stay coherent:
+
+- **Add**: upstream ships a new model family/tier → add shortcut, mapping, effort metadata (if new), and tests.
+- **Repoint**: same-line generational upgrade (e.g. `sol: gpt-6.1-sol → gpt-6.2-sol`) → keep the shortcut name stable and update its mapping (and defaults, if applicable).
+- **Retire**: upstream removes a model with no 1:1 replacement → remove the dead shortcut from advertised lists and built-in mappings so unknown aliases pass through verbatim to the upstream CLI's real error instead of synthesizing a retired ID.
+
+### Must Update Together (No Half-Migrated State)
+
+1. **Config & defaults (`src/config.mjs` + driver fallbacks):** Update `TARGET_MODEL_SHORTCUTS.<target>`, `BUILTIN_CONFIG.mappings.<target>`, and—whenever a retired model is currently a default—migrate `BUILTIN_CONFIG.defaults.<target>` (`model` / `askModel`) and any driver fallback literal (e.g. `pickDefaultAgyBase` in `src/drivers/agy-protocol.mjs`) **in the same PR**. Never leave bare `send` / `ask` pointing at a dead default.
+2. **Host surfaces & deterministic bundles:** Update `TARGET_DOCS.<target>.effortsNote` in `src/installer-templates.mjs` if effort support changed, update `MODEL_PARAM_DESC` in `src/mcp/tools.mjs` (keeping shortcuts still active on other harnesses), sync the shortcut tables in `README.md` / `README.zh-CN.md`, and run `node bin/cospan.mjs install` so `skills/<target>/SKILL.md` stays bit-for-bit synced.
+3. **Tests & upstream CLI verification:** Update pinned default assertions in `tests/drivers/` and `tests/runtime/`; for retired shortcuts, assert verbatim pass-through **with `--effort`** (proving neither dead remapping nor synthesized `-low`/`-medium` suffixes); when introducing a new versioned model prefix, keep the anti-leak regex in `tests/hosts/mcp-install.test.mjs` current; confirm `tests/hosts/mcp-install.test.mjs` verifies MCP shortcut coverage; verify live model IDs against the upstream CLI (e.g. `agy models`) and run `node bin/cospan.mjs doctor --check`.
+
+### Do Not Touch (Preserve Compatibility & History)
+
+1. **Explicit full-ID effort parsing:** Keep `EFFORT_FAMILIES` / `VERSIONED_EFFORT_FAMILY_RE` in `src/drivers/agy-protocol.mjs` intact so callers explicitly passing full model IDs (enterprise/older CLIs or custom configs) retain deterministic effort handling.
+2. **Same-named shortcuts on other harnesses:** Scope every removal strictly to `<target>` (e.g. dropping `flash` from `agy` must never remove `flash` from `dsh` in `src/config.mjs`, `skills/dsh/SKILL.md`, or `src/mcp/tools.mjs`).
+3. **User config overrides:** Never block user-defined `mappings.<target>.<alias>` entries in `~/.cospan/config.json` or workspace configs.
+4. **Historical release snapshots:** Never edit `docs/releases/v*.md` or `releases/assets/*` retroactively.
+5. **Offline determinism:** Do not add runtime network/CLI model probing to model resolution; keep all resolution offline and deterministic.
+
+---
+
+## 6. Release Checklist
 
 Follow this deterministic checklist when cutting a `vX.Y.Z` release (see [`docs/releases/README.md`](docs/releases/README.md) for header-image and upgrade-block conventions):
 

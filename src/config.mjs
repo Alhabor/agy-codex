@@ -4,7 +4,7 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 
 export const TARGET_MODEL_SHORTCUTS = {
-  agy: ['flash', 'neon', 'carbon', 'argon', 'hydrogen', 'opus', 'sonnet'],
+  agy: ['neon', 'carbon', 'hydrogen', 'opus', 'sonnet'],
   codex: ['sol', 'terra', 'astra', 'luna'],
   claude: ['sonnet', 'opus', 'haiku', 'fable'],
   dsh: ['flash', 'pro', 'v4.1-flash', 'v4-pro'],
@@ -15,8 +15,8 @@ export const BUILTIN_CONFIG = {
   updateCheck: true,
   defaults: {
     agy: {
-      model: 'gemini-3.8-flash-medium',
-      askModel: 'gemini-3.8-flash-medium',
+      model: 'gemini-4-hydrogen-medium',
+      askModel: 'gemini-4-hydrogen-medium',
       effort: 'medium',
     },
     codex: {
@@ -41,14 +41,10 @@ export const BUILTIN_CONFIG = {
   },
   mappings: {
     agy: {
-      'gemini-3.8-flash': 'gemini-3.8-flash-medium',
-      flash: 'gemini-3.8-flash-medium',
       'gemini-4-neon': 'gemini-4-neon-medium',
       neon: 'gemini-4-neon-medium',
       'gemini-4-carbon': 'gemini-4-carbon-medium',
       carbon: 'gemini-4-carbon-medium',
-      'gemini-4-argon': 'gemini-4-argon-medium',
-      argon: 'gemini-4-argon-medium',
       'gemini-4-hydrogen': 'gemini-4-hydrogen-medium',
       hydrogen: 'gemini-4-hydrogen-medium',
       'claude-opus-5-5': 'claude-opus-5-5-medium',

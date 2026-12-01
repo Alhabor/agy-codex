@@ -68,8 +68,8 @@ function formatFamilyWithEffort(family, effort, fallback) {
 }
 
 function pickDefaultAgyBase(defaults, kind) {
-  if (kind === 'ask') return defaults.askModel || defaults.model || 'gemini-3.8-flash-medium';
-  return defaults.model || defaults.sendModel || 'gemini-3.8-flash-medium';
+  if (kind === 'ask') return defaults.askModel || defaults.model || 'gemini-4-hydrogen-medium';
+  return defaults.model || defaults.sendModel || 'gemini-4-hydrogen-medium';
 }
 
 function resolveAgyFamilyAndEffort(mapped, effort, defaults) {

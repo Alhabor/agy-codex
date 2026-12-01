@@ -4,21 +4,22 @@ import { agyDriver, resolveAgyModel } from '../../src/drivers/agy.mjs';
 import { codexDriver, resolveCodexModelAndEffort } from '../../src/drivers/codex.mjs';
 import { BUILTIN_CONFIG } from '../../src/targets.mjs';
 
-test('agy model resolution: gemini-3.8-flash-medium default, mappings, and overrides', () => {
+test('agy model resolution: gemini-4-hydrogen-medium default, mappings, and overrides', () => {
   const emptyCfg = { defaults: {}, mappings: {} };
-  assert.equal(resolveAgyModel({ kind: 'send', config: emptyCfg }), 'gemini-3.8-flash-medium');
-  assert.equal(resolveAgyModel({ kind: 'ask', config: emptyCfg }), 'gemini-3.8-flash-medium');
+  assert.equal(resolveAgyModel({ kind: 'send', config: emptyCfg }), 'gemini-4-hydrogen-medium');
+  assert.equal(resolveAgyModel({ kind: 'ask', config: emptyCfg }), 'gemini-4-hydrogen-medium');
   assert.equal(
     resolveAgyModel({ kind: 'send', effort: 'high', config: emptyCfg }),
-    'gemini-3.8-flash-high'
+    'gemini-4-hydrogen-high'
   );
   assert.equal(
     resolveAgyModel({ kind: 'send', model: 'gemini-3.8-flash', config: emptyCfg }),
     'gemini-3.8-flash-medium'
   );
+  // flash/argon retired upstream: no longer aliased, passed through verbatim even with --effort
   assert.equal(
     resolveAgyModel({ kind: 'send', model: 'flash', effort: 'low', config: emptyCfg }),
-    'gemini-3.8-flash-low'
+    'flash'
   );
   assert.equal(
     resolveAgyModel({ kind: 'send', model: 'carbon', config: emptyCfg }),
@@ -26,7 +27,7 @@ test('agy model resolution: gemini-3.8-flash-medium default, mappings, and overr
   );
   assert.equal(
     resolveAgyModel({ kind: 'send', model: 'argon', effort: 'low', config: emptyCfg }),
-    'gemini-4-argon-low'
+    'argon'
   );
   assert.equal(
     resolveAgyModel({ kind: 'send', model: 'hydrogen', config: BUILTIN_CONFIG }),
@@ -94,7 +95,7 @@ test('agy model resolution: gemini-3.8-flash-medium default, mappings, and overr
     'gemini-4-hydrogen-low'
   );
 
-  // Custom non-family default model + --effort must NOT fall back to gemini-3.8-flash
+  // Custom non-family default model + --effort must NOT fall back to gemini-4-hydrogen
   const customEnterpriseCfg = {
     defaults: { agy: { model: 'custom-enterprise-model' } },
     mappings: {},
