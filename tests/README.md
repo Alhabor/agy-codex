@@ -19,7 +19,7 @@ Keep `tests/` root limited to `run.mjs` and this README. Append new regression c
 
 | Directory        | Owns                                                                                                                                     |
 | :--------------- | :--------------------------------------------------------------------------------------------------------------------------------------- |
-| `tests/drivers/` | Target harness drivers (`agy`, `codex`, `claude`, `dsh`), flag mapping, error propagation, model/effort resolution                       |
+| `tests/drivers/` | Target harness drivers (`agy`, `codex`, `claude`, `dsh`, `grok`), flag mapping, error propagation, model/effort resolution               |
 | `tests/hosts/`   | Host bundles & sidebars (`dsh/index.mjs`, `dsh/client.js`, Antigravity sidecar, `cospan-board.js` polling, installer, MCP, version sync) |
 | `tests/runtime/` | CLI commands, detached workers, job store, `wait` / `observe` / `cancel`, `repo-family`, `state-lock`                                    |
 | `tests/windows/` | Windows `.cmd` shim unwrapping, `windowsHide: true` invariants, Windows process/runtime behavior                                         |
@@ -28,10 +28,10 @@ Keep `tests/` root limited to `run.mjs` and this README. Append new regression c
 
 Reuse existing helpers and fakes before writing new harnesses:
 
-- [`tests/helpers/paths.mjs`](helpers/paths.mjs): canonical `ROOT_DIR`, `SRC_DIR`, `TESTS_DIR`, `COSPAN_BIN`, `MCP_SERVER`, and `FAKE_FILES` (`agy`, `codex`, `claude`, `dsh`).
+- [`tests/helpers/paths.mjs`](helpers/paths.mjs): canonical `ROOT_DIR`, `SRC_DIR`, `TESTS_DIR`, `COSPAN_BIN`, `MCP_SERVER`, and `FAKE_FILES` (`agy`, `codex`, `claude`, `dsh`, `grok`).
 - [`tests/helpers/sidebar.mjs`](helpers/sidebar.mjs): `withTempWorkspaces`, `withTempWorkspace`, `runCospanInHome`, and `loadDshClientModule` (`window.__ModuleLoader__` + minimal React stub).
 - [`tests/helpers/windows.mjs`](helpers/windows.mjs): `WIN_ONLY`, `rmTree`, `buildChildEnv`, `makeTempGitRepo`, `createCmdShimFixture`, `runCospan`, and `spawnTracked`.
-- [`tests/fakes/`](fakes/): deterministic fake target CLIs (`fake-{agy,codex,claude,dsh}.mjs`) mirroring real upstream flag/NDJSON contracts.
+- [`tests/fakes/`](fakes/): deterministic fake target CLIs (`fake-agy.mjs`, `fake-codex.mjs`, `fake-claude.mjs`, `fake-dsh.mjs`, `fake-grok.mjs`) mirroring real upstream flag/NDJSON contracts.
 
 ## 4. Verification Tiers, Cost & Blind Spots
 
@@ -46,6 +46,6 @@ Reuse existing helpers and fakes before writing new harnesses:
 
 ## 5. Repo-Specific Test Rules
 
-1. **Zero token burn & strict isolation:** Always point `COSPAN_HOME` and `COSPAN_CONFIG_DIR` to a temp directory and override `{AGY,CODEX,CLAUDE,DSH}_BIN` with `FAKE_FILES` so tests never touch `~/.cospan/` or call real CLIs.
+1. **Zero token burn & strict isolation:** Always point `COSPAN_HOME` and `COSPAN_CONFIG_DIR` to a temp directory and override `AGY_BIN`, `CODEX_BIN`, `CLAUDE_BIN`, `DSH_BIN`, and `GROK_BIN` with `FAKE_FILES` so tests never touch `~/.cospan/` or call real CLIs.
 2. **Release background handles before teardown:** Always `wait` or `cancel` spawned background jobs before calling `fs.rmSync(..., { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })` to avoid Windows `EPERM` flakes.
 3. **Mirror real upstream CLI flags:** Inspect the real binary's `--help` output first, update [`src/contract-check.mjs`](../src/contract-check.mjs), and reflect real flag asymmetries (e.g., `codex exec resume` rejecting `-C`/`-s`) in `tests/fakes/`.

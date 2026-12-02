@@ -15,7 +15,7 @@ export function cliCommandPrefix(cospanBin = COSPAN_BIN_PATH) {
   return `node ${shellQuote(cospanBin)}`;
 }
 
-export const MOUNTABLE_TARGET_IDS = ['agy', 'codex', 'claude', 'dsh'];
+export const MOUNTABLE_TARGET_IDS = ['agy', 'codex', 'claude', 'dsh', 'grok'];
 
 const TARGET_DOCS = {
   codex: {
@@ -58,7 +58,62 @@ const TARGET_DOCS = {
       'Delegate repository research, verification, second-opinion debugging, ' +
       'or implementation tasks to DeepSeek Harness CLI.',
   },
+  grok: {
+    title: 'xAI Grok Build (`grok`)',
+    defaultNote:
+      'defaults to `inherit` so `grok -p` uses your configured ' +
+      'Grok Build model without overriding `~/.grok`',
+    effortsNote: 'supported `--effort`: `low`, `medium`, `high`, `xhigh`, `max`',
+    strengths:
+      'Delegate repository research, fast code review, real-time web/X research and ' +
+      'verification, second-opinion debugging, or scoped implementation tasks to Grok Build CLI.',
+  },
 };
+
+function renderAgyTargetExtraSection(targetId) {
+  if (targetId === 'codex') {
+    return (
+      `\n## 4. Raster Image Generation & Editing (Explicit Opt-In)\n\n` +
+      `- **Only when the user explicitly asks to generate or edit an image via Codex / ` +
+      `\`cospan-codex\`** (never hijack generic image requests meant for the host's default ` +
+      `image tools): read \`references/draw.md\` (in this skill's directory) before ` +
+      `dispatching.\n` +
+      `- Covers built-in \`$imagegen\` (\`image_gen\` on ChatGPT subscription, no ` +
+      `\`OPENAI_API_KEY\`), \`--effort low\` writable dispatch, transparent alpha output, ` +
+      `and multi-turn visual edits via \`continue\`.\n`
+    );
+  }
+  if (targetId === 'grok') {
+    return (
+      `\n## 4. Real-Time Web & X Research (Native Capability)\n\n` +
+      `- Read \`references/live-search.md\` (in this skill's directory) before dispatching ` +
+      `live web/X research (\`web_search\`, \`web_fetch\`, \`open_page\`, ` +
+      `\`x_keyword_search\`, \`x_semantic_search\`, \`x_user_search\`, \`x_thread_fetch\`).\n`
+    );
+  }
+  return '';
+}
+
+function renderCodexTargetExtraSection(targetId) {
+  if (targetId === 'codex') {
+    return (
+      `\n## 3. Raster Image Generation & Editing (Non-Codex Hosts, Explicit Opt-In)\n\n` +
+      `- **Only when running in a non-Codex host (such as Claude Code or DeepSeek Harness) ` +
+      `and the user explicitly asks to generate or edit an image via Codex**: read ` +
+      `\`<skill-dir>/references/draw.md\` (\`references/draw.md\` in this skill's directory) ` +
+      `before dispatching. Inside Codex itself, use \`$imagegen\` directly instead of ` +
+      `delegating.\n`
+    );
+  }
+  if (targetId === 'grok') {
+    return (
+      `\n## 3. Real-Time Web & X Research (Native Capability)\n\n` +
+      `- Read \`<skill-dir>/references/live-search.md\` (\`references/live-search.md\` in this ` +
+      `skill's directory) before dispatching live web/X research.\n`
+    );
+  }
+  return '';
+}
 
 function formatTargetModelShortcuts(targetId) {
   return (TARGET_MODEL_SHORTCUTS[targetId] || []).map((s) => `\`${s}\``).join(', ');
@@ -180,17 +235,7 @@ export function renderAgyHostTargetSkill({ targetId, cospanBin, platform = proce
   const desc =
     `Point-to-point headless delegation to ${doc.title} via cospan. ` +
     `${doc.strengths} Model shortcuts include ${formatTargetModelShortcuts(targetId)}.${selfNote}`;
-  const drawSection =
-    targetId === 'codex'
-      ? `\n## 4. Raster Image Generation & Editing (Explicit Opt-In)\n\n` +
-        `- **Only when the user explicitly asks to generate or edit an image via Codex / ` +
-        `\`cospan-codex\`** (never hijack generic image requests meant for the host's default ` +
-        `image tools): read \`references/draw.md\` (in this skill's directory) before ` +
-        `dispatching.\n` +
-        `- Covers built-in \`$imagegen\` (\`image_gen\` on ChatGPT subscription, no ` +
-        `\`OPENAI_API_KEY\`), \`--effort low\` writable dispatch, transparent alpha output, ` +
-        `and multi-turn visual edits via \`continue\`.\n`
-      : '';
+  const extraSection = renderAgyTargetExtraSection(targetId);
   const continueNote = useInlineWait
     ? `(Run with \`WaitMsBeforeAsync: 500\` and end your turn; send only the delta instruction ` +
       `rather than restating the whole prior prompt.)\n`
@@ -226,7 +271,7 @@ export function renderAgyHostTargetSkill({ targetId, cospanBin, platform = proce
     `the delegation failure first.\n` +
     `  - When \`--readonly\` was used for a review, present the findings to the user before ` +
     `auto-applying controversial edits if they only asked for a review.\n` +
-    drawSection
+    extraSection
   );
 }
 
@@ -277,7 +322,7 @@ export function renderAgySidecarManifest({ sidecarServerPath = SIDECAR_SERVER_PA
     display_name: 'Cospan',
     description:
       'Live workspace delegation board for Cospan tasks across Antigravity, Codex, ' +
-      'Claude Code, and DeepSeek Harness.',
+      'Claude Code, DeepSeek Harness, and Grok Build.',
     has_web_ui: true,
     agent_permissions: {
       allows_user_interactions: false,
@@ -357,15 +402,7 @@ export function renderCodexHostTargetSkill({ targetId, cospanBin }) {
   const desc =
     `Point-to-point headless delegation to ${doc.title} via cospan ($cospan:${targetId}). ` +
     `${doc.strengths} Model shortcuts include ${formatTargetModelShortcuts(targetId)}.${selfNote}`;
-  const drawSection =
-    targetId === 'codex'
-      ? `\n## 3. Raster Image Generation & Editing (Non-Codex Hosts, Explicit Opt-In)\n\n` +
-        `- **Only when running in a non-Codex host (such as Claude Code or DeepSeek Harness) ` +
-        `and the user explicitly asks to generate or edit an image via Codex**: read ` +
-        `\`<skill-dir>/references/draw.md\` (\`references/draw.md\` in this skill's directory) ` +
-        `before dispatching. Inside Codex itself, use \`$imagegen\` directly instead of ` +
-        `delegating.\n`
-      : '';
+  const extraSection = renderCodexTargetExtraSection(targetId);
   return (
     `---\nname: ${targetId}\ndescription: ${desc}\n---\n\n` +
     `# $cospan:${targetId} — Delegate to ${doc.title}\n\n` +
@@ -386,7 +423,7 @@ export function renderCodexHostTargetSkill({ targetId, cospanBin }) {
     `Run unsandboxed in your workspace directory:\n` +
     `\`\`\`bash\n${cmd} send --to ${targetId} [--readonly] --prompt "<task>"\n` +
     `${cmd} wait <job-id...> --timeout 10m\n\`\`\`\n` +
-    drawSection
+    extraSection
   );
 }
 
@@ -407,5 +444,25 @@ export function renderCodexHostJobsSkill() {
     `- \`cospan_result\` — read the stored output of a finished \`job_id\`.\n` +
     `- \`cospan_cancel\` — cancel a running \`job_id\`.\n` +
     `- \`cospan_status\` — list recorded jobs for \`cwd\`.\n`
+  );
+}
+
+export function renderGrokSearchReference() {
+  return (
+    `# Real-Time Web & X Research via Grok Build\n\n` +
+    `Use the standard dispatch, wait, and continue flow in \`SKILL.md\` to leverage Grok Build's ` +
+    `built-in live search tools.\n\n` +
+    `- **Built-in web tools**: \`web_search\`, \`web_fetch\`, \`open_page\`, and ` +
+    `\`open_page_with_find\`.\n` +
+    `- **Built-in live X tools**: \`x_keyword_search\`, \`x_semantic_search\`, ` +
+    `\`x_user_search\`, and \`x_thread_fetch\`.\n` +
+    `- **Recommended flags**: Keep \`readonly\` enabled (\`--readonly\` / \`readonly: true\`); ` +
+    `omit \`model\` (\`inherit\`) or pass \`fast\` verbatim; use \`effort\` \`low\` for quick ` +
+    `lookups or \`high\` for deeper synthesis; follow up in the same thread via \`continue\`.\n` +
+    `- **Auth & network boundary**: Requires a signed-in \`grok\` CLI (\`grok login\`) with ` +
+    `network access. Never run interactive \`grok login\` from an agent turn.\n` +
+    `- **Citation discipline**: Ask for exact URLs, post/thread links, dates/timestamps, and ` +
+    `verbatim quotes; separate verified external facts from local \`file:line\` observations; ` +
+    `report offline, missing, or blocked lookups explicitly without guessing.\n`
   );
 }

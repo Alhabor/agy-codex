@@ -43,6 +43,7 @@ test('all plugin manifests share the exact PACKAGE_VERSION', () => {
     '.antigravity-plugin/plugin.json',
     '.claude-plugin/plugin.json',
     '.codex-plugin/plugin.json',
+    '.grok-plugin/plugin.json',
     'dsh/package.json',
   ];
   for (const rel of manifestPaths) {

@@ -1,0 +1,36 @@
+{
+  "name": "cospan",
+  "version": "0.1.3",
+  "description": "Unified orchestration across coding agents — connect Antigravity, OpenAI Codex, Claude Code, DeepSeek Harness, and Grok Build through one async delegation protocol.",
+  "author": {
+    "name": "Keli Wen",
+    "url": "https://github.com/keli-wen"
+  },
+  "homepage": "https://github.com/keli-wen/cospan",
+  "repository": "https://github.com/keli-wen/cospan",
+  "license": "MIT",
+  "keywords": [
+    "cospan",
+    "orchestration",
+    "multi-agent",
+    "coding-agent",
+    "subagents",
+    "code-review",
+    "mcp",
+    "mcp-server",
+    "agent-skills",
+    "antigravity",
+    "codex",
+    "claude-code",
+    "deepseek-harness",
+    "grok",
+    "grok-build",
+    "delegation"
+  ],
+  "mcpServers": {
+    "cospan": {
+      "command": "node",
+      "args": ["${GROK_PLUGIN_ROOT}/src/mcp/cospan-mcp.mjs"]
+    }
+  }
+}

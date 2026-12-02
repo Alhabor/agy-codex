@@ -1301,7 +1301,8 @@ body[data-ds-dark-theme] .cospan-board,
           emptySessionTitle: '当前会话暂无委派任务',
           emptySessionSub: '同工作区其他会话仍有委派记录。',
           emptyWorkspaceTitle: '当前工作区暂无委派任务',
-          emptyWorkspaceSub: '通过 cospan 向 agy / codex / claude / dsh 派发的任务会实时显示在这里。',
+          emptyWorkspaceSub:
+            '通过 cospan 向 agy / codex / claude / dsh / grok 派发的任务会实时显示在这里。',
           waitingSessionTitle: '等待打开会话',
           showWorkspaceBtn: (n) => `查看工作区全部 (${n})`,
           queryLabel: '提问',
@@ -1336,7 +1337,8 @@ body[data-ds-dark-theme] .cospan-board,
           emptySessionTitle: 'No tasks in this session',
           emptySessionSub: 'Tasks delegated from other sessions exist in this workspace.',
           emptyWorkspaceTitle: 'No delegated tasks yet',
-          emptyWorkspaceSub: 'Tasks dispatched via cospan to agy, codex, claude, and dsh appear here.',
+          emptyWorkspaceSub:
+            'Tasks dispatched via cospan to agy, codex, claude, dsh, and grok appear here.',
           waitingSessionTitle: 'Waiting for active session',
           showWorkspaceBtn: (n) => `Show workspace (${n})`,
           queryLabel: 'Query',
@@ -1510,6 +1512,49 @@ body[data-ds-dark-theme] .cospan-board,
           '<rect x="14" y="10" width="1" height="1"/><rect x="2" y="11" width="7" height="1"/>' +
           '<rect x="3" y="12" width="7" height="1"/><rect x="3" y="13" width="8" height="1"/>' +
           '<rect x="4" y="14" width="3" height="1"/><rect x="9" y="14" width="3" height="1"/></g></svg>',
+        grok:
+          '<svg width="16" height="16" viewBox="0 0 20 20" shape-rendering="crispEdges" aria-hidden="true">' +
+          '<g fill="#475569"><rect x="4" y="0" width="12" height="1"/><rect x="2" y="1" width="2" height="1"/>' +
+          '<rect x="16" y="1" width="2" height="1"/><rect x="1" y="2" width="1" height="2"/>' +
+          '<rect x="18" y="2" width="1" height="2"/><rect x="0" y="4" width="1" height="6"/>' +
+          '<rect x="19" y="4" width="1" height="6"/></g>' +
+          '<g fill="#334155"><rect x="4" y="1" width="12" height="1"/><rect x="0" y="10" width="1" height="6"/>' +
+          '<rect x="19" y="10" width="1" height="6"/><rect x="1" y="16" width="1" height="2"/>' +
+          '<rect x="18" y="16" width="1" height="2"/><rect x="2" y="18" width="2" height="1"/>' +
+          '<rect x="16" y="18" width="2" height="1"/><rect x="4" y="19" width="12" height="1"/></g>' +
+          '<g fill="#1E293B"><rect x="2" y="2" width="16" height="1"/><rect x="2" y="3" width="14" height="1"/>' +
+          '<rect x="17" y="3" width="1" height="1"/><rect x="1" y="4" width="7" height="1"/>' +
+          '<rect x="13" y="4" width="2" height="1"/><rect x="17" y="4" width="2" height="1"/>' +
+          '<rect x="1" y="5" width="5" height="1"/><rect x="12" y="5" width="2" height="1"/>' +
+          '<rect x="16" y="5" width="3" height="1"/><rect x="1" y="6" width="4" height="2"/>' +
+          '<rect x="8" y="6" width="5" height="1"/><rect x="7" y="7" width="5" height="1"/>' +
+          '<rect x="15" y="6" width="4" height="2"/><rect x="1" y="8" width="3" height="2"/>' +
+          '<rect x="6" y="8" width="5" height="1"/><rect x="13" y="8" width="1" height="1"/>' +
+          '<rect x="6" y="9" width="4" height="1"/><rect x="12" y="9" width="2" height="1"/>' +
+          '<rect x="16" y="8" width="3" height="2"/></g>' +
+          '<g fill="#0F172A"><rect x="1" y="10" width="3" height="2"/><rect x="6" y="10" width="3" height="1"/>' +
+          '<rect x="11" y="10" width="3" height="1"/><rect x="6" y="11" width="8" height="1"/>' +
+          '<rect x="16" y="10" width="3" height="2"/><rect x="1" y="12" width="4" height="2"/>' +
+          '<rect x="7" y="12" width="6" height="1"/><rect x="7" y="13" width="5" height="1"/>' +
+          '<rect x="15" y="12" width="4" height="2"/><rect x="1" y="14" width="3" height="1"/>' +
+          '<rect x="6" y="14" width="2" height="1"/><rect x="14" y="14" width="5" height="1"/>' +
+          '<rect x="1" y="15" width="2" height="1"/><rect x="5" y="15" width="2" height="1"/>' +
+          '<rect x="12" y="15" width="7" height="1"/><rect x="2" y="16" width="1" height="1"/>' +
+          '<rect x="4" y="16" width="14" height="1"/><rect x="2" y="17" width="16" height="1"/>' +
+          '<rect x="4" y="18" width="12" height="1"/></g>' +
+          '<g fill="#CBD5E1"><rect x="12" y="4" width="1" height="1"/><rect x="9" y="10" width="1" height="1"/>' +
+          '<rect x="7" y="15" width="1" height="1"/></g>' +
+          '<g fill="#FFFFFF"><rect x="16" y="3" width="1" height="1"/><rect x="8" y="4" width="4" height="1"/>' +
+          '<rect x="15" y="4" width="2" height="1"/><rect x="6" y="5" width="6" height="1"/>' +
+          '<rect x="14" y="5" width="2" height="1"/><rect x="5" y="6" width="3" height="1"/>' +
+          '<rect x="13" y="6" width="2" height="1"/><rect x="5" y="7" width="2" height="1"/>' +
+          '<rect x="12" y="7" width="3" height="1"/><rect x="4" y="8" width="2" height="4"/>' +
+          '<rect x="11" y="8" width="2" height="1"/><rect x="10" y="9" width="2" height="1"/>' +
+          '<rect x="10" y="10" width="1" height="1"/><rect x="14" y="8" width="2" height="4"/>' +
+          '<rect x="5" y="12" width="2" height="2"/><rect x="13" y="12" width="2" height="1"/>' +
+          '<rect x="12" y="13" width="3" height="1"/><rect x="4" y="14" width="2" height="1"/>' +
+          '<rect x="8" y="14" width="6" height="1"/><rect x="3" y="15" width="2" height="1"/>' +
+          '<rect x="8" y="15" width="4" height="1"/><rect x="3" y="16" width="1" height="1"/></g></svg>',
       };
 
       const QUERY_GLYPH_SVG = pixelRowsSvg(
@@ -1722,7 +1767,8 @@ body[data-ds-dark-theme] .cospan-board,
           .replace(/^gemini-/, '')
           .replace(/^deepseek-/, '')
           .replace(/^claude-/, '')
-          .replace(/^gpt-/, '');
+          .replace(/^gpt-/, '')
+          .replace(/^grok-/, '');
         if (effort && !compact.endsWith(`-${effort}`)) return `${compact} · ${effort}`;
         return compact;
       }
@@ -1749,7 +1795,9 @@ body[data-ds-dark-theme] .cospan-board,
               const candidate =
                 parsed.Path ||
                 parsed.path ||
+                parsed.file_path ||
                 parsed.filePath ||
+                parsed.target_file ||
                 parsed.CommandLine ||
                 parsed.command ||
                 parsed.query ||
@@ -3063,7 +3111,7 @@ body[data-ds-dark-theme] .cospan-board,
             type: 'button',
             className: 'cospan-dsh-header-btn cospan-mono',
             onClick,
-            title: 'Cospan · Cross-harness task delegation (agy, codex, claude, dsh)',
+            title: 'Cospan · Cross-harness task delegation (agy, codex, claude, dsh, grok)',
           },
           h(CospanEmblem, { size: 15 }),
           h('span', null, 'cospan')
@@ -3247,7 +3295,7 @@ body[data-ds-dark-theme] .cospan-board,
                 id: 'cospan',
                 order: 26,
                 title: () => 'cospan',
-                description: () => 'Cross-harness delegation · agy, codex, claude & dsh',
+                description: () => 'Cross-harness delegation · agy, codex, claude, dsh & grok',
                 icon: CospanEmblem,
               },
             ],
