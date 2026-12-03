@@ -741,6 +741,15 @@ body[data-ds-dark-theme] .cospan-board,
   text-overflow: ellipsis;
 }
 
+.cospan-pill.is-flow {
+  border-color: transparent;
+  background: var(--cospan-orange-tint);
+  color: var(--cospan-orange);
+  max-width: 110px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .cospan-task-query-preview {
   height: 17px;
   line-height: 17px;

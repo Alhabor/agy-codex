@@ -33,7 +33,7 @@ function resolvePackageVersion() {
     const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8'));
     if (typeof pkg?.version === 'string' && pkg.version.trim()) return pkg.version.trim();
   } catch {}
-  return '0.1.4';
+  return '0.2.0';
 }
 
 const COSPAN_BIN = resolveCospanBin();
@@ -83,7 +83,8 @@ const RPC_METHODS = {
       serverInfo: { name: 'cospan', version: COSPAN_VERSION },
       instructions:
         'Use cospan_send + cospan_wait (always passing your workspace `cwd`) to delegate tasks ' +
-        'to external headless harnesses (`agy`, `codex`, `claude`, `dsh`, `grok`) and collect ' +
+        'to external headless harnesses (`agy`, `codex`, `claude`, `dsh`, `grok`), or ' +
+        'cospan_flow + cospan_wait to run programmable cross-harness workflows, and collect ' +
         'results cleanly without polling.',
     };
   },

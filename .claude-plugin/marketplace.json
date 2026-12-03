@@ -4,14 +4,16 @@
     "name": "Keli Wen",
     "url": "https://github.com/keli-wen"
   },
-  "description": "Unified orchestration across coding agents — connect Antigravity, OpenAI Codex, Claude Code, DeepSeek Harness, and Grok Build through one async delegation protocol.",
+  "description": "Unified orchestration across coding agents — connect Antigravity, OpenAI Codex, Claude Code, DeepSeek Harness, and Grok Build via async delegation and programmable cross-harness workflows (cospan-flow).",
   "plugins": [
     {
       "name": "cospan",
       "source": "./",
-      "description": "Point-to-point cross-harness async delegation adapter connecting Antigravity (agy), OpenAI Codex (codex), Claude Code (claude), DeepSeek Harness (dsh), and Grok Build (grok).",
+      "description": "Cross-harness async delegation and programmable workflows (cospan-flow) connecting Antigravity (agy), OpenAI Codex (codex), Claude Code (claude), DeepSeek Harness (dsh), and Grok Build (grok).",
       "tags": [
         "cospan",
+        "cospan-flow",
+        "workflows",
         "orchestration",
         "multi-agent",
         "coding-agent",
