@@ -3,9 +3,9 @@
 <p align="center"><a href="README.md">English</a> | <a href="README.zh-CN.md">简体中文</a></p>
 
 <p align="center">
-  <a href="https://antigravity.google/product/antigravity-cli"><img src="assets/badges/antigravity-plugin.svg" height="20" alt="Antigravity: plugin"></a> <a href="https://developers.openai.com/codex/"><img src="assets/badges/codex-plugin.svg" height="20" alt="Codex: plugin"></a><br>
-  <a href="https://claude.com/claude-code"><img src="assets/badges/claude-code-plugin.svg" height="20" alt="Claude Code: plugin"></a> <a href="#安装"><img src="assets/badges/dsh-plugin.svg" height="20" alt="DeepSeek Harness: plugin"></a><br>
-  <a href="#安装"><img src="assets/badges/grok-plugin.svg" height="20" alt="Grok Build: plugin"></a> <a href="LICENSE"><img src="assets/badges/license-mit.svg" height="20" alt="license: MIT"></a>
+  <a href="https://antigravity.google/product/antigravity-cli"><img src="assets/badges/antigravity-plugin.svg" height="20" alt="Antigravity: plugin"></a> <a href="https://developers.openai.com/codex/"><img src="assets/badges/codex-plugin.svg" height="20" alt="Codex: plugin"></a> <a href="#安装"><img src="assets/badges/dsh-plugin.svg" height="20" alt="DeepSeek Harness: plugin"></a><br>
+  <a href="https://claude.com/claude-code"><img src="assets/badges/claude-code-plugin.svg" height="20" alt="Claude Code: plugin"></a> <a href="#安装"><img src="assets/badges/grok-plugin.svg" height="20" alt="Grok Build: plugin"></a><br>
+  <a href="#cospan-flow"><img src="assets/badges/cospan-flow.svg" height="20" alt="cospan-flow: workflow"></a> <a href="LICENSE"><img src="assets/badges/license-mit.svg" height="20" alt="license: MIT"></a>
 </p>
 
 **跨 Coding Agent 的统一后台协作。**
@@ -89,13 +89,68 @@ https://github.com/user-attachments/assets/43384bfd-ca36-4d6b-9074-84ca5257cc20
 
 ## <img src="assets/icons/cospan-flow.svg" width="22" height="22" alt=""> cospan-flow 工作流
 
-不同于锁死在单一客户端或私有 DSL 里的封闭工作流，`cospan-flow` 不绑定任何单一宿主：在 `.cospan/flows/<name>/flow.mjs`（或全局 `~/.cospan/flows/`，纯 `.mjs` 零运行时依赖，同目录 `.md` 提示词可直接 `import`）写一次，就能从任意客户端发起，用 `cospan/flow` 的四个原语（`agent`、`synthesize`、`orchestrate`、`refine`）跨任意客户端自由混编：
+各家客户端内置的工作流一般只能调自家模型；`cospan-flow` 不绑定特定宿主或私有 DSL，在 `.cospan/flows/<name>/flow.mjs`（或全局 `~/.cospan/flows/`，纯 `.mjs` 零运行时依赖，同目录 `.md` 可直接 `import`）写好后，就能从任意客户端发起。`cospan/flow` 提供的四个原语直接对应 [_Building Effective Agents_](https://www.anthropic.com/research/building-effective-agents) 里的几类基础工作流模式：
+
+| 原语                            | 说明                                                                                                                                                                                                                                                                                                   |
+| :------------------------------ | :----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **`agent(spec, opts)`**         | **Prompt Chaining / Routing / Sectioning**：声明无状态的 `Model × Harness` 单元（支持 `effort`、`readonly`、JSON `schema` 校验重试与 `{ cwd }`）。`.run()` 返回可续接的 `Session`（含 `.continue()`、`.touches()`、`.diff`），直接配合 JS 原生 `await`、`if`、`Promise.all` 串联、分支或并行拆分任务。 |
+| **`synthesize(prompt, opts)`**  | **Parallelization (Voting)**：让多个 `agents` 在 `readonly` 下各自独立分析同一问题、互不锚定，再由 `synthesizer` 汇总共识与取舍。                                                                                                                                                                      |
+| **`orchestrate(prompt, opts)`** | **Orchestrator-Workers**：由 `lead` 在运行时按需拆解复杂任务，从 `workers` 名册动态并发派发 `0..N` 个子任务，执行完返回 `lead` 自身可继续追问的 `Session`。                                                                                                                                            |
+| **`refine(session, opts)`**     | **Evaluator-Optimizer**：由 `evaluator`（独立评审模型或 JS 校验函数）基于轻量 L0 Git 变更清单做审查，未通过时通过 `.continue()` 把修改意见带回原 `session` 迭代修复，直到 `pass` 或遇到真正的 P0 `blocked` 停下。                                                                                      |
 
 > `/cospan-flow` _“运行 `dev` 修复重试锁边界问题（#20）。”_
 
 ![cospan-flow 动态演示：在桌面编程应用内敲入 /cospan-flow 后台独立派发 dev/flow.mjs，逐行驱动 Gemini 4 Neon (high) 开发与 GPT-6.2-Sol (high) 双轮评审闭环，并按真实时长比例生成泳道追踪与瓶颈画像](assets/cuj-cospan-flow.svg)
 
 宿主会在后台独立进程跑完整个流程（也可以直接让 AI 帮你写好工作流脚本），不占主对话上下文，跑完自动附带阶段耗时与瓶颈画像（支持通过 `trace.upsertIn(prBody)` 将 Mermaid 执行图直接写入 PR 描述）。本仓库自用的并行审查与精简示例见 [`.cospan/flows/review/flow.mjs`](.cospan/flows/review/flow.mjs)。
+
+<details>
+<summary>完整示例：串起全部 4 个原语的端到端开发工作流（<code>.cospan/flows/ship/flow.mjs</code>）</summary>
+
+```js
+import { agent, synthesize, orchestrate, refine } from 'cospan/flow';
+import specPrompt from './spec.md'; // 同目录 .md/.txt 提示词可直接按 UTF-8 字符串 import
+
+const architect = agent('agy/gemini-4-carbon', { effort: 'high', readonly: true });
+const secAuditor = agent('codex/gpt-6.2-sol', { effort: 'high', readonly: true });
+const techLead = agent('agy/gemini-4-neon', { effort: 'high' });
+const moduleCoder = agent('agy/gemini-4-hydrogen', {
+  effort: 'high',
+  description: 'Implement scoped module edits and unit tests.',
+});
+
+export default async ({ prompt: taskPrompt }) => {
+  // 1. Parallelization (Voting)：跨模型独立分析 -> 汇总统一设计方案
+  const plan = await synthesize(`${specPrompt}\n\n${taskPrompt}`, {
+    agents: [architect, secAuditor],
+    synthesizer: architect,
+    stage: 'plan',
+  });
+
+  // 2. Orchestrator-Workers：lead 运行时动态拆单派发 -> 返回可续接的 Session
+  let leadSession = await orchestrate(plan.text, {
+    lead: techLead,
+    workers: { coder: moduleCoder, explorer: architect },
+    stage: 'implement',
+  });
+
+  // 3. Evaluator-Optimizer：基于轻量 L0 Git 清单做审查并打回原会话迭代修复
+  leadSession = await refine(leadSession, {
+    evaluator: secAuditor,
+    criteria: 'Follow REVIEW.md. Flag real bugs and race conditions only.',
+    maxRounds: 2,
+    stage: 'review',
+  });
+  if (leadSession.blocked) return leadSession; // 仅在真正 P0 阻塞时提前停下
+
+  // 4. Prompt Chaining：在同一会话里跑完验证门禁并输出总结
+  return await leadSession.continue('Run full test gates and summarize the changes.', {
+    stage: 'verify',
+  });
+};
+```
+
+</details>
 
 ## 安装
 

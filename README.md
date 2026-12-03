@@ -3,9 +3,9 @@
 <p align="center"><a href="README.md">English</a> | <a href="README.zh-CN.md">Simplified Chinese</a></p>
 
 <p align="center">
-  <a href="https://antigravity.google/product/antigravity-cli"><img src="assets/badges/antigravity-plugin.svg" height="20" alt="Antigravity: plugin"></a> <a href="https://developers.openai.com/codex/"><img src="assets/badges/codex-plugin.svg" height="20" alt="Codex: plugin"></a><br>
-  <a href="https://claude.com/claude-code"><img src="assets/badges/claude-code-plugin.svg" height="20" alt="Claude Code: plugin"></a> <a href="#install"><img src="assets/badges/dsh-plugin.svg" height="20" alt="DeepSeek Harness: plugin"></a><br>
-  <a href="#install"><img src="assets/badges/grok-plugin.svg" height="20" alt="Grok Build: plugin"></a> <a href="LICENSE"><img src="assets/badges/license-mit.svg" height="20" alt="license: MIT"></a>
+  <a href="https://antigravity.google/product/antigravity-cli"><img src="assets/badges/antigravity-plugin.svg" height="20" alt="Antigravity: plugin"></a> <a href="https://developers.openai.com/codex/"><img src="assets/badges/codex-plugin.svg" height="20" alt="Codex: plugin"></a> <a href="#install"><img src="assets/badges/dsh-plugin.svg" height="20" alt="DeepSeek Harness: plugin"></a><br>
+  <a href="https://claude.com/claude-code"><img src="assets/badges/claude-code-plugin.svg" height="20" alt="Claude Code: plugin"></a> <a href="#install"><img src="assets/badges/grok-plugin.svg" height="20" alt="Grok Build: plugin"></a><br>
+  <a href="#cospan-flow"><img src="assets/badges/cospan-flow.svg" height="20" alt="cospan-flow: workflow"></a> <a href="LICENSE"><img src="assets/badges/license-mit.svg" height="20" alt="license: MIT"></a>
 </p>
 
 **Unified orchestration across coding agents.**
@@ -89,13 +89,68 @@ Installing on **Antigravity (`agy`)** or **DeepSeek Harness (`dsh`)** adds the u
 
 ## <img src="assets/icons/cospan-flow.svg" width="22" height="22" alt=""> cospan-flow
 
-Unlike vendor-locked workflows tied to a single coding app or proprietary DSL, `cospan-flow` is an open, cross-harness workflow layer: write a routine once in `.cospan/flows/<name>/flow.mjs` (or `~/.cospan/flows/`, plain `.mjs` with colocated `.md` prompts and zero runtime dependencies), trigger it from any host, and orchestrate across any `Model × Harness` using four primitives from `cospan/flow`—`agent`, `synthesize`, `orchestrate`, and `refine`:
+Unlike vendor-locked workflows tied to a single coding app or proprietary DSL, `cospan-flow` is an open, cross-harness workflow layer: write a routine once in `.cospan/flows/<name>/flow.mjs` (or `~/.cospan/flows/`, plain `.mjs` with native `.md` prompt imports and zero runtime dependencies), trigger it from any host, and compose across any `Model × Harness` using four primitives mapped to foundational [effective agent workflow patterns](https://www.anthropic.com/research/building-effective-agents):
+
+| Primitive                       | What it does                                                                                                                                                                                                                                                                   |
+| :------------------------------ | :----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **`agent(spec, opts)`**         | **Prompt chaining, routing & sectioning** — stateless `Model × Harness` unit (`effort`, `readonly`, JSON `schema` self-repair, `{ cwd }`). `.run()` returns a resumable `Session` (`.continue()`, `.touches()`, `.diff`) composed with plain `await`, `if`, and `Promise.all`. |
+| **`synthesize(prompt, opts)`**  | **Parallelization (voting)** — runs diverse `agents` independently in parallel (`readonly`) without anchoring each other, then merges consensus and trade-offs via `synthesizer`.                                                                                              |
+| **`orchestrate(prompt, opts)`** | **Orchestrator-workers** — a central `lead` dynamically breaks down open-ended tasks at runtime, delegates `0..N` parallel subtasks across `workers`, and returns `lead`'s resumable `Session`.                                                                                |
+| **`refine(session, opts)`**     | **Evaluator-optimizer** — iterative loop where `evaluator` (agent or JS fn) audits L0 git manifests and feeds rework back into the generator's `session` via `.continue()` until `pass` or P0 `blocked`.                                                                       |
 
 > `/cospan-flow` _"Run `dev` to fix retry lock bounds (#20)."_
 
 ![Animated cospan-flow demo: launch dev/flow.mjs detached from your coding app across Gemini 4 Neon (high) and GPT-6.2-Sol (high), rendering a proportional swimlane trace and stage bottleneck profile](assets/cuj-cospan-flow.svg)
 
 Your host agent runs the workflow detached out-of-process (or can author a new flow for you), keeps your context window clean, and profiles stage bottlenecks automatically (with optional PR-ready Mermaid traces via `trace.upsertIn(prBody)`). See [`.cospan/flows/review/flow.mjs`](.cospan/flows/review/flow.mjs) for this repo's live parallel review + simplify flow.
+
+<details>
+<summary>Full example: end-to-end feature workflow composing all 4 primitives (<code>.cospan/flows/ship/flow.mjs</code>)</summary>
+
+```js
+import { agent, synthesize, orchestrate, refine } from 'cospan/flow';
+import specPrompt from './spec.md'; // colocated .md/.txt files import directly as UTF-8 strings
+
+const architect = agent('agy/gemini-4-carbon', { effort: 'high', readonly: true });
+const secAuditor = agent('codex/gpt-6.2-sol', { effort: 'high', readonly: true });
+const techLead = agent('agy/gemini-4-neon', { effort: 'high' });
+const moduleCoder = agent('agy/gemini-4-hydrogen', {
+  effort: 'high',
+  description: 'Implement scoped module edits and unit tests.',
+});
+
+export default async ({ prompt: taskPrompt }) => {
+  // 1. Parallelization (voting): unanchored multi-model analysis -> unified plan
+  const plan = await synthesize(`${specPrompt}\n\n${taskPrompt}`, {
+    agents: [architect, secAuditor],
+    synthesizer: architect,
+    stage: 'plan',
+  });
+
+  // 2. Orchestrator-workers: central lead dynamically delegates to workers -> resumable Session
+  let leadSession = await orchestrate(plan.text, {
+    lead: techLead,
+    workers: { coder: moduleCoder, explorer: architect },
+    stage: 'implement',
+  });
+
+  // 3. Evaluator-optimizer: iterative audit & rework over compact L0 git manifests
+  leadSession = await refine(leadSession, {
+    evaluator: secAuditor,
+    criteria: 'Follow REVIEW.md. Flag real bugs and race conditions only.',
+    maxRounds: 2,
+    stage: 'review',
+  });
+  if (leadSession.blocked) return leadSession; // halt only on true P0 blockers
+
+  // 4. Prompt chaining: resume the same lead session to run gates & summarize
+  return await leadSession.continue('Run full test gates and summarize the changes.', {
+    stage: 'verify',
+  });
+};
+```
+
+</details>
 
 ## Install
 
