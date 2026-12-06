@@ -44,10 +44,10 @@ Invoke `/cospan-<harness>` (or `/cospan:<harness>` in Claude Code, `$cospan:<har
 
 ### Unified live sidebar (`agy` & `dsh`)
 
-Installing on **Antigravity (`agy`)** or **DeepSeek Harness (`dsh`)** adds the unified Cospan sidebar panel—tracking live background runs across all five harnesses, inspecting Q&A outputs, and aggregating sibling Git worktrees (`wt:*`) in one view ([Install ↓](#install)):
+Installing on **Antigravity (`agy`)** or **DeepSeek Harness (`dsh`)** adds the unified Cospan sidebar panel—tracking live background runs across all five harnesses, drilling into `cospan-flow` stage topologies and `refine` loops, aggregating sibling Git worktrees (`wt:*`), and deleting finished history records in one view ([Install ↓](#install)):
 
 <p align="center">
-  <img src="assets/sidebar-extension.png" width="420" alt="Unified Cospan sidebar panel inside Antigravity (agy) and DeepSeek Harness (dsh) tracking Codex, Claude Code, Antigravity worktree, and DeepSeek Harness tasks">
+  <img src="assets/sidebar-extension.png" width="780" alt="Unified Cospan sidebar panel inside Antigravity (agy) and DeepSeek Harness (dsh): unified Tasks list on the left and live cospan-flow stage topology with refine loops on the right">
 </p>
 
 ### Cross-ecosystem workflows
@@ -100,9 +100,9 @@ Unlike vendor-locked workflows tied to a single coding app or proprietary DSL, `
 | **`orchestrate(prompt, opts)`** | **Orchestrator-workers** — a central `lead` dynamically breaks down open-ended tasks at runtime, delegates `0..N` parallel subtasks across `workers`, and returns `lead`'s resumable `Session`.                                                                                |
 | **`refine(session, opts)`**     | **Evaluator-optimizer** — iterative loop where `evaluator` (agent or JS fn) audits L0 git manifests and feeds rework back into the generator's `session` via `.continue()` until `pass` or P0 `blocked`.                                                                       |
 
-> `/cospan-flow` _"Run `dev` to fix retry lock bounds (#20)."_
+> `/cospan-flow` _"Run `ship` to fix retry lock bounds (#20)."_
 
-![Animated cospan-flow demo: launch dev/flow.mjs detached from your coding app across Gemini 4 Neon (high) and GPT-6.2-Sol (high), rendering a proportional swimlane trace and stage bottleneck profile](assets/cuj-cospan-flow.svg)
+![Animated cospan-flow demo: run .cospan/flows/ship/flow.mjs using orchestrate() and refine() across all 5 harnesses (Claude, Antigravity, DeepSeek, Grok, Codex) with a live stage flow profile on the left and a real-time sidebar flow tree on the right](assets/cuj-cospan-flow.svg)
 
 Your host agent runs the workflow detached out-of-process (or can author a new flow for you), keeps your context window clean, and profiles stage bottlenecks automatically (with optional PR-ready Mermaid traces via `trace.upsertIn(prBody)`). See this repo's two live workflows: [`.cospan/flows/review/flow.mjs`](.cospan/flows/review/flow.mjs) (read-only parallel review + simplify) and [`.cospan/flows/dev/flow.mjs`](.cospan/flows/dev/flow.mjs) (end-to-end dev using native `refine()` review -> simplify loops).
 

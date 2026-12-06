@@ -44,10 +44,10 @@ https://github.com/user-attachments/assets/43384bfd-ca36-4d6b-9074-84ca5257cc20
 
 ### 统一任务侧边栏（`agy` 和 `dsh`）
 
-装在 **Antigravity (`agy`)** 或 **DeepSeek Harness (`dsh`)** 里时，还会多出一个统一的 Cospan 侧边栏——五家的后台任务走到哪一步、你问了什么、对方答了什么都能点开看，同一个仓库下不同 Git worktree（`wt:*`）的任务也会自动归到一起（[安装方式 ↓](#安装)）：
+装在 **Antigravity (`agy`)** 或 **DeepSeek Harness (`dsh`)** 里时，还会多出一个统一的 Cospan 侧边栏——五家的后台任务走到哪一步、点进 `cospan-flow` 查看阶段拓扑与 `refine` 迭代轮次、看问答详情、按需清理历史记录，以及同一个仓库下不同 Git worktree（`wt:*`）的任务都会自动归到一起（[安装方式 ↓](#安装)）：
 
 <p align="center">
-  <img src="assets/sidebar-extension.png" width="420" alt="Antigravity (agy) 与 DeepSeek Harness (dsh) 中的 Cospan 统一侧边栏面板截图，展示 Codex、Claude Code、Antigravity worktree 与 DeepSeek Harness 并行任务">
+  <img src="assets/sidebar-extension.png" width="780" alt="Antigravity (agy) 与 DeepSeek Harness (dsh) 中的 Cospan 统一侧边栏面板截图：左侧为五家任务的统一列表，右侧为 cospan-flow 实时阶段拓扑与 refine 轮次详情页">
 </p>
 
 ### 跨工具配合的几个常见场景
@@ -100,9 +100,9 @@ https://github.com/user-attachments/assets/43384bfd-ca36-4d6b-9074-84ca5257cc20
 | **`orchestrate(prompt, opts)`** | **Orchestrator-Workers**：由 `lead` 在运行时按需拆解复杂任务，从 `workers` 名册动态并发派发 `0..N` 个子任务，执行完返回 `lead` 自身可继续追问的 `Session`。                                                                                                                                            |
 | **`refine(session, opts)`**     | **Evaluator-Optimizer**：由 `evaluator`（独立评审模型或 JS 校验函数）基于轻量 L0 Git 变更清单做审查，未通过时通过 `.continue()` 把修改意见带回原 `session` 迭代修复，直到 `pass` 或遇到真正的 P0 `blocked` 停下。                                                                                      |
 
-> `/cospan-flow` _“运行 `dev` 修复重试锁边界问题（#20）。”_
+> `/cospan-flow` _“运行 `ship` 修复重试锁边界问题（#20）。”_
 
-![cospan-flow 动态演示：在桌面编程应用内敲入 /cospan-flow 后台独立派发 dev/flow.mjs，逐行驱动 Gemini 4 Neon (high) 开发与 GPT-6.2-Sol (high) 双轮评审闭环，并按真实时长比例生成泳道追踪与瓶颈画像](assets/cuj-cospan-flow.svg)
+![cospan-flow 动态演示：运行 .cospan/flows/ship/flow.mjs，以 orchestrate() 与 refine() 编排全部 5 个 Harness（Claude、Antigravity、DeepSeek、Grok、Codex），左侧同步展示代码与阶段 Flow Profile，右侧实时呈现 Sidebar Flow 拓扑树](assets/cuj-cospan-flow.svg)
 
 宿主会在后台独立进程跑完整个流程（也可以直接让 AI 帮你写好工作流脚本），不占主对话上下文，跑完自动附带阶段耗时与瓶颈画像（支持通过 `trace.upsertIn(prBody)` 将 Mermaid 执行图直接写入 PR 描述）。本仓库自用的两条工作流见 [`.cospan/flows/review/flow.mjs`](.cospan/flows/review/flow.mjs)（只读并行审查与精简）和 [`.cospan/flows/dev/flow.mjs`](.cospan/flows/dev/flow.mjs)（基于原生 `refine()` 串联 review → simplify 修复闭环的端到端开发流）。
 
