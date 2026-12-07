@@ -7,8 +7,18 @@ import { loadEffectiveConfig, workspaceTrajectoryDir } from '../targets/config.m
 
 import { resolveDriverModelAndEffort, normalizeDriverEffort } from './shared.mjs';
 
-const NATIVE_DSH_EFFORTS = new Set(['off', 'low', 'high', 'max']);
+import {
+  NATIVE_DSH_EFFORTS,
+  extractDshAgentDefaultModelFromText,
+  inheritedDshPatch,
+  modelFromDshConfig,
+  readDshProfilePatch,
+} from './dsh-profile.mjs';
+
+export { extractDshAgentDefaultModelFromText } from './dsh-profile.mjs';
+
 const MAX_RETAINED_PATCHES = 20;
+const MODEL_ID = 'agent-default-model';
 
 const DSH_EFFORT = {
   targetId: 'dsh',
@@ -63,115 +73,24 @@ function splitProviderAndModel(modelSpec, workspace) {
   };
 }
 
-function cleanYamlScalar(raw) {
-  const trimmed = String(raw || '').trim();
-  if (!trimmed || trimmed.startsWith('!!js')) return null;
-  const quoted = /^(?:"([^"]*)"|'([^']*)')(?:\s+#.*)?$/.exec(trimmed);
-  if (quoted) return (quoted[1] ?? quoted[2]).trim() || null;
-  return trimmed.replace(/\s+#.*$/, '').trim() || null;
-}
-
-function splitYamlListItems(raw) {
-  const items = [];
-  let current = null;
-  for (const line of raw.split(/\r?\n/)) {
-    const trimmed = line.trim();
-    if (!trimmed || trimmed.startsWith('#')) continue;
-    const itemStart = /^-\s*(.*)$/.exec(line);
-    if (itemStart) {
-      current = itemStart[1].trim() ? [`  ${itemStart[1].trim()}`] : [];
-      items.push(current);
-    } else if (current && /^\s+/.test(line)) {
-      current.push(line);
-    } else {
-      current = null;
-    }
-  }
-  return items;
-}
-
-function parseAgentDefaultModelBlock(lines) {
-  const isTarget = lines.some((l) =>
-    /^id:\s*['"]?agent-default-model['"]?(?:\s+#.*)?$/.test(l.trim())
-  );
-  if (!isTarget) return null;
-
-  let configIndent = -1;
-  const cfg = {};
-  for (const line of lines) {
-    const indent = line.search(/\S/);
-    const trimmed = line.trim();
-    if (configIndent >= 0 && indent <= configIndent) configIndent = -1;
-    if (/^config:\s*(?:#.*)?$/.test(trimmed)) {
-      configIndent = indent;
-      continue;
-    }
-    if (configIndent >= 0) {
-      const kv = /^(provider|model):\s*(.+)$/.exec(trimmed);
-      if (kv) cfg[kv[1]] = cleanYamlScalar(kv[2]);
-    }
-  }
-  return cfg.provider && cfg.model ? { provider: cfg.provider, model: cfg.model } : null;
-}
-
-function extractAgentDefaultModelFromJson(trimmed) {
-  if (!trimmed.startsWith('[')) return null;
-  try {
-    const parsed = JSON.parse(trimmed);
-    if (!Array.isArray(parsed)) return null;
-    for (const entry of [...parsed].reverse()) {
-      const cfg = entry?.id === 'agent-default-model' ? entry?.config : null;
-      if (
-        typeof cfg?.provider === 'string' &&
-        cfg.provider &&
-        typeof cfg?.model === 'string' &&
-        cfg.model
-      ) {
-        return { provider: cfg.provider, model: cfg.model };
-      }
-    }
-  } catch {}
-  return null;
-}
-
-export function extractDshAgentDefaultModelFromText(raw) {
-  const trimmed = String(raw || '').trim();
-  if (!trimmed) return null;
-  const fromJson = extractAgentDefaultModelFromJson(trimmed);
-  if (fromJson) return fromJson;
-  const items = splitYamlListItems(trimmed);
-  for (const block of [...items].reverse()) {
-    const found = parseAgentDefaultModelBlock(block);
-    if (found) return found;
-  }
-  return null;
-}
-
 export function dshHomeDir() {
   return process.env.DSH_HOME || path.join(os.homedir(), '.dsh');
 }
 
-function readDshConfiguredModelFromHome(dshHome) {
-  const candidates = [
-    path.join(dshHome, 'cordis.patch.yml'),
-    path.join(dshHome, 'profiles', 'headless', 'cordis.patch.yml'),
-  ];
-  for (const file of candidates) {
-    if (!fs.existsSync(file)) continue;
-    try {
-      const found = extractDshAgentDefaultModelFromText(fs.readFileSync(file, 'utf8'));
-      if (found) return found;
-    } catch {}
-  }
-  return null;
+function inheritedDshProfile(dshHome, needsModel) {
+  const desktop = readDshProfilePatch(dshHome, 'desktop');
+  if (desktop === undefined) return readDshProfilePatch(dshHome, 'web');
+  if (!needsModel || modelFromDshConfig(desktop?.get(MODEL_ID)?.config)) return desktop;
+  const web = readDshProfilePatch(dshHome, 'web');
+  return modelFromDshConfig(web?.get(MODEL_ID)?.config) ? web : desktop;
 }
 
-function probeDshProfileDefaultModel(dshHome) {
+function probeDshProfileDefaultModel(workspace) {
   const binary = resolveTargetBinary('dsh');
-  if (!binary || /\.(mjs|cjs|js)$/i.test(binary)) return null;
-  if (!fs.existsSync(path.join(dshHome, 'profiles', 'headless'))) return null;
+  if (!binary) return null;
   const spawnCmd = buildSpawnCommand(binary, ['--profile', 'headless', '--dump-config']);
   const res = spawnSync(spawnCmd.cmd, spawnCmd.args, {
+    cwd: workspace,
     encoding: 'utf8',
     timeout: 5000,
     windowsHide: true,
@@ -181,11 +100,14 @@ function probeDshProfileDefaultModel(dshHome) {
   return extractDshAgentDefaultModelFromText(res.stdout);
 }
 
-function resolveDshPatchTarget({ model, effort, workspace }) {
+function resolveDshPatchTarget({ model, effort, workspace }, dshHome, config, hasRoutes) {
   if (model) return splitProviderAndModel(model, workspace);
-  const dshHome = dshHomeDir();
-  const inherited = readDshConfiguredModelFromHome(dshHome) || probeDshProfileDefaultModel(dshHome);
-  if (inherited) return inherited;
+  const configured = modelFromDshConfig(config);
+  if (configured) return configured;
+  const shouldProbe =
+    hasRoutes || (effort && fs.existsSync(path.join(dshHome, 'profiles', 'headless')));
+  const target = shouldProbe ? probeDshProfileDefaultModel(workspace) : null;
+  if (target || !effort) return target;
   throw new Error(
     `cannot apply --effort "${effort}" for dsh when model is "inherit" because no configured ` +
       `provider/model was found in ${dshHome}; configure agent-default-model in ${dshHome} or ` +
@@ -206,24 +128,40 @@ function pruneOldPatchFiles(patchesDir) {
 }
 
 export function writeDshModelPatchFile({ workspace, model, effort }) {
-  if (!model && !effort) return null;
-  const { provider, model: modelId } = resolveDshPatchTarget({ model, effort, workspace });
-  const patchPayload = [
-    {
-      id: 'agent-default-model',
-      config: {
-        provider,
-        model: modelId,
-        ...(effort ? { reasoningEffort: effort } : {}),
-      },
-    },
-  ];
+  const dshHome = dshHomeDir();
+  const explicit = [readDshProfilePatch(dshHome), readDshProfilePatch(dshHome, 'headless')];
+  const modelOwner = explicit.find((layer) => layer === null || layer?.has(MODEL_ID));
+  const source = inheritedDshProfile(dshHome, !model && effort && modelOwner === undefined);
+  const entries = [...(source?.values() || [])].filter(
+    ({ id }) => !explicit.some((layer) => layer === null || layer?.has(id))
+  );
+  const modelLayer = modelOwner === undefined ? source : modelOwner;
+  const config = modelLayer?.get(MODEL_ID)?.config;
+  const hasRoutes = entries.some(({ id }) => id !== MODEL_ID);
+  const target = resolveDshPatchTarget({ model, effort, workspace }, dshHome, config, hasRoutes);
+  const patches = new Map();
+  for (const entry of entries) {
+    const patch = inheritedDshPatch(entry, target?.provider);
+    if (patch) patches.set(entry.id, patch);
+  }
+  if (model || effort) {
+    const reasoningEffort =
+      effort || (NATIVE_DSH_EFFORTS.has(config?.reasoningEffort) && config.reasoningEffort);
+    patches.set(MODEL_ID, {
+      id: MODEL_ID,
+      config: { ...target, ...(typeof reasoningEffort === 'string' ? { reasoningEffort } : {}) },
+    });
+  }
+  if (!patches.size) return null;
   const patchesDir = path.join(workspaceTrajectoryDir(workspace), 'patches');
   fs.mkdirSync(patchesDir, { recursive: true });
   const rand = Math.random().toString(36).slice(2, 8);
   const filename = `dsh-patch-${Date.now()}-${process.pid}-${rand}.json`;
   const patchPath = path.join(patchesDir, filename);
-  fs.writeFileSync(patchPath, JSON.stringify(patchPayload, null, 2) + '\n');
+  fs.writeFileSync(patchPath, JSON.stringify([...patches.values()], null, 2) + '\n', {
+    flag: 'wx',
+    mode: 0o600,
+  });
   pruneOldPatchFiles(patchesDir);
   return patchPath;
 }
