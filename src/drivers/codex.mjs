@@ -2,6 +2,8 @@ import { createActivityTracker, createParser, excerpt } from '../observation.mjs
 import { BUILTIN_CONFIG, loadEffectiveConfig } from '../targets.mjs';
 
 const VALID_EFFORTS = new Set(['none', 'minimal', 'low', 'medium', 'high', 'xhigh']);
+const MAX_STREAM_ERRORS = 5;
+const MAX_STREAM_ERROR_BYTES = 256;
 
 function cleanCodexStderr(stderr) {
   return String(stderr || '')
@@ -134,32 +136,78 @@ function buildRestrictedExecPermFlags(readonly, isResume) {
   return ['-s', readonly ? 'read-only' : 'workspace-write', '-c', 'approval_policy="never"'];
 }
 
-function finalizeCodexStream({
-  exitCode,
-  streamErrorMessage,
-  itemErrors,
-  turnCompleted,
-  lastAgentMessage,
-  threadId,
-  usage,
-}) {
-  const native = {
-    target: 'codex',
-    exit_code: exitCode,
-    ...(streamErrorMessage ? { stream_error: excerpt(streamErrorMessage, 512).text } : {}),
-    ...(itemErrors.length ? { errors: itemErrors } : {}),
+function normalizeCodexErrorText(raw, fallback) {
+  return typeof raw === 'string' && raw.trim() ? raw.trim() : fallback;
+}
+
+function resolveCodexStreamFailure({ state, failureMessage, lastErr, exitCode }) {
+  if (state === 'failed') return failureMessage || lastErr || 'Codex turn failed.';
+  if (typeof exitCode === 'number' && exitCode !== 0) {
+    return lastErr || `Codex exited with code ${exitCode}.`;
+  }
+  return state !== 'completed' ? lastErr : null;
+}
+
+function createCodexOutcome(tracker) {
+  let state = 'running';
+  let failureMessage = null;
+  const streamErrors = [];
+
+  return {
+    get state() {
+      return state;
+    },
+    resetForNextTurn() {
+      if (state === 'completed') state = 'running';
+    },
+    noteError(raw) {
+      const text = normalizeCodexErrorText(raw, 'Codex stream error.');
+      const bounded = excerpt(text, MAX_STREAM_ERROR_BYTES).text;
+      if (!streamErrors.includes(bounded) && streamErrors.length < MAX_STREAM_ERRORS) {
+        streamErrors.push(bounded);
+      }
+      tracker.warn(bounded);
+      if (state === 'completed') {
+        state = 'failed';
+        failureMessage = text;
+      }
+    },
+    markCompleted() {
+      if (state === 'running') state = 'completed';
+    },
+    markFailed(raw) {
+      const text = normalizeCodexErrorText(raw, '');
+      if (state !== 'failed') {
+        state = 'failed';
+        failureMessage = text || streamErrors.at(-1) || 'Codex turn failed.';
+      } else if (text && (!failureMessage || failureMessage === 'Codex turn failed.')) {
+        failureMessage = text;
+      }
+    },
+    finalize({ exitCode, lastAgentMessage, threadId, usage, itemErrors }) {
+      const lastErr = streamErrors.at(-1) || null;
+      const streamFailure = resolveCodexStreamFailure({ state, failureMessage, lastErr, exitCode });
+      const hasReply = typeof lastAgentMessage === 'string' && lastAgentMessage.length > 0;
+      const succeeded = !streamFailure && (state === 'completed' || hasReply);
+      const recovered = succeeded && exitCode === 0 ? streamErrors : [];
+      const native = {
+        target: 'codex',
+        exit_code: exitCode,
+        ...(streamFailure ? { stream_error: excerpt(streamFailure, 512).text } : {}),
+        ...(recovered.length ? { recovered_stream_errors: [...recovered] } : {}),
+        ...(itemErrors.length ? { errors: itemErrors } : {}),
+      };
+      if (streamFailure) return { payload: null, streamFailure, native };
+      if (succeeded) {
+        return {
+          payload: { response: lastAgentMessage ?? '', conversation_id: threadId, usage },
+          streamFailure: null,
+          native,
+        };
+      }
+      return { payload: null, streamFailure: null, native };
+    },
   };
-  if (streamErrorMessage) {
-    return { payload: null, streamFailure: streamErrorMessage, native };
-  }
-  if (turnCompleted || (typeof lastAgentMessage === 'string' && lastAgentMessage.length > 0)) {
-    return {
-      payload: { response: lastAgentMessage ?? '', conversation_id: threadId, usage },
-      streamFailure: null,
-      native,
-    };
-  }
-  return { payload: null, streamFailure: null, native };
 }
 
 export const codexDriver = {
@@ -274,11 +322,10 @@ export const codexDriver = {
 
   createStreamSession({ onConversation = () => {} } = {}) {
     const tracker = createActivityTracker();
+    const outcome = createCodexOutcome(tracker);
     let threadId = null;
     let lastAgentMessage = null;
-    let turnCompleted = false;
     let usage = null;
-    let streamErrorMessage = null;
     const itemErrors = [];
     const projCtx = {
       tracker,
@@ -315,32 +362,31 @@ export const codexDriver = {
           }
           return false;
         }
+        if (type === 'turn.started') {
+          if (outcome.state === 'completed') {
+            outcome.resetForNextTurn();
+            lastAgentMessage = null;
+          }
+          return false;
+        }
         if (type === 'turn.completed') {
-          turnCompleted = true;
           usage = event.usage || null;
+          outcome.markCompleted();
           return true;
         }
         if (type === 'turn.failed') {
-          streamErrorMessage = event.error?.message || 'Codex turn failed.';
+          outcome.markFailed(event.error?.message);
           return true;
         }
         if (type === 'error') {
-          streamErrorMessage = event.message || 'Codex stream error.';
+          outcome.noteError(event.message);
           return false;
         }
         dispatchItemEvent(type, event?.item);
         return false;
       },
       finalize(exitCode) {
-        return finalizeCodexStream({
-          exitCode,
-          streamErrorMessage,
-          itemErrors,
-          turnCompleted,
-          lastAgentMessage,
-          threadId,
-          usage,
-        });
+        return outcome.finalize({ exitCode, lastAgentMessage, threadId, usage, itemErrors });
       },
     };
   },
