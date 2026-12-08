@@ -4,6 +4,7 @@ import { PACKAGE_ROOT } from '../../runtime/targets/package-bin.mjs';
 import { createServer } from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { listGlobalRepos, resolveSidebarJobRoot, resolveSidebarRepo } from './global-index.mjs';
 import {
   cancelBoardJob,
   deleteBoardJob,
@@ -64,12 +65,8 @@ function sendJson(res, status, payload) {
 }
 
 function isAuthorizedRequest(req, url, expectedToken) {
-  if (req.method === 'GET' || !expectedToken) return true;
-  const headerTok = req.headers['x-sidecar-token'];
-  const provided = Array.isArray(headerTok)
-    ? headerTok[0]
-    : headerTok || url.searchParams.get('token');
-  return provided === expectedToken;
+  if (req.method === 'GET' && !url.pathname.startsWith('/api/')) return true;
+  return Boolean(expectedToken && req.headers['x-sidecar-token'] === expectedToken);
 }
 
 function readJsonBody(req) {
@@ -102,6 +99,43 @@ function readJsonBody(req) {
   });
 }
 
+function workspaceRoots(url, fallback, bodyWorkspace) {
+  const requested = bodyWorkspace ?? url.searchParams.getAll('workspace');
+  const roots = (Array.isArray(requested) ? requested : [requested]).filter(
+    (root) => typeof root === 'string' && root.trim()
+  );
+  const inputs = roots.length ? roots : [fallback || process.cwd()].flat();
+  return inputs.map((root) => {
+    const value = root.trim();
+    return value.startsWith('file://') ? value : path.resolve(value);
+  });
+}
+
+function serveBoard(res, url, roots) {
+  const q = url.searchParams;
+  const callerSessionId =
+    (q.get('conversationId') ?? process.env.ANTIGRAVITY_CONVERSATION_ID) || null;
+  if (url.pathname === '/api/repos') {
+    sendJson(res, 200, { ok: true, ...listGlobalRepos(roots, { callerSessionId }) });
+    return;
+  }
+  const repo = q.has('repo') ? resolveSidebarRepo(roots, q.get('repo')) : undefined;
+  if (repo === null) {
+    sendJson(res, 404, { ok: false, error: 'Unknown repository.' });
+    return;
+  }
+  const scope = q.get('scope');
+  const board = listWorkspaceBoard(roots, {
+    callerSessionId,
+    scope,
+    repo,
+    limit: q.has('limit') ? Number(q.get('limit')) : undefined,
+    offset: q.has('offset') ? Number(q.get('offset')) : undefined,
+    focusId: q.get('focusId') || undefined,
+  });
+  sendJson(res, 200, { ok: true, ...board });
+}
+
 function serveGetRoute(res, url, workspaceFallback) {
   if (url.pathname === '/') {
     sendResponse(res, 200, 'text/html; charset=utf-8', INDEX_HTML);
@@ -113,12 +147,9 @@ function serveGetRoute(res, url, workspaceFallback) {
     sendResponse(res, 200, asset.type, content);
     return true;
   }
-  if (url.pathname === '/api/board') {
-    const workspace = url.searchParams.get('workspace') || workspaceFallback || process.cwd();
-    const conv =
-      url.searchParams.get('conversationId') || process.env.ANTIGRAVITY_CONVERSATION_ID || null;
-    const board = listWorkspaceBoard(workspace, { callerSessionId: conv });
-    sendJson(res, 200, { ok: true, ...board });
+  const roots = workspaceRoots(url, workspaceFallback);
+  if (url.pathname === '/api/board' || url.pathname === '/api/repos') {
+    serveBoard(res, url, roots);
     return true;
   }
   if (url.pathname === '/api/job') {
@@ -127,7 +158,11 @@ function serveGetRoute(res, url, workspaceFallback) {
       sendJson(res, 400, { ok: false, error: 'Missing job id' });
       return true;
     }
-    const workspace = url.searchParams.get('workspace') || workspaceFallback || process.cwd();
+    const workspace = resolveSidebarJobRoot(roots, url.searchParams.get('repo'), id);
+    if (!workspace) {
+      sendJson(res, 404, { ok: false, job_id: id, error: 'Job not found in repository.' });
+      return true;
+    }
     const detail = readBoardJobDetail(workspace, id);
     sendJson(res, detail.ok ? 200 : 404, detail);
     return true;
@@ -152,10 +187,18 @@ async function handleJobActionRoute(req, res, url, workspaceFallback, action) {
     sendJson(res, 400, { ok: false, error: 'Missing job id' });
     return;
   }
-  const workspace =
-    body?.workspace || url.searchParams.get('workspace') || workspaceFallback || process.cwd();
+  const roots = workspaceRoots(url, workspaceFallback, body?.workspace);
+  const repo = body?.repo ?? url.searchParams.get('repo');
+  const workspace = resolveSidebarJobRoot(roots, repo, id);
+  if (!workspace) {
+    sendJson(res, 404, { ok: false, job_id: id, error: 'Job not found in repository.' });
+    return;
+  }
+  const options = { includeFlowRepos: Boolean(repo) };
   const result =
-    action === 'delete' ? deleteBoardJob(workspace, id) : await cancelBoardJob(workspace, id);
+    action === 'delete'
+      ? deleteBoardJob(workspace, id, options)
+      : await cancelBoardJob(workspace, id, options);
   const status =
     action === 'delete' && !result.ok
       ? result.status === 'running'
