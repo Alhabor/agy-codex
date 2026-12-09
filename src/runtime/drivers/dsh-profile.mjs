@@ -78,29 +78,30 @@ function parsePatchList(raw) {
 }
 
 export const NATIVE_DSH_EFFORTS = new Set(['off', 'low', 'high', 'max']);
+const UNSAFE_TEXT = /!!js|[\r\n]|^\s*(?:[/\\]{2}|(?:basic|bearer)\s+\S+\s*$)/i;
+const URL_TEXT = /:\/\/|^\s*(?:https?|file|data|javascript|ftp|wss?|mailto):/i;
 
 function isIdentifier(value) {
-  return typeof value === 'string' && value.trim().length > 0 && !/!!js|:\/\/|[\r\n]/.test(value);
-}
-
-function isSettings(value) {
   return (
-    value && typeof value === 'object' && !Array.isArray(value) && !Object.hasOwn(value, '__jsExpr')
+    typeof value === 'string' &&
+    value.trim().length > 0 &&
+    !UNSAFE_TEXT.test(value) &&
+    !URL_TEXT.test(value)
   );
 }
 
+function isSettings(value) {
+  if (!value || typeof value !== 'object' || Object.hasOwn(value, '__jsExpr')) return false;
+  const prototype = Object.getPrototypeOf(value);
+  return prototype === Object.prototype || prototype === null;
+}
+
 function isRoutingURL(value) {
-  if (
-    typeof value !== 'string' ||
-    !/^https?:\/\/[^\s\\]+$/i.test(value) ||
-    value.includes('!!js')
-  ) {
-    return false;
-  }
+  // Credentials can appear in userinfo, query strings, or fragments.
+  if (typeof value !== 'string' || UNSAFE_TEXT.test(value)) return false;
+  if (!/^https?:\/\/[^/?#@\s\\]+(?:\/[^?#\s\\]*)?$/i.test(value)) return false;
   try {
-    const url = new URL(value);
-    // Query strings and fragments can carry opaque credentials under arbitrary names.
-    return !url.username && !url.password && !url.search && !url.hash;
+    return Boolean(new URL(value).hostname);
   } catch {
     return false;
   }
@@ -108,8 +109,11 @@ function isRoutingURL(value) {
 
 // DSH resolves this name against its own credential store and launch environment.
 const CREDENTIAL_REF = /^[A-Za-z_][A-Za-z0-9_]*$/;
+const HEADERS_KEY = /^(?:(?:default|custom|extra|request)[-_]?)?headers$/i;
 const INLINE_CREDENTIAL =
-  /^(?:api[-_]?key|(?:access|refresh)?[-_]?token|secret|password|authorization|bearer)$/i;
+  /^(?:(?:x[-_]?)?api[-_]?key|(?:access|secret|private|signing|auth)[-_]?key|(?:access|refresh|auth|bearer|api|session|id)?[-_]?token|(?:client|api|app|signing)?[-_]?secret|(?:custom[-_]?)?credentials?|pass(?:word|phrase)|authorization|bearer|cookie)$/i;
+const UNSAFE_OBJECT_KEY = /^(?:__proto__|constructor|prototype|__jsExpr)$/i;
+const RESERVED_METADATA_KEY = /^(?:baseURL|apiKeyEnv)$/i;
 
 function credentialBindingError(config, baseURL) {
   if (Object.hasOwn(config, 'apiKeyEnv')) {
@@ -120,10 +124,10 @@ function credentialBindingError(config, baseURL) {
       return 'Cannot inherit DSH provider: baseURL cannot be preserved with apiKeyEnv.';
     }
   }
-  // A custom header can supply authentication under any name, including on a default endpoint.
-  const hasHeaders =
-    Object.hasOwn(config, 'headers') &&
-    (!isSettings(config.headers) || Object.keys(config.headers).length > 0);
+  // Custom headers can supply authentication under any name, including on a default endpoint.
+  const hasHeaders = Object.entries(config).some(
+    ([key, value]) => HEADERS_KEY.test(key) && (!isSettings(value) || Object.keys(value).length > 0)
+  );
   if (hasHeaders || Object.keys(config).some((key) => INLINE_CREDENTIAL.test(key))) {
     return (
       'Cannot inherit DSH provider with inline credentials or custom headers. ' +
@@ -136,30 +140,57 @@ function credentialBindingError(config, baseURL) {
   return null;
 }
 
+function isSafeMetadataKey(key) {
+  return (
+    isIdentifier(key) &&
+    !UNSAFE_OBJECT_KEY.test(key) &&
+    !HEADERS_KEY.test(key) &&
+    !RESERVED_METADATA_KEY.test(key) &&
+    !INLINE_CREDENTIAL.test(key)
+  );
+}
+
+function sanitizeSafeData(value) {
+  if (value === null || typeof value === 'boolean' || Number.isFinite(value)) return value;
+  if (typeof value === 'string') {
+    if (UNSAFE_TEXT.test(value) || (URL_TEXT.test(value) && !isRoutingURL(value))) return undefined;
+    return value;
+  }
+  if (Array.isArray(value)) {
+    const items = value.map(sanitizeSafeData).filter((item) => item !== undefined);
+    return items.length || !value.length ? items : undefined;
+  }
+  if (!isSettings(value)) return undefined;
+  const entries = Object.entries(value);
+  const safe = [];
+  for (const [key, item] of entries) {
+    if (!isSafeMetadataKey(key)) continue;
+    const sanitized = sanitizeSafeData(item);
+    if (sanitized !== undefined) safe.push([key, sanitized]);
+  }
+  return safe.length || !entries.length ? Object.fromEntries(safe) : undefined;
+}
+
 function providerRouting(config, provider, selectedProvider) {
-  const route = {};
-  if (!isSettings(config)) return route;
-  if (isRoutingURL(config.baseURL)) route.baseURL = config.baseURL;
-  const error = credentialBindingError(config, route.baseURL);
+  if (!isSettings(config)) return {};
+  const baseURL = isRoutingURL(config.baseURL) ? config.baseURL : undefined;
+  const error = credentialBindingError(config, baseURL);
   if (error) {
     // If the native profile could not resolve its provider, this route might still be selected.
     if (!selectedProvider || provider === selectedProvider) throw new Error(error);
     return null;
   }
+  const route = sanitizeSafeData(config) || {};
+  if (baseURL) route.baseURL = baseURL;
   if (Object.hasOwn(config, 'apiKeyEnv')) route.apiKeyEnv = config.apiKeyEnv;
-  if (isIdentifier(config.api)) route.api = config.api;
-  if (Array.isArray(config.models)) {
-    const models = [];
-    for (const model of config.models) {
-      if (!isSettings(model) || !isIdentifier(model.id)) continue;
-      const entry = { id: model.id };
-      for (const key of ['contextWindow', 'maxTokens']) {
-        if (Number.isSafeInteger(model[key])) entry[key] = model[key];
-      }
-      models.push(entry);
-    }
-    if (models.length) route.models = models;
-  }
+  if (!isIdentifier(route.api)) delete route.api;
+  const models = Array.isArray(route.models)
+    ? route.models.filter(
+        (model) => isSettings(model) && Object.hasOwn(model, 'id') && isIdentifier(model.id)
+      )
+    : [];
+  if (models.length) route.models = models;
+  else delete route.models;
   return route;
 }
 
@@ -180,7 +211,7 @@ function routingConfig(id, config, selectedProvider) {
   const providers = [];
   if (isSettings(config) && isSettings(config.providers)) {
     for (const [provider, value] of Object.entries(config.providers)) {
-      if (!isIdentifier(provider)) continue;
+      if (!isIdentifier(provider) || UNSAFE_OBJECT_KEY.test(provider)) continue;
       const settings = providerRouting(value, provider, selectedProvider);
       if (settings && Object.keys(settings).length) providers.push([provider, settings]);
     }

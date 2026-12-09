@@ -362,13 +362,42 @@ test('dsh inherits desktop provider and model settings, omitting UI and credenti
   ]);
 });
 
-test('dsh copies only routing fields and skips credential-bearing URLs at each level', (t) => {
+test('dsh preserves reasoning efforts and extensible metadata in inherited overlays', (t) => {
+  const { patch, writeProfile } = dshFixture(t);
+  const config = { provider: 'custom-provider', model: 'custom-model' };
+  const route = {
+    baseURL: 'https://gateway.example.invalid/v1',
+    apiKeyEnv: 'CUSTOM_PROVIDER_API_KEY',
+    api: 'openai-completions',
+    reasoning: 'high',
+    futureRoute: { limits: [1, 2.5, false, null] },
+    models: [
+      {
+        id: 'custom-model',
+        reasoningEfforts: { off: null, high: 'high' },
+        futureModel: { modes: ['text', ['image']], empty: {} },
+      },
+      { id: 'custom-chat', reasoningEfforts: false },
+    ],
+  };
+  const provider = { id: 'llm-pi-ai', config: { providers: { 'custom-provider': route } } };
+  writeProfile('desktop', JSON.stringify([{ id: 'agent-default-model', config }, provider]));
+  assert.deepEqual(patch({ effort: 'high' }), [
+    { id: 'agent-default-model', config: { ...config, reasoningEffort: 'high' } },
+    provider,
+  ]);
+});
+
+test('dsh strips nested credentials and skips routes with unsafe endpoints', (t) => {
   const { patch, writeProfile } = dshFixture(t);
   for (const baseURL of [
     'https://user:private@example.test/v1',
     'https://private@example.test/v1',
     'https://example.test/v1?signed=private',
     'https://example.test/v1#private',
+    'https://example.test/v1?',
+    'https://example.test/v1#',
+    'https:///example.test/v1',
     'https://example.test/v1\nAuthorization: Bearer private',
     'file:///private',
     '!!js private',
@@ -392,7 +421,7 @@ test('dsh copies only routing fields and skips credential-bearing URLs at each l
               local: {
                 ...good,
                 extra: unsafe,
-                models: [{ id: 'm', headers: unsafe, extra: 'private' }],
+                models: [{ id: 'm', headers: unsafe, apiKey: 'private' }],
               },
             },
           },
