@@ -6,6 +6,7 @@ import {
   parseValidSendTimeout,
 } from '../runtime/jobs/contract.mjs';
 import { PACKAGE_VERSION } from '../runtime/targets/package-bin.mjs';
+import { TARGET_EFFORTS } from '../runtime/targets/config.mjs';
 
 const VALUE_FLAGS = new Set([
   '--to',
@@ -178,6 +179,16 @@ export function pickExplicitPermission(opts, fallback = null) {
   return fallback;
 }
 
+function formatHelpEffortLines() {
+  return [
+    'Supported --effort values per target:',
+    ...Object.entries(TARGET_EFFORTS).map(([id, { values, qualifier }]) => {
+      const note = qualifier ? ` (${qualifier.replaceAll('`', '')})` : '';
+      return `  ${id}: ${values.join('|')}${note}`;
+    }),
+  ];
+}
+
 export function printHelp() {
   const lines = [
     `cospan v${PACKAGE_VERSION} — Persona-free point-to-point cross-harness ` +
@@ -185,7 +196,7 @@ export function printHelp() {
     '',
     'Usage:',
     '  cospan send --to <agy|codex|claude|dsh|grok> [--readonly] [--restricted|--unrestricted]',
-    '    [--wait] [--raw] [--model <id>] [--effort <low|medium|high|xhigh|max>] [--timeout <dur>]',
+    '    [--wait] [--raw] [--model <id>] [--effort <lvl>] [--timeout <dur>]',
     '    [--config <path>] (--prompt <t> | --prompt-file <p> | --stdin)',
     '  cospan ask  --to <agy|codex|claude|dsh|grok> [--restricted|--unrestricted]',
     '    [--model <id>] [--effort <lvl>] [--timeout <dur>] [--config <path>]',
@@ -209,6 +220,8 @@ export function printHelp() {
     '    [--config <path>] [--json]',
     '  cospan doctor [--check] [--ping] [--offline] [--json]',
     '  cospan install [--host all|agy|codex] [--force] [--no-codex-cli] [--json]',
+    '',
+    ...formatHelpEffortLines(),
     '',
     'Exit codes for `wait` / `--wait` / `status <id>`:',
     '  0 = done | 2 = running | 3 = error/crashed | 4 = canceled | 5 = attention (resumable)',

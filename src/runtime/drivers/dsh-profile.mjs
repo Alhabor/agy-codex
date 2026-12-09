@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { TARGET_EFFORTS } from '../targets/config.mjs';
 
 // Desktop emits block mappings and sequences. Decode that subset and JSON flow values as data.
 // Leave other YAML syntax (including Cordis expressions, anchors and block scalars) to dsh.
@@ -77,7 +78,7 @@ function parsePatchList(raw) {
   return Array.isArray(entries) ? entries : null;
 }
 
-export const NATIVE_DSH_EFFORTS = new Set(['off', 'low', 'high', 'max']);
+export const NATIVE_DSH_EFFORTS = new Set(TARGET_EFFORTS.dsh.values);
 const UNSAFE_TEXT = /!!js|[\r\n]|^\s*(?:[/\\]{2}|(?:basic|bearer)\s+\S+\s*$)/i;
 const URL_TEXT = /:\/\/|^\s*(?:https?|file|data|javascript|ftp|wss?|mailto):/i;
 

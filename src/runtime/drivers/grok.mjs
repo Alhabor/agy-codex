@@ -2,7 +2,6 @@ import { createActivityTracker, excerpt } from '../observation.mjs';
 import { createSessionCapturer, resolveDriverModelAndEffort, parseJsonStdout } from './shared.mjs';
 import { createStreamOutcome, assertForegroundExitOk } from './stream-outcome.mjs';
 
-const VALID_EFFORTS = new Set(['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max']);
 const FILE_MUTATION_TOOL_RE =
   /^(?:write|write_file|edit|edit_file|search_replace|hashline_edit|strreplace|multiedit|notebookedit|editnotebook|patch|delete)$/i;
 const FILE_MUTATION_KINDS = new Set(['edit', 'delete', 'move']);
@@ -16,8 +15,6 @@ export function resolveGrokModelAndEffort(options = {}) {
     defaultSendModel: 'inherit',
     defaultSendEffort: 'high',
     defaultAskEffort: 'low',
-    validEfforts: VALID_EFFORTS,
-    expectedLabel: 'none|minimal|low|medium|high|xhigh|max',
   });
 }
 

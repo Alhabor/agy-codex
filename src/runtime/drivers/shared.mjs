@@ -1,5 +1,12 @@
-import { BUILTIN_CONFIG, loadEffectiveConfig } from '../targets/config.mjs';
+import { BUILTIN_CONFIG, loadEffectiveConfig, TARGET_EFFORTS } from '../targets/config.mjs';
 import { createParser } from '../observation.mjs';
+
+const TARGET_EFFORT_DEFAULTS = Object.fromEntries(
+  Object.entries(TARGET_EFFORTS).map(([id, { values }]) => [
+    id,
+    { validEfforts: new Set(values), expectedLabel: values.join('|') },
+  ])
+);
 
 export function normalizeDriverEffort(
   effort,
@@ -44,6 +51,7 @@ export function resolveDriverModelAndEffort({
   return {
     model: transformModel ? transformModel(mappedModel, defaults) : mappedModel,
     effort: normalizeDriverEffort(effort, defaultEffort, {
+      ...TARGET_EFFORT_DEFAULTS[targetId],
       targetId,
       ...effortOptions,
     }),

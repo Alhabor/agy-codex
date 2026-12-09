@@ -11,6 +11,25 @@ export const TARGET_MODEL_SHORTCUTS = {
   grok: ['build', 'fast'],
 };
 
+export const TARGET_EFFORTS = {
+  agy: {
+    values: ['low', 'medium', 'high', 'xhigh'],
+    qualifier: '`xhigh` on `neon`, `hydrogen`',
+  },
+  codex: {
+    values: ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'],
+  },
+  claude: {
+    values: ['low', 'medium', 'high', 'xhigh', 'max'],
+  },
+  dsh: {
+    values: ['off', 'low', 'high', 'max'],
+  },
+  grok: {
+    values: ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'],
+  },
+};
+
 export const BUILTIN_CONFIG = {
   permissions: 'unrestricted',
   updateCheck: true,

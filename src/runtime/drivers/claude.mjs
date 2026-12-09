@@ -2,7 +2,6 @@ import { createActivityTracker, excerpt } from '../observation.mjs';
 import { createSessionCapturer, resolveDriverModelAndEffort, parseJsonStdout } from './shared.mjs';
 import { createStreamOutcome, assertForegroundExitOk } from './stream-outcome.mjs';
 
-const VALID_EFFORTS = new Set(['low', 'medium', 'high', 'xhigh', 'max']);
 const FILE_MUTATION_TOOLS = new Set(['edit', 'write', 'multiedit', 'notebookedit']);
 
 export function resolveClaudeModelAndEffort(options = {}) {
@@ -12,8 +11,6 @@ export function resolveClaudeModelAndEffort(options = {}) {
     defaultSendModel: 'sonnet',
     defaultSendEffort: 'high',
     defaultAskEffort: 'low',
-    validEfforts: VALID_EFFORTS,
-    expectedLabel: 'low|medium|high|xhigh|max',
   });
 }
 

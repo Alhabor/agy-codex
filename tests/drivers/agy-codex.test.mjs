@@ -197,6 +197,32 @@ test('agy invocation flags: unrestricted default vs restricted sandbox', () => {
   assert.ok(restricted.args.includes('--sandbox'));
 });
 
+test('codex sol forwards native max and ultra reasoning efforts without warnings', (t) => {
+  const config = { defaults: {}, mappings: {} };
+  const stderr = t.mock.method(process.stderr, 'write', () => true);
+  for (const effort of ['max', 'ultra']) {
+    const resolved = resolveCodexModelAndEffort({ model: 'sol', effort, config });
+    assert.deepEqual(resolved, { model: 'gpt-6.2-sol', effort });
+    const { args } = codexDriver.buildInvocation({
+      kind: 'send',
+      prompt: 'hi',
+      workspace: '/repo',
+      ...resolved,
+    });
+    assert.deepEqual(args.slice(-5, -1), [
+      '-m',
+      'gpt-6.2-sol',
+      '-c',
+      `model_reasoning_effort="${effort}"`,
+    ]);
+  }
+  assert.equal(stderr.mock.callCount(), 0);
+  assert.throws(() => resolveCodexModelAndEffort({ model: 'sol', effort: 'bogus', config }), {
+    message:
+      'invalid --effort "bogus" for codex (expected none|minimal|low|medium|high|xhigh|max|ultra)',
+  });
+});
+
 test('codex model resolution, unrestricted default, and restricted flag asymmetry', () => {
   const emptyCfg = { defaults: {}, mappings: {} };
   assert.deepEqual(resolveCodexModelAndEffort({ kind: 'send', config: emptyCfg }), {

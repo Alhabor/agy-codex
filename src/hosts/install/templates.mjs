@@ -1,6 +1,6 @@
 import path from 'node:path';
 import { cliCommandPrefix, PACKAGE_ROOT } from '../../runtime/targets/package-bin.mjs';
-import { TARGET_MODEL_SHORTCUTS } from '../../runtime/targets/config.mjs';
+import { TARGET_EFFORTS, TARGET_MODEL_SHORTCUTS } from '../../runtime/targets/config.mjs';
 import { listActiveTargetIds } from '../../runtime/drivers/index.mjs';
 
 export const SIDECAR_SERVER_PATH = path.join(
@@ -19,7 +19,6 @@ const TARGET_DOCS = {
     defaultNote:
       '`~/.cospan/config.json` and `<workspace>/.cospan/config.json` defaults; ' +
       'pass `inherit` to defer to Codex CLI settings',
-    effortsNote: 'supported `--effort`: `low`, `medium`, `high`, `xhigh`',
     strengths:
       'Delegate code review, second-opinion debugging, repository research, ' +
       'scoped implementation tasks, or (only when explicitly requested via Codex) ' +
@@ -28,8 +27,6 @@ const TARGET_DOCS = {
   agy: {
     title: 'Google Antigravity (`agy`)',
     defaultNote: '`~/.cospan/config.json` and `<workspace>/.cospan/config.json` defaults',
-    effortsNote:
-      'supported `--effort`: `low`, `medium`, `high`, `xhigh` (`xhigh` on `neon`, `hydrogen`)',
     strengths:
       'Delegate repository-wide research, multimodal/large-context analysis, code review, ' +
       'or implementation tasks to Google Antigravity CLI.',
@@ -39,7 +36,6 @@ const TARGET_DOCS = {
     defaultNote:
       '`~/.cospan/config.json` and `<workspace>/.cospan/config.json` defaults; ' +
       'pass `inherit` to use Claude Code settings default',
-    effortsNote: 'supported `--effort`: `low`, `medium`, `high`, `xhigh`, `max`',
     strengths:
       'Delegate code review, architectural analysis, repository debugging, ' +
       'or scoped implementation tasks to Anthropic Claude Code CLI.',
@@ -49,7 +45,6 @@ const TARGET_DOCS = {
     defaultNote:
       'defaults to `inherit` so `dsh --profile headless` uses your configured ' +
       'DeepSeek Harness provider/model without overriding `~/.dsh`',
-    effortsNote: 'supported `--effort`: `off`, `low`, `high`, `max`',
     strengths:
       'Delegate repository research, verification, second-opinion debugging, ' +
       'or implementation tasks to DeepSeek Harness CLI.',
@@ -59,7 +54,6 @@ const TARGET_DOCS = {
     defaultNote:
       'defaults to `inherit` so `grok -p` uses your configured ' +
       'Grok Build model without overriding `~/.grok`',
-    effortsNote: 'supported `--effort`: `low`, `medium`, `high`, `xhigh`, `max`',
     strengths:
       'Delegate repository research, fast code review, real-time web/X research and ' +
       'verification, second-opinion debugging, or scoped implementation tasks to Grok Build CLI.',
@@ -115,8 +109,17 @@ function formatTargetModelShortcuts(targetId) {
   return (TARGET_MODEL_SHORTCUTS[targetId] || []).map((s) => `\`${s}\``).join(', ');
 }
 
+function formatTargetEffortsNote(targetId) {
+  const { values, qualifier } = TARGET_EFFORTS[targetId];
+  const list = values.map((v) => `\`${v}\``).join(', ');
+  return qualifier
+    ? `supported \`--effort\`: ${list} (${qualifier})`
+    : `supported \`--effort\`: ${list}`;
+}
+
 function formatModelsContractNote(targetId, doc) {
   const shortcuts = formatTargetModelShortcuts(targetId);
+  const effortsNote = formatTargetEffortsNote(targetId);
   return (
     `**Models & effort (verbatim shortcut contract)**: pass user model shortcuts ` +
     `**verbatim** to \`model\` / \`--model\` (${shortcuts}), pass explicit full model IDs ` +
@@ -124,7 +127,7 @@ function formatModelsContractNote(targetId, doc) {
     `when unspecified so \`cospan\` uses effective target defaults (${doc.defaultNote}). ` +
     `**Never guess or expand version numbers (such as \`gpt-6.0-*\`) or append effort ` +
     `suffixes (such as \`-medium\`) on the host side**—always pass reasoning effort ` +
-    `separately via \`effort\` / \`--effort\` (${doc.effortsNote}) and let \`cospan\` ` +
+    `separately via \`effort\` / \`--effort\` (${effortsNote}) and let \`cospan\` ` +
     `resolve shortcuts deterministically at runtime.`
   );
 }
@@ -186,6 +189,7 @@ function renderAgyWaitRecipeSection(cmd, useInlineWait) {
 
 function renderAgyLaunchAndWaitSections(targetId, cmd, doc, useInlineWait) {
   const waitFlag = useInlineWait ? ' --wait' : '';
+  const effortOptions = TARGET_EFFORTS[targetId].values.join('|');
   const launchTitle = useInlineWait
     ? 'Managed delegation (`send --wait`, default for any real task or tool-using work)'
     : 'Background session (`send`, default for any real task or tool-using work)';
@@ -194,7 +198,7 @@ function renderAgyLaunchAndWaitSections(targetId, cmd, doc, useInlineWait) {
     `- **${launchTitle}:**\n` +
     `  \`\`\`bash\n` +
     `  ${cmd} send --to ${targetId}${waitFlag} [--readonly] [--restricted] [--raw] \\\n` +
-    `    [--model <id>] [--effort <low|medium|high|xhigh>] [--timeout 60m] --prompt "<task>"\n` +
+    `    [--model <id>] [--effort <${effortOptions}>] [--timeout 60m] --prompt "<task>"\n` +
     `  \`\`\`\n` +
     `  - **Permissions**: Runs \`unrestricted\` by default so cross-directory reads, builds, ` +
     `and tool caches never stall on OS sandbox prompts. Pass \`--restricted\` (or set ` +

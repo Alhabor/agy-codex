@@ -13,7 +13,7 @@ import {
   workspaceStateDir,
 } from '../../src/cli.mjs';
 import { installForAgyHost, installForCodexHost } from '../../src/hosts/install/installer.mjs';
-import { TARGET_MODEL_SHORTCUTS } from '../../src/runtime/targets/config.mjs';
+import { TARGET_EFFORTS, TARGET_MODEL_SHORTCUTS } from '../../src/runtime/targets/config.mjs';
 import { listWorkspaceBoard } from '../../src/hosts/sidebar/state.mjs';
 import { apply as applyDshPlugin } from '../../dsh/index.mjs';
 import { FAKE_FILES, MCP_SERVER } from '../helpers/paths.mjs';
@@ -73,6 +73,12 @@ function assertVerbatimSkillContract(skillText, targetId) {
     assert.ok(
       skillText.includes(`\`${shortcut}\``),
       `${targetId} skill body must list shortcut "${shortcut}"`
+    );
+  }
+  for (const effort of TARGET_EFFORTS[targetId].values) {
+    assert.ok(
+      skillText.includes(`\`${effort}\``),
+      `${targetId} skill body must list effort "${effort}"`
     );
   }
   assert.match(skillText, /verbatim/i);
@@ -136,6 +142,13 @@ function assertRenderedCodexSkills(codexPkgRoot) {
 
 function assertAgyReferences(agyPluginDir, platform = process.platform) {
   const skillsRoot = path.join(agyPluginDir, 'skills');
+  for (const [id, { values }] of Object.entries(TARGET_EFFORTS)) {
+    const content = fs.readFileSync(path.join(skillsRoot, `cospan-${id}`, 'SKILL.md'), 'utf8');
+    assert.ok(
+      content.includes(`--effort <${values.join('|')}>`),
+      `cospan-${id} skill must advertise --effort <${values.join('|')}>`
+    );
+  }
   const agyCodexSkill = fs.readFileSync(path.join(skillsRoot, 'cospan-codex', 'SKILL.md'), 'utf8');
   assert.match(agyCodexSkill, /references\/draw\.md/);
   assert.match(agyCodexSkill, /only when explicitly requested via Codex/i);
@@ -422,6 +435,22 @@ function assertMcpModelDescriptionContract(description) {
   }
 }
 
+function assertMcpEffortContract(effortProp) {
+  const expectedUnion = new Set(Object.values(TARGET_EFFORTS).flatMap((spec) => spec.values));
+  assert.deepEqual(
+    new Set(effortProp.enum),
+    expectedUnion,
+    'MCP EFFORT_ENUM must match the exact union of TARGET_EFFORTS values'
+  );
+  for (const [id, { values }] of Object.entries(TARGET_EFFORTS)) {
+    const segment = `${id}: ${values.join('|')}`;
+    assert.ok(
+      effortProp.description.includes(segment),
+      `MCP effort description must include "${segment}"`
+    );
+  }
+}
+
 test('stdio MCP server handles initialize, tools/list, cospan_send, and cospan_wait', async () => {
   const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'cospan-mcp-repo-'));
   spawnSync('git', ['init', '-q'], { cwd: repo });
@@ -448,6 +477,11 @@ test('stdio MCP server handles initialize, tools/list, cospan_send, and cospan_w
     const sendTool = list.result.tools.find((t) => t.name === 'cospan_send');
     assert.ok(sendTool);
     assertMcpModelDescriptionContract(sendTool.inputSchema.properties.model.description);
+    for (const toolName of ['cospan_send', 'cospan_continue', 'cospan_ask']) {
+      const tool = list.result.tools.find((t) => t.name === toolName);
+      assert.ok(tool, `missing MCP tool ${toolName}`);
+      assertMcpEffortContract(tool.inputSchema.properties.effort);
+    }
     const waitTool = list.result.tools.find((t) => t.name === 'cospan_wait');
     assert.ok(waitTool);
     assert.equal(waitTool.inputSchema.properties.ids.type, 'array');
