@@ -13,6 +13,7 @@ import { runStreaming } from './stream-worker.mjs';
 import { buildSpawnCommand, resolveTargetBinary } from '../targets/registry.mjs';
 import {
   loadEffectiveConfig,
+  resolveCodexDisableNotify,
   resolveEffectivePermissions,
   resolveJobModelAndEffort,
 } from '../targets/config.mjs';
@@ -82,6 +83,7 @@ export function launchDetachedJob(opts) {
   const binary = resolveRequiredTargetBinary(driver);
   const root = repoRoot(cwd);
   const { config } = loadEffectiveConfig({ workspaceRoot: root, explicitConfigPath });
+  const disableNotify = driver.id === 'codex' && resolveCodexDisableNotify(config);
   const effectivePermissions = permissions || resolveEffectivePermissions(config, driver.id);
   const resolvedCfg = resolveJobModelAndEffort({ driver, model, effort, config, prior });
   const id = makeJobId(driver.id);
@@ -108,6 +110,7 @@ export function launchDetachedJob(opts) {
     conversation_id: conversationId,
     continued_from: continuedFrom,
     restarted_from: restartedFrom,
+    ...(disableNotify ? { disable_notify: true } : {}),
     ...(env ? { env } : {}),
     root,
     created_at: new Date().toISOString(),
@@ -242,6 +245,7 @@ export async function cmdWorker(jobId) {
         readonly: spec.readonly,
         permissions: spec.permissions || 'unrestricted',
         conversationId: spec.conversation_id,
+        disableNotify: Boolean(spec.disable_notify),
       });
       const spawnCmd = buildSpawnCommand(spec.binary, inv.args);
       const rememberSession = (convId) => rememberWorkerSession(jobId, driver.id, convId, root);

@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 
 export const TARGET_MODEL_SHORTCUTS = {
   agy: ['neon', 'carbon', 'hydrogen', 'opus', 'sonnet'],
@@ -44,6 +44,7 @@ export const BUILTIN_CONFIG = {
       effort: 'high',
       askModel: 'gpt-6.2-sol',
       askEffort: 'low',
+      disableNotify: false,
     },
     claude: {
       model: 'sonnet',
@@ -158,11 +159,15 @@ function isPermissionMode(value) {
   return value === 'restricted' || value === 'unrestricted';
 }
 
+function isConfigObject(value) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
 function readJsonIfExists(filePath) {
   if (!filePath || !fs.existsSync(filePath)) return null;
   try {
     const parsed = JSON.parse(fs.readFileSync(filePath, 'utf8'));
-    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : null;
+    return isConfigObject(parsed) ? parsed : null;
   } catch {
     return null;
   }
@@ -294,12 +299,64 @@ export function resolveEffectivePermissions(
   return 'unrestricted';
 }
 
+export function resolveCodexDisableNotify(config) {
+  return Boolean(config?.defaults?.codex?.disableNotify);
+}
+
 export function ensureDefaultGlobalConfig() {
   const file = globalConfigFilePath();
   if (fs.existsSync(file)) return { path: file, created: false };
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, '{}\n');
+  try {
+    fs.writeFileSync(file, '{}\n', { flag: 'wx' });
+  } catch (error) {
+    if (error.code !== 'EEXIST') throw error;
+    return { path: file, created: false };
+  }
   return { path: file, created: true };
+}
+
+export function applyRestrictedGlobalDefaults() {
+  const file = globalConfigFilePath();
+  let content = '{}';
+  let mode = 0o666;
+  try {
+    content = fs.readFileSync(file, 'utf8');
+    mode = fs.statSync(file).mode & 0o777;
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error;
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+  }
+  let config;
+  try {
+    config = JSON.parse(content);
+  } catch (error) {
+    throw new Error(`invalid JSON in global config ${file}: ${error.message}`, { cause: error });
+  }
+  if (!isConfigObject(config)) throw new Error(`global config ${file} must contain a JSON object`);
+
+  const { defaults = {} } = config;
+  if (!isConfigObject(defaults)) {
+    throw new Error(`defaults in global config ${file} must be an object`);
+  }
+  const { codex = {} } = defaults;
+  if (!isConfigObject(codex)) {
+    throw new Error(`defaults.codex in global config ${file} must be an object`);
+  }
+  if (config.permissions === 'restricted' && codex.disableNotify === true) {
+    return { updated: false };
+  }
+
+  config.permissions = 'restricted';
+  config.defaults = { ...defaults, codex: { ...codex, disableNotify: true } };
+  const tmp = `${file}.${randomUUID()}.tmp`;
+  try {
+    fs.writeFileSync(tmp, JSON.stringify(config, null, 2) + '\n', { mode, flag: 'wx' });
+    fs.renameSync(tmp, file);
+  } finally {
+    fs.rmSync(tmp, { force: true });
+  }
+  return { updated: true };
 }
 
 export function writeConfigTemplate(targetFile) {

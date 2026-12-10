@@ -10,6 +10,7 @@ import {
   cospanHomeDir,
   globalConfigFilePath,
   loadEffectiveConfig,
+  resolveCodexDisableNotify,
   resolveEffectivePermissions,
   trajectoryConfigFilePath,
   workspaceTrajectoryDir,
@@ -17,6 +18,7 @@ import {
 } from '../runtime/targets/config.mjs';
 import { die } from '../runtime/jobs/contract.mjs';
 import { repoRoot } from '../runtime/jobs/store.mjs';
+import { validatePermissionsFlags } from './args.mjs';
 import {
   checkForUpdate,
   detectStaleConfigOverrides,
@@ -37,6 +39,7 @@ function pingTarget(targetId, binary, config) {
     workspace,
     readonly: true,
     permissions,
+    disableNotify: targetId === 'codex' && resolveCodexDisableNotify(config),
   });
   const spawnCmd = buildSpawnCommand(binary, inv.args);
   const t0 = Date.now();
@@ -246,7 +249,26 @@ function formatCodexRegistrationStatus(reg) {
   return reg.ok ? 'OK' : 'WARN (see --json)';
 }
 
+function parseInstallTargets(csv) {
+  if (csv === undefined) return null;
+  const normalized = csv
+    .split(',')
+    .map((id) => id.trim().toLowerCase())
+    .filter(Boolean);
+  const targets = [...new Set(normalized)];
+  const validTargets = listActiveTargetIds();
+  if (targets.length === 0) die('--targets requires at least one target');
+  const unknown = targets.filter((id) => !validTargets.includes(id));
+  if (unknown.length > 0) {
+    die(
+      `unknown --targets value: ${unknown.join(', ')} (valid targets: ${validTargets.join(', ')})`
+    );
+  }
+  return targets;
+}
+
 export function cmdInstall(opts) {
+  validatePermissionsFlags(opts);
   const host = (opts.host || 'all').toLowerCase();
   if (!['all', 'agy', 'codex'].includes(host)) {
     die(`invalid --host "${opts.host}" (expected all|agy|codex)`);
@@ -255,6 +277,10 @@ export function cmdInstall(opts) {
     host,
     force: Boolean(opts.force),
     registerWithCodexCli: !opts.noCodexCli,
+    targets: parseInstallTargets(opts.targets),
+    includeFlow: !opts.noFlow,
+    restricted: Boolean(opts.restricted),
+    withAgyRule: Boolean(opts.withAgyRule),
   });
 
   if (opts.json) {
@@ -263,7 +289,8 @@ export function cmdInstall(opts) {
   }
 
   if (outcome.configFile) {
-    const verb = outcome.configFile.created ? 'Created' : 'Verified';
+    const { created, updated } = outcome.configFile;
+    const verb = created ? 'Created' : updated ? 'Updated' : 'Verified';
     process.stdout.write(`${verb} global config -> ${outcome.configFile.path}\n`);
   }
   process.stdout.write(`Pinned discovered target binaries -> ${outcome.targetsPath}\n`);
@@ -271,7 +298,8 @@ export function cmdInstall(opts) {
     if (r.host === 'agy') {
       process.stdout.write(
         `Installed Antigravity host bundle -> ${r.pluginDir}\n` +
-          `  skills: ${r.skills.join(', ')}\n`
+          `  skills: ${r.skills.join(', ')}\n` +
+          (r.rule ? `  rule: ${r.rule}\n` : '')
       );
     } else if (r.host === 'codex') {
       const regStatus = formatCodexRegistrationStatus(r.registration);

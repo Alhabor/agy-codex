@@ -18,6 +18,7 @@ const VALUE_FLAGS = new Set([
   '--prompt',
   '--prompt-file',
   '--host',
+  '--targets',
   '--config',
 ]);
 
@@ -39,6 +40,8 @@ const BOOL_FLAGS = new Set([
   '--workspace',
   '--trajectory',
   '--no-codex-cli',
+  '--no-flow',
+  '--with-agy-rule',
   '--check',
   '--ping',
   '--offline',
@@ -54,6 +57,8 @@ const BOOL_FLAG_ALIASES = {
   '-v': 'version',
   '--version': 'version',
   '--no-codex-cli': 'noCodexCli',
+  '--no-flow': 'noFlow',
+  '--with-agy-rule': 'withAgyRule',
   '--full-access': 'unrestricted',
   '--unrestricted': 'unrestricted',
 };
@@ -220,6 +225,7 @@ export function printHelp() {
     '    [--config <path>] [--json]',
     '  cospan doctor [--check] [--ping] [--offline] [--json]',
     '  cospan install [--host all|agy|codex] [--force] [--no-codex-cli] [--json]',
+    '    [--targets <csv>] [--no-flow] [--restricted] [--with-agy-rule]',
     '',
     ...formatHelpEffortLines(),
     '',

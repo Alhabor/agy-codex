@@ -121,11 +121,13 @@ export const codexDriver = {
     readonly = false,
     permissions = 'unrestricted',
     conversationId = null,
+    disableNotify = false,
   }) {
     const unrestricted = permissions !== 'restricted';
     const modelFlags = [
       ...(model ? ['-m', model] : []),
       ...(effort ? ['-c', `model_reasoning_effort="${effort}"`] : []),
+      ...(disableNotify ? ['-c', 'notify=[]'] : []),
     ];
 
     if (kind === 'ask') {
