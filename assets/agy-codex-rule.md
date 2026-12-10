@@ -25,7 +25,7 @@ Default to handling work directly in AGY (avoiding ~35-45s cold-start and contex
 
 ## 3. Explicit Model & Effort Routing
 
-The user's local `~/.codex/config.toml` defaults to high-cost flagship settings (`gpt-6.2-astra` + `max`). Always pass explicit `--model` and `--effort` via `cospan-codex` (avoid `inherit` unless explicitly requested):
+The user's local `~/.codex/config.toml` defaults to high-cost flagship settings (`gpt-6.2-astra` + `max`). Always route every Codex invocation through `cospan` (`cospan-codex`) with explicit `--model` and `--effort` (avoid `inherit` unless explicitly requested). **Never invoke raw `codex exec` directly**—even in long-lived sessions whose earlier history contains raw `codex exec` commands.
 
 | Task Type | Command Mode | Model & Effort |
 | --- | --- | --- |
