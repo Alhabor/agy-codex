@@ -354,29 +354,37 @@ test('skill-template renders 4 primitives, Core Flow Principles, and Session exa
   );
 });
 
-test('in-repo .cospan/flows ships loadable workspace dev and review presets', async () => {
+test('in-repo .cospan/flows ships loadable dev-backend, dev-misc, and review presets', async () => {
   const repoRootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
   const wsFlows = listFlows(repoRootDir).filter((item) => item.scope === 'workspace');
   assert.deepEqual(
     wsFlows.map((item) => item.name),
-    ['dev', 'review']
+    ['dev-backend', 'dev-misc', 'review']
   );
 
-  for (const name of ['dev', 'review']) {
+  for (const name of ['dev-backend', 'dev-misc', 'review']) {
     const resolved = resolveFlowFile(name, repoRootDir);
     assert.equal(resolved.scope, 'workspace');
     const runner = await loadFlowRunner(resolved.filePath);
     assert.equal(typeof runner, 'function');
   }
 
-  const devSrc = fs.readFileSync(
-    path.join(repoRootDir, '.cospan', 'flows', 'dev', 'flow.mjs'),
-    'utf8'
-  );
-  assert.match(devSrc, /Unresolved Review Blockers/);
-  assert.match(devSrc, /evaluator: codeReviewer/);
-  assert.match(devSrc, /evaluator: diffSimplifier/);
-  assert.match(devSrc, /maxRounds: 2/);
-  assert.match(devSrc, /maxRounds: 1/);
-  assert.doesNotMatch(devSrc, /VERDICT_SCHEMA/);
+  for (const [name, envPrefix] of [
+    ['dev-backend', 'COSPAN_DEV_BACKEND'],
+    ['dev-misc', 'COSPAN_DEV_MISC'],
+  ]) {
+    const src = fs.readFileSync(
+      path.join(repoRootDir, '.cospan', 'flows', name, 'flow.mjs'),
+      'utf8'
+    );
+    assert.match(src, new RegExp(`${envPrefix}_CODER`));
+    assert.match(src, new RegExp(`${envPrefix}_EFFORT`));
+    assert.match(src, /Unresolved Review Blockers/);
+    assert.match(src, /blocked:\s*true/);
+    assert.match(src, /evaluator: codeReviewer/);
+    assert.match(src, /evaluator: diffSimplifier/);
+    assert.match(src, /maxRounds: 2/);
+    assert.match(src, /maxRounds: 1/);
+    assert.doesNotMatch(src, /VERDICT_SCHEMA/);
+  }
 });

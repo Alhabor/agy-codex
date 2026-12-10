@@ -104,7 +104,13 @@ Unlike vendor-locked workflows tied to a single coding app or proprietary DSL, `
 
 ![Animated cospan-flow demo: run .cospan/flows/ship/flow.mjs using orchestrate() and refine() across all 5 harnesses (Claude, Antigravity, DeepSeek, Grok, Codex) with a live stage flow profile on the left and a real-time sidebar flow tree on the right](assets/cuj-cospan-flow.svg)
 
-Your host agent runs the workflow detached out-of-process (or can author a new flow for you), keeps your context window clean, and profiles stage bottlenecks automatically (with optional PR-ready Mermaid traces via `trace.upsertIn(prBody)`). See this repo's two live workflows: [`.cospan/flows/review/flow.mjs`](.cospan/flows/review/flow.mjs) (read-only parallel review + simplify) and [`.cospan/flows/dev/flow.mjs`](.cospan/flows/dev/flow.mjs) (end-to-end dev using native `refine()` review -> simplify loops).
+Your host agent runs the workflow detached out-of-process (or can author a new flow for you), keeps your context window clean, and profiles stage bottlenecks automatically (with optional PR-ready Mermaid traces via `trace.upsertIn(prBody)`).
+
+### Real workflows this repo runs on itself
+
+Cospan dogfoods two end-to-end dev tracks — [`.cospan/flows/dev-backend/flow.mjs`](.cospan/flows/dev-backend/flow.mjs) for core runtime/CLI work and [`.cospan/flows/dev-misc/flow.mjs`](.cospan/flows/dev-misc/flow.mjs) for sidebar UI/docs/mixed work — plus [`.cospan/flows/review/flow.mjs`](.cospan/flows/review/flow.mjs) for standalone read-only review + simplify:
+
+![Cospan's two live dev workflows: dev-backend (Core · Runtime) and dev-misc (UI · Docs · Mixed)](assets/flow-dev-cards.png)
 
 <details>
 <summary>Full example: end-to-end feature workflow composing all 4 primitives (<code>.cospan/flows/ship/flow.mjs</code>)</summary>

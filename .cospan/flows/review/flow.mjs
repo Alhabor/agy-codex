@@ -1,4 +1,4 @@
-// Plain read-only review flow (no edits, no refix loop). For end-to-end dev + refix, see ../dev/flow.mjs.
+// Plain read-only review flow (no edits, no refix loop). For end-to-end dev + refix, see ../dev-backend/flow.mjs and ../dev-misc/flow.mjs.
 import { agent } from 'cospan/flow';
 import scopeInstructions from './scope.md';
 
