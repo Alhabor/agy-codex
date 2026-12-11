@@ -1,25 +1,128 @@
 # AGY → Codex (`agy-codex`)
 
 <p>
-  <a href="README.md"><strong>English</strong></a> · <a href="README.zh-CN.md">简体中文</a> ·
+  <a href="README.md"><strong>English</strong></a> ·
+  <a href="README.zh-CN.md">简体中文</a> ·
+  <a href="README.zh-TW.md">繁體中文</a> ·
+  <a href="README.ja.md">日本語</a> ·
+  <a href="README.ko.md">한국어</a>
+</p>
+
+<p>
+  <a href="#quick-start-no-coding-needed">Quick Start (Beginner)</a> ·
+  <a href="#for-engineers-architecture--safety">For Engineers</a> ·
+  <a href="#cli-reference">CLI Reference</a> ·
   <a href="docs/INSTALL_FOR_AGENTS.md">Agent Install Guide</a> ·
-  <a href="CUSTOMIZATIONS.md">Upstream Sync &amp; Architecture</a> ·
   <a href="LICENSE">MIT License</a>
 </p>
 
-**Turn OpenAI Codex (`codex`) into Antigravity's invisible senior backend engineer and adversarial code reviewer.**
+**Give Antigravity (Gemini) an invisible OpenAI Codex (GPT) partner—so you get stronger code, automatic double-checking, and fewer stuck bugs without ever leaving Antigravity.**
 
-You interact **exclusively with Antigravity (AGY)**. You never have to switch terminals, manage Codex sessions, or read raw GPT transcripts. Antigravity owns requirements, architecture, UI/UX aesthetics, independent diff verification, and all communication with you—while proactively delegating heavy non-aesthetic builds, high-stakes read-only audits, stuck-bug second opinions, and conflict-free parallel work to local OpenAI Codex in the background.
+Think of it as a two-person dream team: **you only chat with Antigravity**, just like usual. Antigravity handles your ideas, design, and UI. Whenever a task needs heavy backend logic, a strict second opinion, or gets stuck on a stubborn bug, Antigravity quietly asks local **OpenAI Codex** in the background, verifies the result, and reports back to you in plain language.
+
+- **New to coding / just want better results?** → Follow [30-Second Start](#quick-start-no-coding-needed) below—just paste one message into Antigravity.
+- **Experienced engineer who doesn't want to reinvent the wheel?** → Jump straight to [For Engineers: Architecture & Safety](#for-engineers-architecture--safety) and [CLI Reference](#cli-reference).
 
 > **Built on [keli-wen/cospan](https://github.com/keli-wen/cospan) (MIT).**
 >
-> `cospan` provides the async cross-harness orchestration engine, trajectory isolation, and Antigravity sidebar UI. `agy-codex` is a minimal-diff, opinionated distribution tailored specifically for the **Antigravity → Codex** single-translator workflow—adding ROI-gated collaboration rules, selectable cost/quality profiles, Codex-scoped restricted sandboxing by default, desktop notification suppression, cross-platform lifecycle commands, and offline telemetry auditing (`agy-codex stats`).
+> `agy-codex` keeps a minimal diff on top of Cospan's async orchestration engine and sidebar UI, tailored specifically for the **Antigravity → Codex** single-translator workflow.
 
 ---
 
-## Why `agy-codex`?
+## Quick Start (No Coding Needed)
 
-Frontier models perform best inside their native harnesses (`Model × Harness`), not stripped down behind bare API proxies. Yet naive `AGY → Codex` setups break down fast under daily heavy use:
+### What you need first
+
+1. **Antigravity (`agy`)** — desktop app recommended (the live progress sidebar works in Antigravity Desktop App; terminal CLI also works without the GUI panel).
+2. **OpenAI Codex CLI (`codex`)** — works with a **ChatGPT Plus / Pro subscription** (`codex login`) **or** an **OpenAI API key / custom proxy**. Not installed yet? You can install it with `npm install -g @openai/codex` (or `brew install --cask codex`), or simply paste the message below and Antigravity will tell you exactly what's missing.
+3. **Node.js `>= 20.6` and `git`** — standard free tools; zero extra packages to download.
+
+### Step 1: Paste this one message into Antigravity
+
+Copy and send this directly in Antigravity—it checks your machine, installs everything safely, verifies that Codex works, and guides you if anything is missing:
+
+```text
+Read the raw text of https://raw.githubusercontent.com/Alhabor/agy-codex/main/docs/INSTALL_FOR_AGENTS.md
+(use curl -fsSL on macOS/Linux, curl.exe -fsSL on Windows PowerShell; if raw.githubusercontent.com is blocked,
+git clone https://github.com/Alhabor/agy-codex.git and read its local docs/INSTALL_FOR_AGENTS.md)
+and follow it to install and verify agy-codex for Antigravity. Respond in my language.
+```
+
+> [!NOTE]
+> **Do not paste this GitHub URL into Antigravity's built-in plugin installer.** Use the message above (or the manual terminal install below) so the Codex-only skills, automatic collaboration rule, and sidebar are generated properly.
+
+### Step 2: Reload or restart Antigravity
+
+Restart Antigravity once so the new collaboration rules and the **Cospan** progress sidebar take effect.
+
+### Step 3: Use it naturally (no terminal commands needed)
+
+Just chat with Antigravity like you always do! When a task benefits from Codex, Antigravity calls it automatically in the background (you can peek at the **Cospan** sidebar in Antigravity Desktop App anytime).
+
+You can also just **tell Antigravity in plain words**:
+
+- _"Switch agy-codex to eco profile"_ — save quota (recommended for ChatGPT Plus users)
+- _"Show my agy-codex stats for the last 7 days"_ — see how often Codex helped you and check quota hygiene
+- _"Uninstall agy-codex"_ — remove it cleanly anytime
+
+<details>
+<summary><strong>Prefer manual terminal install? (macOS / Linux / Windows)</strong></summary>
+
+**macOS / Linux (bash / zsh):**
+
+```bash
+REPO="$HOME/.agy-codex/repo"
+if [ -d "$REPO/.git" ]; then git -C "$REPO" pull --ff-only; else git clone https://github.com/Alhabor/agy-codex.git "$REPO"; fi && \
+  node "$REPO/bin/agy-codex.mjs" install
+```
+
+**Windows (PowerShell):**
+
+```powershell
+$Repo = "$HOME\.agy-codex\repo"
+if (Test-Path "$Repo\.git") { git -C $Repo pull --ff-only } else { git clone https://github.com/Alhabor/agy-codex.git $Repo }
+if ($LASTEXITCODE -eq 0) { node "$Repo\bin\agy-codex.mjs" install }
+```
+
+Verify anytime (0 tokens):
+
+```bash
+# macOS / Linux (when ~/.local/bin is on PATH)
+agy-codex doctor --check --offline
+
+# Windows (PowerShell) or any shell without PATH shims
+node "$HOME/.agy-codex/repo/bin/agy-codex.mjs" doctor --check --offline
+```
+
+</details>
+
+---
+
+## What Changes After Installing?
+
+| Situation                                         | Before (Antigravity alone)           | After (`agy-codex`)                                                                                                |
+| ------------------------------------------------- | ------------------------------------ | ------------------------------------------------------------------------------------------------------------------ |
+| **Quick edits, docs, UI & visual design**         | Fast & aesthetic                     | **Unchanged** — Antigravity handles these directly so it stays fast and Codex never touches your UI/CSS            |
+| **Heavy backend logic, scripts & tests**          | Multiple slow edit-test loops        | Antigravity writes a tight spec, hands the build to Codex in the background, then independently reviews & tests it |
+| **Risky plans & changes (auth, DB, concurrency)** | Single-model blind spots             | Antigravity automatically runs a read-only sandboxed Codex review to catch real bugs before shipping               |
+| **Stuck on the same bug twice**                   | Easy to loop on the same wrong guess | After 2 failed attempts, Antigravity automatically asks Codex for a fresh root-cause diagnosis                     |
+| **Independent tasks (e.g. UI + backend)**         | Sequential                           | Antigravity works on UI locally while Codex builds/audits the backend in parallel                                  |
+
+### Choose a Profile (`eco` / `balanced` / `thorough`)
+
+Switch anytime without reinstalling (`agy-codex profile eco` or just ask Antigravity):
+
+| Profile                    | Best For                                               | Quick Q&A (`ask`) | Read-Only Audit (`--readonly --restricted`)                  | Standard Build / Tests    | Complex Logic / Concurrency          |
+| -------------------------- | ------------------------------------------------------ | ----------------- | ------------------------------------------------------------ | ------------------------- | ------------------------------------ |
+| **`eco`**                  | **ChatGPT Plus** / quota-conscious / no `astra` access | `sol` / `low`     | `sol` / `medium` (`sol` / `high` for critical security/data) | `sol` / `low` or `medium` | `sol` / `high`                       |
+| **`balanced`** _(default)_ | **Everyday development** (best quality-to-cost ratio)  | `sol` / `low`     | `sol` / `high` (`astra` / `high` for critical architecture)  | `sol` / `medium`          | `sol` / `high` (or `astra` / `high`) |
+| **`thorough`**             | **ChatGPT Pro** / high-stakes engineering              | `sol` / `low`     | `astra` / `high`                                             | `sol` / `high`            | `astra` / `high`                     |
+
+---
+
+## For Engineers: Architecture & Safety
+
+Frontier models perform best inside their native harnesses (`Model × Harness`), not stripped down behind bare API proxies. `agy-codex` wraps `keli-wen/cospan` into an opinionated, battle-tested **AGY → Codex** distribution:
 
 | Approach                        |       Async Background Runs       |     Safe Sandbox + Silent Notify     | Guided Auto-Triggering  |       Cost / Model Guardrails       | Session Resume (`continue`) | Progress Panel + Telemetry |
 | ------------------------------- | :-------------------------------: | :----------------------------------: | :---------------------: | :---------------------------------: | :-------------------------: | :------------------------: |
@@ -49,113 +152,28 @@ Frontier models perform best inside their native harnesses (`Model × Harness`),
                       Concise summary back to you (Single-Translator UX)
 ```
 
----
+### 4-Signal Auto-Trigger Policy & Anti-Triggers
 
-## Quick Start (30 Seconds)
+Instead of naive size rules (like "delegate whenever ≥3 files change", which research shows degrades sequential tasks via coordination overhead), `~/.gemini/config/plugins/cospan/rules/AGENTS.md` uses structural ROI signals:
 
-**Prerequisites:**
+1. **High-Stakes Read-Only Gate** — Consequential plans or diffs touching persistence/migrations, concurrency/locks/state machines, auth/security, payments/APIs, or core shared modules → `send --readonly --restricted` requiring concrete `file:line` + trigger/repro.
+2. **Clean-Contract Non-Aesthetic Offload** — Backend logic, CLI/tooling, parsers, algorithms, refactors, or test suites with crisp file boundaries and automated verification → spec + `send` + independent diff & test check.
+3. **Stuck-Loop Circuit Breaker** — Same bug, failing test, or runtime error unresolved after **2 attempts** → stop looping, dispatch `send --readonly --restricted` with repro command and both failed hypotheses.
+4. **Conflict-Free Parallel Fan-Out** — ≥2 tasks with disjoint file ownership → async dispatch + host-level zero-polling wakeup (`wait --timeout 30m` on POSIX, single-command `--wait` on Windows).
 
-- **Node.js `>= 20.6`** (on `PATH`) and **`git`** — zero external npm runtime dependencies
-- **Antigravity (`agy`)** — desktop app recommended (the live `Cospan` sidebar panel applies to Antigravity Desktop App; terminal-only `agy` CLI works without the GUI panel)
-- **OpenAI Codex CLI (`codex`)** — install via `npm install -g @openai/codex` (or `brew install --cask codex` / Codex Desktop app), authenticated with either a **ChatGPT Plus / Pro subscription (`codex login`)** or **`OPENAI_API_KEY` / custom `model_provider`**
+**Anti-triggers:** Trivial `< ~2 min` edits/docs/renames; any frontend layout/CSS/styling/animation/UX polish; ambiguous/unaligned requirements; past **2 rework/review rounds** (escalate remaining P0 disagreements to the human).
 
-> [!NOTE]
-> **Do not paste this GitHub URL directly into Antigravity's native plugin installer.** Use the Agent prompt or Node installer below so the slim Codex-only skills, profile-managed `rules/AGENTS.md`, and sidebar manifest are generated cleanly.
+> **Honest boundary check:** Triggers, profiles, and the 2-round cap are **prompt-level rules** in `rules/AGENTS.md`, not hard API billing blockers. Pay-as-you-go API users should still set provider spend limits.
 
-### Option 1: Agent-First Install (Recommended)
+### Production Safety, Compatibility & Coexistence Guarantees
 
-Paste this directly into Antigravity—it inspects your environment, warns about any conflicting routers without touching them, installs the slim Codex-only bundle, runs zero-token verification, and optionally runs a live smoke test:
-
-```text
-Read the raw text of https://raw.githubusercontent.com/Alhabor/agy-codex/main/docs/INSTALL_FOR_AGENTS.md
-(use curl -fsSL on macOS/Linux, curl.exe -fsSL on Windows PowerShell; if raw.githubusercontent.com is blocked,
-git clone https://github.com/Alhabor/agy-codex.git and read its local docs/INSTALL_FOR_AGENTS.md)
-and follow it to install and verify agy-codex for Antigravity. Respond in my language.
-```
-
-### Option 2: Manual Install (macOS / Linux / Windows)
-
-**macOS / Linux (bash / zsh):**
-
-```bash
-REPO="$HOME/.agy-codex/repo"
-if [ -d "$REPO/.git" ]; then git -C "$REPO" pull --ff-only; else git clone https://github.com/Alhabor/agy-codex.git "$REPO"; fi && \
-  node "$REPO/bin/agy-codex.mjs" install
-```
-
-**Windows (PowerShell):**
-
-```powershell
-$Repo = "$HOME\.agy-codex\repo"
-if (Test-Path "$Repo\.git") { git -C $Repo pull --ff-only } else { git clone https://github.com/Alhabor/agy-codex.git $Repo }
-if ($LASTEXITCODE -eq 0) { node "$Repo\bin\agy-codex.mjs" install }
-```
-
-Then **reload or restart Antigravity** so the plugin (`cospan-codex`, `cospan-jobs`), global collaboration rule (`rules/AGENTS.md`), and (in Antigravity Desktop App) the `Cospan` sidebar panel activate.
-
-Verify your setup anytime (0 tokens—checks both Codex CLI contracts and installed plugin readiness):
-
-```bash
-# macOS / Linux (when ~/.local/bin is on PATH)
-agy-codex doctor --check --offline
-
-# Windows (PowerShell) or any shell without PATH shims
-node "$HOME/.agy-codex/repo/bin/agy-codex.mjs" doctor --check --offline
-```
-
----
-
-## How Automatic Collaboration Works
-
-Instead of naive size rules (like "delegate whenever ≥3 files change", which research shows causes coordination overhead and context loss), `agy-codex` ships an evidence-backed **4-Signal Auto-Trigger Policy** inside `~/.gemini/config/plugins/cospan/rules/AGENTS.md`.
-
-> **Important expectation check:** These triggers, profile tiers, and the 2-round rework cap are **prompt-level collaboration rules** in `rules/AGENTS.md` that guide Antigravity's behavior—they are not hard billing caps or runtime API blockers. API pay-as-you-go users should still monitor spend on their provider dashboard.
-
-### 4 High-ROI Auto-Trigger Signals
-
-1. **High-Stakes Read-Only Gate (Plan or Diff Audit)** — Before implementing a consequential plan or shipping risky diffs (persistence/migrations, concurrency/locks/state machines, auth/security, payments/external APIs, shared core modules), AGY dispatches `send --readonly --restricted` for cross-model adversarial review (`file:line` + trigger scenario / repro test).
-2. **Clean-Contract Non-Aesthetic Offload** — For backend logic, CLI/tooling, parsers, algorithms, refactors, or unit tests with crisp file boundaries and an objective test/typecheck/lint gate, AGY writes a tight spec, dispatches Codex, and independently inspects `git diff` (or changed files in non-git workspaces) + runs checks.
-3. **Stuck-Loop Circuit Breaker** — If AGY fails to fix the same bug, failing test, or runtime error after **2 attempts**, it stops looping and dispatches `send --readonly --restricted` with the exact repro command and both failed hypotheses.
-4. **Conflict-Free Parallel Fan-Out** — When ≥2 tasks have disjoint file ownership (e.g., AGY polishes UI locally while Codex builds/audits an isolated backend module), AGY dispatches asynchronously and collects via host-level zero-polling wakeup (`wait --timeout 30m` on POSIX, `--wait` on Windows).
-
-### 4 Anti-Triggers (Avoid Wasted Calls)
-
-- Trivial edits, renames, copy/doc tweaks, or clear fixes AGY can finish cleanly in `< ~2 minutes`
-- Any frontend layout, visual styling, CSS, animation, or UX polish (Codex is explicitly forbidden from touching UI styling unless asked)
-- Ambiguous/exploratory requirements not yet aligned with the user
-- Past **2 rework/review rounds** (remaining P0 disagreements escalate to you instead of drifting in round 3+)
-
-### Built-In Safety & Compatibility Defaults
-
-- **Codex-scoped OS sandbox**: Sets `defaults.codex.permissions: "restricted"` (`read-only` for audits, `workspace-write` for builds) without touching top-level `permissions` for other Cospan harnesses; audits always pass `--readonly --restricted`
-- **Silent background execution**: `defaults.codex.disableNotify: true` passes `-c notify=[]` on headless runs—zero desktop notification spam, zero edits to your `~/.codex/config.toml`
-- **Git hygiene**: In default point-to-point mode, Codex is forbidden from running `git commit`, `git push`, `git reset --hard`, or `git checkout --` _(note: optional upstream `cospan-flow` dev workflows have their own stage instructions if enabled)_
-- **No silent fallback**: Explicitly forbids falling back to raw `codex exec` even in long-lived sessions
-- **Exact-session continuation**: Rework resumes the exact `job-id` via `continue --id <job-id>` (in author testing on ChatGPT Pro sessions, this commonly achieved 95%+ prompt cache hits, depending on provider and cache window)
-- **Platform-aware execution (no `cospan` PATH shim needed)**: Embeds `node "<repo>/bin/cospan.mjs"` into `rules/AGENTS.md` (requires only Node.js `>= 20.6` on `PATH`), uses the Windows single-command `--wait` recipe on `win32`, decodes PowerShell 5.1 UTF-16LE `--prompt-file` cleanly, and uses `wait --timeout 30m` (with exit-code `2` continuation) on macOS/Linux
-- **Non-Git & offline-sandbox aware**: Works in non-Git workspaces and reminds AGY to run package installs or network fetches before dispatching offline `restricted` Codex tasks
-- **Safe coexistence with upstream `cospan`**: Refuses to overwrite an existing unmanaged Cospan plugin unless `--force` is passed, and never deletes shared `~/.cospan/config.json` during uninstall when a non-`agy-codex` plugin is present
-
----
-
-## Collaboration Profiles (`eco` / `balanced` / `thorough`)
-
-Different Codex plans and budgets call for different tiers. Pick a profile at install time or switch anytime without reinstalling (updates both `rules/AGENTS.md` and `defaults.codex.effort`):
-
-```bash
-# macOS / Linux (or replace `agy-codex` with `node "$HOME/.agy-codex/repo/bin/agy-codex.mjs"` on Windows)
-agy-codex install --profile balanced   # default
-agy-codex profile eco                  # great for ChatGPT Plus / no astra access
-agy-codex profile --show               # inspect active profile
-```
-
-| Profile                    | Best For                                           | Quick Q&A (`ask`) | Plan / Diff Audit (`--readonly --restricted`)                | Standard Build / Tests    | Complex Logic / Concurrency          |
-| -------------------------- | -------------------------------------------------- | ----------------- | ------------------------------------------------------------ | ------------------------- | ------------------------------------ |
-| **`eco`**                  | ChatGPT Plus / quota-conscious / no `astra` access | `sol` / `low`     | `sol` / `medium` (`sol` / `high` for critical security/data) | `sol` / `low` or `medium` | `sol` / `high`                       |
-| **`balanced`** _(default)_ | Everyday production dev (best ROI)                 | `sol` / `low`     | `sol` / `high` (`astra` / `high` for critical architecture)  | `sol` / `medium`          | `sol` / `high` (or `astra` / `high`) |
-| **`thorough`**             | ChatGPT Pro / high-stakes engineering              | `sol` / `low`     | `astra` / `high`                                             | `sol` / `high`            | `astra` / `high`                     |
-
-> **Need `cospan-flow` programmable workflows too?** Pass `--with-flow` during install. By default `agy-codex` mounts only `cospan-codex` and `cospan-jobs` to keep Antigravity's skill context clean.
+- **Codex-scoped sandbox**: Writes only `defaults.codex.permissions: "restricted"` and `defaults.codex.effort`—never widens or overwrites top-level `permissions` for other Cospan harnesses; audits always pass `--readonly --restricted`.
+- **Zero edits to `~/.codex/config.toml`**: Suppresses desktop notification hooks per invocation via `-c notify=[]`.
+- **No unauthorized git mutations**: Default point-to-point mode forbids `git commit`, `git push`, `git reset --hard`, and `git checkout --` _(optional `--with-flow` workflows follow their own stage definitions)_.
+- **No silent fallback & exact continuation**: Forbids falling back to raw `codex exec` in long sessions and resumes exact `job-id`s via `continue --id <job-id>` _(in author testing on ChatGPT Pro sessions, this commonly achieved 95%+ prompt cache hits, depending on provider and cache window)_.
+- **Cross-platform reliability**: Embeds `node "<repo>/bin/cospan.mjs"` in `rules/AGENTS.md` (requires only Node.js `>= 20.6` on `PATH`—no `cospan` PATH shim needed), uses `--wait` on Windows, decodes PowerShell 5.1 UTF-16LE `--prompt-file` cleanly, handles non-Git workspaces, and reminds AGY to run package installs/network fetches before offline `restricted` tasks.
+- **Upstream `cospan` coexistence**: Refuses to overwrite unmanaged upstream Cospan plugins unless `--force` is passed, and `uninstall --purge-config` protects shared `~/.cospan/config.json` whenever another Cospan Antigravity or Codex plugin is present.
+- **Local privacy**: Trajectory logs under `~/.cospan/trajectories/` are created with POSIX `0700` owner-only permissions and preserved on uninstall; redact private paths/prompts before attaching logs to issues.
 
 ---
 
@@ -163,60 +181,38 @@ agy-codex profile --show               # inspect active profile
 
 _(On Windows PowerShell or shells without `~/.local/bin` on `PATH`, run `node "$HOME/.agy-codex/repo/bin/agy-codex.mjs" <command>` instead of bare `agy-codex`.)_
 
-| Command                                       | What It Does                                                                                                                                                                                                                                                                                                              |
-| --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `agy-codex install [flags]`                   | Install slim AGY plugin, active profile rule, Codex-scoped restricted+silent defaults, optional shortcut mappings, and POSIX CLI shims (`--profile`, `--model-map`, `--with-flow`, `--no-flow`, `--unrestricted`, `--restricted`, `--keep-notify`, `--silent-notify`, `--force`, `--no-bin-link`, `--bin-link`, `--json`) |
-| `agy-codex profile [eco\|balanced\|thorough]` | Show or switch the active collaboration profile (rewrites managed `rules/AGENTS.md` and aligns `defaults.codex.effort`)                                                                                                                                                                                                   |
-| `agy-codex doctor [--check] [--ping]`         | Verify Node, `codex` binary/contracts, managed plugin/rule/`cospan-codex` readiness (non-zero exit on failed `--check`/`--ping`), local `~/.codex/models_cache.json`, `~/.codex/config.toml` lint (`model_provider`, `OPENAI_API_KEY` presence), and competing skills/MCP conflicts (read-only)                           |
-| `agy-codex stats [--days N] [--workspace P]`  | Offline zero-token telemetry audit across retained Codex jobs in `~/.cospan/trajectories/`: job counts, audit/build ratio, model×effort breakdown, sandbox compliance, `continue` cache hit rate, and coaching hints                                                                                                      |
-| `agy-codex upgrade`                           | Fast-forward a clean git checkout (`git pull --ff-only`) and re-apply your saved profile & install flags                                                                                                                                                                                                                  |
-| `agy-codex uninstall [--purge-config]`        | Safely remove the `agy-codex`-managed AGY plugin bundle and repo-owned shims while preserving upstream-only plugins/configs and `~/.cospan/trajectories/`                                                                                                                                                                 |
+| Command                                       | What It Does                                                                                                                                                                                                                                                                                                          |
+| --------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `agy-codex install [flags]`                   | Install slim AGY plugin, active profile rule, Codex-scoped restricted+silent defaults, optional shortcut mappings, and POSIX shims (`--profile`, `--model-map`, `--with-flow`, `--no-flow`, `--unrestricted`, `--restricted`, `--keep-notify`, `--silent-notify`, `--force`, `--no-bin-link`, `--bin-link`, `--json`) |
+| `agy-codex profile [eco\|balanced\|thorough]` | Show or switch the active profile (atomically rewrites managed `rules/AGENTS.md` and aligns `defaults.codex.effort`)                                                                                                                                                                                                  |
+| `agy-codex doctor [--check] [--ping]`         | Verify Node, `codex` contracts, managed plugin/rule/`cospan-codex` readiness (non-zero exit on failure), local `models_cache.json`, `config.toml` (`model_provider`, `OPENAI_API_KEY` presence), global vs workspace overrides, and competing routers (read-only)                                                     |
+| `agy-codex stats [--days N] [--workspace P]`  | Offline zero-token audit of retained Codex background jobs in `~/.cospan/trajectories/` (up to 50 recent finished jobs/workspace): counts, audit/build split, model×effort breakdown, compliance, provider-reported cache hits, duration, and coaching hints                                                          |
+| `agy-codex upgrade`                           | Fast-forward a clean git checkout (`git pull --ff-only`) and re-apply saved profile & install flags                                                                                                                                                                                                                   |
+| `agy-codex uninstall [--purge-config]`        | Safely remove the `agy-codex`-managed plugin and repo-owned shims while preserving upstream plugins/configs and `~/.cospan/trajectories/`                                                                                                                                                                             |
 
-Runtime dispatch commands (`send`, `ask`, `wait`, `continue`, `observe`, `result`, `cancel`, `restart`, `status`, `config`, `flow`) work via both `cospan` and `agy-codex`.
-
----
-
-## Verify Activity & Quota Hygiene (`stats`)
-
-Want to see how Codex is being invoked across your workspaces—and whether model/effort tiers stay sensible? Run:
-
-```bash
-agy-codex stats --days 7
-```
-
-It parses retained detached Codex job records in `~/.cospan/trajectories/` completely offline (0 tokens; Cospan retains up to 50 recent terminal jobs per workspace; foreground `ask` calls are not persisted) and reports:
-
-- Retained Codex jobs across workspaces (live-reconciled status, read-only audits vs writable builds, `continue` count)
-- Model × effort distribution (flagging any `max` / `ultra` usage or `inherit` resolution)
-- Sandbox (`restricted`) and silent-notification compliance
-- Overall and `continue`-session prompt cache hit rates (when reported by the provider)
-- Human-readable duration summary and actionable coaching hints
-
-In **Antigravity Desktop App**, you can also open the **Cospan** sidebar panel (`Session | All`) for real-time task progress.
+Runtime commands (`send`, `ask`, `wait`, `continue`, `observe`, `result`, `cancel`, `restart`, `status`, `config`, `flow`) work via both `cospan` and `agy-codex`. Pass `--with-flow` during install if you also want `cospan-flow` programmable workflows.
 
 ---
 
-## FAQ & Privacy
+## FAQ
 
-- **Does `agy-codex` modify my `~/.codex/config.toml`?**
-  Never. All settings live in `~/.cospan/config.json` and `~/.cospan/agy-codex.json`; notification suppression is passed per-invocation via `-c notify=[]`.
-- **What about ChatGPT Plus, OpenAI API keys, or corporate proxies (`model_provider`)?**
-  Run `agy-codex doctor --check --offline`—it inspects `~/.codex/config.toml` (including `model_provider` and `OPENAI_API_KEY` presence, without reading secrets) and your local `~/.codex/models_cache.json`. For Plus accounts without `astra`, switch to `agy-codex profile eco`. For API / proxy custom model slugs, map both aliases and default dispatch in one command:
+- **Can I use ChatGPT Plus, OpenAI API keys, or a corporate proxy (`model_provider`)?**
+  Yes. Run `agy-codex doctor --check --offline` to inspect your setup. ChatGPT Plus users without `astra` should run `agy-codex profile eco`. API or custom proxy users can map shortcuts and default models in one command:
 
   ```bash
   agy-codex install --model-map sol=your-fast-model,astra=your-deep-model
   ```
 
-- **Where are prompts and logs stored? Is it safe for work repos?**
-  Full prompts, raw Codex stdout, and tool outputs are stored locally on disk under `~/.cospan/trajectories/` (created with owner-only `0700` permissions on macOS/Linux) so your project's `git status` stays clean. Uninstall preserves trajectories by default—delete `~/.cospan/trajectories/` manually if you want them wiped, and always redact private paths/prompts before attaching logs to GitHub issues.
-- **What if I already use upstream `cospan` with Claude Code or DeepSeek Harness?**
-  `agy-codex install` detects unmanaged upstream Cospan plugins and stops safely without removing your other harness skills. Pass `--force` only if you want to switch to the slim Codex-only bundle, or run `node "<repo>/bin/cospan.mjs" install --host agy --restricted --with-agy-rule` to keep your other harness skills.
-- **How do I uninstall cleanly?**
-  Run `agy-codex uninstall` (add `--purge-config` to also remove `~/.cospan/config.json` and `targets.json`, which is skipped safely if an unmanaged upstream Cospan plugin is installed), then reload Antigravity.
+- **Does it modify my `~/.codex/config.toml`?**
+  Never. All settings live in `~/.cospan/config.json` and `~/.cospan/agy-codex.json`.
+- **Already using upstream `cospan` with Claude Code or DeepSeek Harness?**
+  `agy-codex install` detects unmanaged upstream plugins and stops safely. Pass `--force` only to replace it with the slim Codex-only bundle, or run `node "<repo>/bin/cospan.mjs" install --host agy --restricted --with-agy-rule` to keep your other harness skills.
+- **How do I completely remove logs or uninstall?**
+  Run `agy-codex uninstall` (add `--purge-config` to remove global config when no other Cospan plugin is installed), then reload Antigravity. Delete `~/.cospan/trajectories/` manually if you also want to wipe local history logs.
 
 ---
 
 ## Credits & License
 
-- Built on **[keli-wen/cospan](https://github.com/keli-wen/cospan)** by Keli Wen — all core orchestration, CLI drivers, flow runtime, and sidebar UI come from upstream Cospan.
-- Released under the [MIT License](LICENSE). See [CUSTOMIZATIONS.md](CUSTOMIZATIONS.md) for the exact minimal-diff architecture and upstream rebase workflow.
+- Built on **[keli-wen/cospan](https://github.com/keli-wen/cospan)** by Keli Wen — core orchestration, CLI drivers, flow runtime, and sidebar UI come from upstream Cospan.
+- Released under the [MIT License](LICENSE). See [CUSTOMIZATIONS.md](CUSTOMIZATIONS.md) for the minimal-diff architecture and upstream rebase workflow.

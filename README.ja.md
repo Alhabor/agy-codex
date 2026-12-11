@@ -1,0 +1,193 @@
+# AGY → Codex (`agy-codex`)
+
+<p>
+  <a href="README.md">English</a> ·
+  <a href="README.zh-CN.md">简体中文</a> ·
+  <a href="README.zh-TW.md">繁體中文</a> ·
+  <a href="README.ja.md"><strong>日本語</strong></a> ·
+  <a href="README.ko.md">한국어</a>
+</p>
+
+<p>
+  <a href="#30秒クイックスタートコード知識不要">30秒クイックスタート</a> ·
+  <a href="#エンジニア向けアーキテクチャ安全性比較">エンジニア向け解説</a> ·
+  <a href="#cli-リファレンス">CLI リファレンス</a> ·
+  <a href="docs/INSTALL_FOR_AGENTS.md">Agent 向け導入ガイド</a> ·
+  <a href="LICENSE">MIT ライセンス</a>
+</p>
+
+**Antigravity（Gemini）の背後に、見えない OpenAI Codex（GPT）の相棒を配置——ターミナルを切り替えることなく、より堅牢なコード生成・自動ダブルチェック・バグ詰まりからの脱出を実現します。**
+
+仕組みはシンプルです。**あなたが会話する相手はこれまで通り Antigravity だけ。** アイデア整理や UI/デザインは Antigravity が担当し、重いバックエンド実装・リスクの高い変更のレビュー・2回連続で詰まったバグの原因調査だけ、裏側でローカルの **OpenAI Codex** に自動依頼して検証後にわかりやすく報告します。
+
+- **非エンジニア・まずは成果を良くしたい方** → 下の [30秒クイックスタート](#30秒クイックスタートコード知識不要) で、1つの文章を Antigravity に貼るだけで導入完了です。
+- **車輪の再発明を避けたいエンジニアの方** → [エンジニア向け：アーキテクチャ・安全性・比較](#エンジニア向けアーキテクチャ安全性比較) と [CLI リファレンス](#cli-リファレンス) をご覧ください。
+
+> **[keli-wen/cospan](https://github.com/keli-wen/cospan)（MIT）をベースに構築。**
+>
+> Cospan の非同期オーケストレーション基盤とサイドバー UI に対する最小限の差分を維持しつつ、**Antigravity → Codex の単一窓口ワークフロー**に最適化しています。
+
+---
+
+## 30秒クイックスタート（コード知識不要）
+
+### 事前に必要なもの（3つ）
+
+1. **Antigravity（`agy`）** — デスクトップアプリ推奨（進捗サイドバーはデスクトップアプリ専用。CLI のみでも本体機能は利用可能）。
+2. **OpenAI Codex CLI（`codex`）** — **ChatGPT Plus / Pro サブスクリプション**（`codex login`）または **OpenAI API キー / カスタムプロキシ** に対応。未導入の場合は `npm install -g @openai/codex`（macOS は `brew install --cask codex`）で導入するか、下のメッセージを貼れば不足項目を Antigravity が案内します。
+3. **Node.js `>= 20.6` と `git`** — 外部 npm ランタイム依存はゼロです。
+
+### ステップ1：このメッセージをそのまま Antigravity に貼り付けて送信
+
+コマンドを覚える必要はありません。Antigravity が環境確認・安全なインストール・動作確認まで自動で行います：
+
+```text
+https://raw.githubusercontent.com/Alhabor/agy-codex/main/docs/INSTALL_FOR_AGENTS.md の生テキストを読み取り
+（macOS/Linux は curl -fsSL、Windows PowerShell は curl.exe -fsSL を使用。raw.githubusercontent.com に到達できない場合は
+git clone https://github.com/Alhabor/agy-codex.git を実行してローカルの docs/INSTALL_FOR_AGENTS.md を参照）、
+手順に従って Antigravity 向けに agy-codex をインストール・検証し、日本語で結果を報告してください。
+```
+
+> [!NOTE]
+> **この GitHub URL を Antigravity の標準プラグインインストーラーへ直接貼らないでください。** 上のプロンプト（または下記の手動インストール）を使うことで、Codex 専用スキル・自動協業ルール・サイドバー設定が正しく生成されます。
+
+### ステップ2：Antigravity を再読み込みまたは再起動
+
+一度再起動すると、自動協業ルールとデスクトップ版の **Cospan** 進捗サイドバーが有効になります。
+
+### ステップ3：普段通りチャットするだけ（コマンド暗記不要）
+
+いつも通り Antigravity に依頼するだけで、必要な場面では裏側で Codex が自動稼働します（デスクトップ版の **Cospan** パネルから進捗も確認できます）。
+
+設定変更も自然な日本語で Antigravity に伝えるだけです：
+
+- **「agy-codex を eco プロファイルに切り替えて」** — クォータ節約（ChatGPT Plus ユーザーにおすすめ）
+- **「直近7日間の agy-codex の利用統計を見せて」** — Codex の稼働回数やクォータ消費状況を確認
+- **「agy-codex をアンインストールして」** — いつでもきれいに削除
+
+<details>
+<summary><strong>ターミナルから手動インストールする場合（macOS / Linux / Windows、再実行で更新可能）</strong></summary>
+
+**macOS / Linux (bash / zsh):**
+
+```bash
+REPO="$HOME/.agy-codex/repo"
+if [ -d "$REPO/.git" ]; then git -C "$REPO" pull --ff-only; else git clone https://github.com/Alhabor/agy-codex.git "$REPO"; fi && \
+  node "$REPO/bin/agy-codex.mjs" install
+```
+
+**Windows (PowerShell):**
+
+```powershell
+$Repo = "$HOME\.agy-codex\repo"
+if (Test-Path "$Repo\.git") { git -C $Repo pull --ff-only } else { git clone https://github.com/Alhabor/agy-codex.git $Repo }
+if ($LASTEXITCODE -eq 0) { node "$Repo\bin\agy-codex.mjs" install }
+```
+
+いつでも 0 トークンで診断：
+
+```bash
+# macOS / Linux（~/.local/bin が PATH にある場合）
+agy-codex doctor --check --offline
+
+# Windows (PowerShell) または PATH シム未設定時
+node "$HOME/.agy-codex/repo/bin/agy-codex.mjs" doctor --check --offline
+```
+
+</details>
+
+---
+
+## 導入後に何が変わる？
+
+| シーン                                         | 導入前（Antigravity 単体）   | 導入後（`agy-codex` 連携）                                                    |
+| ---------------------------------------------- | ---------------------------- | ----------------------------------------------------------------------------- |
+| **ちょっとした修正・文章・UI/デザイン**        | 高速で美しい                 | **そのまま** — Antigravity が直接処理し、Codex は既存 UI/CSS を変更しません   |
+| **複雑なバックエンド・CLI・テスト作成**        | 試行錯誤ループに時間がかかる | Antigravity が仕様を固めて Codex に実装を任せ、差分とテストを独立検証します   |
+| **高リスクな設計・変更（DB・認証・並行処理）** | 単一モデルの盲点が残りやすい | Antigravity が自動で読み取り専用サンドボックスの Codex レビューを実施します   |
+| **同じバグで2回詰まったとき**                  | 同じ仮説でループしがち       | 2回失敗で自動ブレーキがかかり、Codex に別視点の原因調査を依頼します           |
+| **ファイルが衝突しない2つの作業**              | 1つずつ順番待ち              | Antigravity が UI を進めつつ、裏で Codex がバックエンドや監査を並列実行します |
+
+### 3つのプロファイル（再インストール不要で切替可能）
+
+| プロファイル            | おすすめ対象                                 | 簡易質問 (`ask`) | 読み取り専用監査 (`--readonly --restricted`)                 | 標準実装 / テスト             | 複雑な並行処理 / リファクタ               |
+| ----------------------- | -------------------------------------------- | ---------------- | ------------------------------------------------------------ | ----------------------------- | ----------------------------------------- |
+| **`eco`**               | **ChatGPT Plus / 節約重視 / `astra` 非対応** | `sol` / `low`    | `sol` / `medium`（重要セキュリティ/データは `sol` / `high`） | `sol` / `low` または `medium` | `sol` / `high`                            |
+| **`balanced`** _(既定)_ | **日常開発**（品質とコストの最適バランス）   | `sol` / `low`    | `sol` / `high`（重要設計/並行処理は `astra` / `high`）       | `sol` / `medium`              | `sol` / `high`（または `astra` / `high`） |
+| **`thorough`**          | **ChatGPT Pro / 高信頼プロジェクト**         | `sol` / `low`    | `astra` / `high`                                             | `sol` / `high`                | `astra` / `high`                          |
+
+---
+
+## エンジニア向け：アーキテクチャ・安全性・比較
+
+フロンティアモデルは裸の API プロキシではなく、ネイティブハーネス（`Model × Harness`）内で最大の性能を発揮します。
+
+| 方式                           |     非同期バックグラウンド      |      既定サンドボックス＋通知抑制      |   ルールによる自動起動    |      コスト / モデル制御       | セッション継続 (`continue`) |    パネル＋利用統計     |
+| ------------------------------ | :-----------------------------: | :------------------------------------: | :-----------------------: | :----------------------------: | :-------------------------: | :---------------------: |
+| シェルで裸の `codex exec`      |         手動スクリプト          |                  なし                  |           なし            |  高コスト既定を誤消費しやすい  |     `--last` 競合リスク     |          なし           |
+| 同期 MCP ラッパー              |   長時間タスクでタイムアウト    |                実装依存                |           なし            |              手動              |        非対応が多い         |          なし           |
+| 上流 `cospan`（5×5 汎用）      |        あり（最大120分）        |      任意（既定 `unrestricted`）       |   手動 `/cospan-codex`    |            毎回指定            |            あり             |     サイドバーのみ      |
+| **`agy-codex`（AGY → Codex）** | **あり（既定60分・最大120分）** | **あり（`restricted` + `notify=[]`）** | **あり（4シグナル規約）** | **あり（3種＋`--model-map`）** | **あり（厳密な `job-id`）** | **サイドバー＋`stats`** |
+
+### アーキテクチャ概要
+
+```text
+  ユーザー ──(自然な会話)──▶ Antigravity (Gemini)
+                                │  担当: 要件整理・設計・UI/UX・仕様作成・
+                                │        git diff 独立検証・テスト実行
+                                │
+                                │  rules/AGENTS.md の4シグナルで自動委譲
+                                │  (非同期 cospan send / wait / continue)
+                                ▼
+                       ローカル OpenAI Codex CLI
+                                │  サンドボックス: 監査 read-only / 実装 workspace-write
+                                │  通知抑制: -c notify=[] (~/.codex/config.toml は無変更)
+                                │  ローカルログ分離: ~/.cospan/trajectories/ (0700)
+                                ▼
+                     Antigravity が差分とテストを検証
+                                │
+                                ▼
+                 簡潔な要約のみユーザーへ報告 (Single-Translator UX)
+```
+
+### 4シグナル自動トリガーと安全性保証
+
+- **4つの高 ROI 自動トリガー**：① 永続化・並行処理・認証/権限・決済/外部 API・共通コアの計画/差分に対する `--readonly --restricted` 監査、② 境界と自動検証コマンドが明確な非 UI 実装のオフロード、③ 同一バグ2回失敗時のサーキットブレーカー診断、④ ファイル所有権が分離された並列ファンアウト。
+- **4つのアンチトリガー**：2分以内の軽微な編集・ドキュメント修正、UI/CSS/レイアウト変更、要件未確定のタスク、2ラウンドを超える手戻りループ。
+- **誠実な前提**：トリガー・プロファイル・2ラウンド上限は `rules/AGENTS.md` によるモデル誘導ルールであり、ハードな課金ストッパーではありません（従量課金 API 利用時はプロバイダ側の予算上限設定を推奨します）。
+- **本番互換・共存ガード**：`defaults.codex.permissions: "restricted"` と `defaults.codex.effort` のみに限定して書き込み（他の Cospan ハーネスへ影響なし）；監査は常に `--readonly --restricted`；ルール内に `node "<repo>/bin/cospan.mjs"` を埋め込むため `cospan` の PATH 設定不要；Windows は単一コマンド `--wait` と PowerShell 5.1 の UTF-16LE `--prompt-file` 自動デコードに対応；未管理の上流 Cospan プラグインと共有設定を保護；POSIX の軌跡ディレクトリを `0700` に制限（Issue 投稿時は機密パス・プロンプトをマスクしてください）。
+
+---
+
+## CLI リファレンス
+
+_(Windows PowerShell や `~/.local/bin` が `PATH` に無い環境では、`agy-codex` の代わりに `node "$HOME/.agy-codex/repo/bin/agy-codex.mjs"` を実行してください。)_
+
+| コマンド                                      | 概要                                                                                                                                                                                                                                                                                 |
+| --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `agy-codex install [flags]`                   | スリム AGY プラグイン・ルール・Codex 専用サンドボックス/通知抑制・モデルマップ・POSIX シムを導入（`--profile`, `--model-map`, `--with-flow`, `--no-flow`, `--unrestricted`, `--restricted`, `--keep-notify`, `--silent-notify`, `--force`, `--no-bin-link`, `--bin-link`, `--json`） |
+| `agy-codex profile [eco\|balanced\|thorough]` | プロファイル確認・切替（管理下 `rules/AGENTS.md` と `defaults.codex.effort` を同期更新）                                                                                                                                                                                             |
+| `agy-codex doctor [--check] [--ping]`         | Node、`codex` 契約、プラグイン/ルール準備状態（失敗時は非ゼロ終了）、`models_cache.json`、`config.toml`（`model_provider` / `OPENAI_API_KEY` 有無）、競合ルーターを読み取り専用で診断                                                                                                |
+| `agy-codex stats [--days N] [--workspace P]`  | `~/.cospan/trajectories/` の保持済み Codex ジョブ（ワークスペースあたり最大50件）をオフライン 0 トークン集計                                                                                                                                                                         |
+| `agy-codex upgrade`                           | クリーンな Git チェックアウトを `git pull --ff-only` して保存済み設定で再インストール                                                                                                                                                                                                |
+| `agy-codex uninstall [--purge-config]`        | `agy-codex` 管理のプラグインとシムのみ安全に削除（上流インストール・共有設定・`trajectories/` を保護）                                                                                                                                                                               |
+
+ランタイムコマンド（`send`, `ask`, `wait`, `continue`, `observe`, `result`, `cancel`, `restart`, `status`, `config`, `flow`）もそのまま利用可能です。`cospan-flow` ワークフローを使う場合は `--with-flow` を付けてインストールしてください。
+
+---
+
+## よくある質問（FAQ）
+
+- **ChatGPT Plus、OpenAI API キー、企業プロキシ（`model_provider`）でも使えますか？**
+  はい。`astra` が無い Plus アカウントは `agy-codex profile eco` 推奨。API / カスタムモデル名は `agy-codex install --model-map sol=<高速モデル>,astra=<上位モデル>` で一括マッピングできます。
+- **`~/.codex/config.toml` は書き換えられますか？**
+  一切書き換えません。
+- **すでに上流の `cospan` を Claude Code や DSH と併用している場合は？**
+  `agy-codex install` は未管理の上流プラグインを検知して安全に停止します。Codex 専用構成へ切り替える場合のみ `--force` を指定するか、他スキルを維持したい場合は `node "<repo>/bin/cospan.mjs" install --host agy --restricted --with-agy-rule` を使用してください。
+
+---
+
+## クレジット・ライセンス
+
+- Keli Wen 氏による **[keli-wen/cospan](https://github.com/keli-wen/cospan)**（MIT）をベースに構築されています。
+- [MIT License](LICENSE) の下で公開されています。最小差分アーキテクチャと上流同期手順は [CUSTOMIZATIONS.md](CUSTOMIZATIONS.md) を参照してください。

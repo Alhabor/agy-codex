@@ -1,0 +1,193 @@
+# AGY → Codex (`agy-codex`)
+
+<p>
+  <a href="README.md">English</a> ·
+  <a href="README.zh-CN.md">简体中文</a> ·
+  <a href="README.zh-TW.md"><strong>繁體中文</strong></a> ·
+  <a href="README.ja.md">日本語</a> ·
+  <a href="README.ko.md">한국어</a>
+</p>
+
+<p>
+  <a href="#30-秒快速上手不會寫程式也能裝">新手 30 秒上手</a> ·
+  <a href="#給工程師架構安全與比較">工程師技術說明</a> ·
+  <a href="#常用指令速查">指令速查</a> ·
+  <a href="docs/INSTALL_FOR_AGENTS.md">Agent 安裝指南</a> ·
+  <a href="LICENSE">MIT 授權</a>
+</p>
+
+**替 Antigravity（Gemini）配上一位隱形的 OpenAI Codex（GPT）搭檔——產出更穩、改完自動雙模型把關、卡 Bug 自動換腦袋，全程你只需要和 Antigravity 聊天。**
+
+可以把它想像成雙人拍檔：**你只需要像平常一樣跟 Antigravity 對話**，不用切換終端機、不用管 Codex 視窗，也不用讀一大串 GPT 原始日誌。Antigravity 負責釐清需求、規劃與美化介面；遇到複雜後端邏輯、高風險程式碼審查或修 Bug 卡關時，它會在背景默默請本機 **Codex** 處理並親自驗收，最後用清楚的白話向你回報。
+
+- **沒有技術背景、只想要更好的產出結果？** → 直接看下方 [30 秒快速上手](#30-秒快速上手不會寫程式也能裝)，只要複製一段話貼給 Antigravity 就能裝好。
+- **懂技術的工程師、不想重複造輪子？** → 可直接跳轉 [給工程師：架構、安全與比較](#給工程師架構安全與比較) 與 [常用指令速查](#常用指令速查)。
+
+> **基於開源專案 [keli-wen/cospan](https://github.com/keli-wen/cospan)（MIT 授權）打造。**
+>
+> `agy-codex` 在 Cospan 非同步編排引擎與側邊欄之上保持極小差異，專注打磨 **Antigravity → Codex 單一窗口協作體驗**。
+
+---
+
+## 30 秒快速上手（不會寫程式也能裝）
+
+### 安裝前先確認 3 件事
+
+1. **Antigravity（`agy`）** — 建議使用桌面版 App（即時進度側邊欄僅支援桌面 App；純終端 CLI 也能用但沒有圖形面板）。
+2. **OpenAI Codex CLI（`codex`）** — 支援 **ChatGPT Plus / Pro 訂閱**（`codex login`）**或** **OpenAI API Key / 企業自訂中轉**。還沒安裝也沒關係：可用 `npm install -g @openai/codex`（macOS 也可用 `brew install --cask codex`），或直接把下面那段話貼給 Antigravity，它會一步步告訴你缺了什麼。
+3. **Node.js `>= 20.6` 與 `git`** — 常見免費基礎工具，不需下載額外執行期套件。
+
+### 第一步：複製這段話，直接貼給 Antigravity
+
+不需要自己敲指令，直接傳給 Antigravity，它會自動檢查環境、安全安裝、跑完驗證，缺任何工具都會直接提醒你：
+
+```text
+請讀取 https://raw.githubusercontent.com/Alhabor/agy-codex/main/docs/INSTALL_FOR_AGENTS.md 的原文
+（macOS/Linux 用 curl -fsSL，Windows PowerShell 用 curl.exe -fsSL；若無法連線至 raw.githubusercontent.com，
+請直接 git clone https://github.com/Alhabor/agy-codex.git 後讀取本機 docs/INSTALL_FOR_AGENTS.md），
+依照指南為 Antigravity 安裝並驗證 agy-codex，並以繁體中文向我回報結果。
+```
+
+> [!NOTE]
+> **請勿直接將此 GitHub 網址貼進 Antigravity 原生外掛安裝器。** 請使用上方提示詞（或下方手動安裝指令），才能正確產生精簡 Codex 技能、自動協作規則與側邊欄設定。
+
+### 第二步：重新載入或重啟 Antigravity
+
+重啟一次 Antigravity，新的協作規範與桌面版側邊欄的 **Cospan** 進度面板就會生效。
+
+### 第三步：照平常的方式對話即可（不用背指令）
+
+之後像平常一樣向 Antigravity 提需求即可。遇到適合 Codex 出手的重型任務或審查，Antigravity 會在背景自動指派它（桌面版側邊欄可隨時打開 **Cospan** 查看進度）。
+
+想切換設定也可以直接用口語告訴 Antigravity：
+
+- **「幫我把 agy-codex 切換到 eco 省額度模式」** — 推薦 ChatGPT Plus 用戶，省額度且不依賴 `astra`
+- **「幫我看看最近 7 天 agy-codex 的呼叫統計」** — 查看 Codex 幫了多少次、額度使用是否合理
+- **「幫我移除 agy-codex」** — 隨時乾淨移除
+
+<details>
+<summary><strong>習慣手動執行終端機指令？展開檢視（macOS / Linux / Windows，可重複執行更新）</strong></summary>
+
+**macOS / Linux (bash / zsh)：**
+
+```bash
+REPO="$HOME/.agy-codex/repo"
+if [ -d "$REPO/.git" ]; then git -C "$REPO" pull --ff-only; else git clone https://github.com/Alhabor/agy-codex.git "$REPO"; fi && \
+  node "$REPO/bin/agy-codex.mjs" install
+```
+
+**Windows (PowerShell)：**
+
+```powershell
+$Repo = "$HOME\.agy-codex\repo"
+if (Test-Path "$Repo\.git") { git -C $Repo pull --ff-only } else { git clone https://github.com/Alhabor/agy-codex.git $Repo }
+if ($LASTEXITCODE -eq 0) { node "$Repo\bin\agy-codex.mjs" install }
+```
+
+隨時零 Token 檢查（同時確認 Codex CLI 契約與外掛就緒狀態）：
+
+```bash
+# macOS / Linux（~/.local/bin 已在 PATH 時）
+agy-codex doctor --check --offline
+
+# Windows (PowerShell) 或未設定 PATH 連結時
+node "$HOME/.agy-codex/repo/bin/agy-codex.mjs" doctor --check --offline
+```
+
+</details>
+
+---
+
+## 安裝後，體驗有什麼差別？
+
+| 使用情境                                   | 安裝前（單靠 Antigravity） | 安裝後（`agy-codex` 雙模型協作）                                          |
+| ------------------------------------------ | -------------------------- | ------------------------------------------------------------------------- |
+| **改文案、小修補、網頁排版與視覺設計**     | 快速美觀                   | **維持不變** — Antigravity 直接處理不拖慢節奏，且禁止 Codex 動到前端樣式  |
+| **複雜後端邏輯、腳本、自動化測試**         | 容易反覆試錯耗時           | Antigravity 寫清楚規格交給 Codex 背景實作，完成後獨立檢視差異並跑測試驗收 |
+| **高風險方案與異動（資料庫、權限、併發）** | 單一模型易有盲點           | Antigravity 自動派發唯讀沙盒 Codex 審查，在交付前抓出實質缺陷             |
+| **同一個 Bug 修兩次還沒解決**              | 容易陷入錯誤假設迴圈       | 連續失敗 2 次自動煞車，立即請 Codex 用乾淨視角重新診斷根因                |
+| **互不衝突的兩項工作（前端 + 後端）**      | 只能逐項排隊處理           | Antigravity 本機改介面，Codex 背景同步建置或審查後端                      |
+
+### 3 種模式預設（隨時一鍵切換，免重裝）
+
+| 模式                    | 適合對象                                    | 快速問答 (`ask`) | 唯讀審查 (`--readonly --restricted`)               | 一般邏輯 / 腳本 / 測試    | 複雜併發 / 演算法 / 重構              |
+| ----------------------- | ------------------------------------------- | ---------------- | -------------------------------------------------- | ------------------------- | ------------------------------------- |
+| **`eco`**               | **ChatGPT Plus / 省額度 / 無 `astra` 權限** | `sol` / `low`    | `sol` / `medium`（安全/資料核心用 `sol` / `high`） | `sol` / `low` 或 `medium` | `sol` / `high`                        |
+| **`balanced`** _(預設)_ | **日常主力開發**（綜合性價比最佳）          | `sol` / `low`    | `sol` / `high`（關鍵架構/併發用 `astra` / `high`） | `sol` / `medium`          | `sol` / `high`（或 `astra` / `high`） |
+| **`thorough`**          | **ChatGPT Pro / 高可靠專案**                | `sol` / `low`    | `astra` / `high`                                   | `sol` / `high`            | `astra` / `high`                      |
+
+---
+
+## 給工程師：架構、安全與比較
+
+前沿模型在原生 Harness（`Model × Harness`）中表現最佳。`agy-codex` 在 `keli-wen/cospan` 上做極小差異封裝，提供開箱即用的 **AGY → Codex** 工程基線：
+
+| 方案                           |        背景非同步執行         |         預設沙盒 + 靜默通知          |   規範引導自動觸發   |         成本 / 模型護欄          |  精準續聊 (`continue`)  | 進度面板 + 統計體檢  |
+| ------------------------------ | :---------------------------: | :----------------------------------: | :------------------: | :------------------------------: | :---------------------: | :------------------: |
+| Shell 裸跑 `codex exec`        |          手動拼腳本           |                  無                  |          無          |        易誤用本機高配預設        |   易串會話 (`--last`)   |          無          |
+| 同步 MCP 包裝                  |       長任務易逾時斷線        |              視實作而定              |          無          |             手動控制             |        較少支援         |          無          |
+| 上游 `cospan`（5×5 通用）      |        有（最長 120m）        |     可選（預設 `unrestricted`）      | 手動 `/cospan-codex` |           每次口頭指定           |           有            |       僅側邊欄       |
+| **`agy-codex`（AGY → Codex）** | **有（預設 60m，最長 120m）** | **有（`restricted` + `notify=[]`）** | **有（4 訊號規範）** | **有（3 預設 + `--model-map`）** | **有（精準 `job-id`）** | **側邊欄 + `stats`** |
+
+### 核心架構
+
+```text
+  你 ──(自然語言對話)──▶ Antigravity (Gemini)
+                            │  負責：需求釐清、架構決策、前端美感、
+                            │        撰寫規格、獨立審 Diff、測試驗收
+                            │
+                            │  依 rules/AGENTS.md 4 個高 ROI 訊號自動派發
+                            │  (背景非同步 cospan send / wait / continue)
+                            ▼
+                   本機 OpenAI Codex CLI
+                            │  安全沙盒：審查 read-only / 實作 workspace-write
+                            │  背景靜默：-c notify=[]（絕不修改 ~/.codex/config.toml）
+                            │  本機日誌隔離：~/.cospan/trajectories/（0700 權限）
+                            ▼
+                  Antigravity 獨立檢視異動並跑測試
+                            │
+                            ▼
+                  以簡潔清楚的語言向你回報結論（單一窗口體驗）
+```
+
+### 4 訊號自動觸發、防空轉紅線與安全保障
+
+- **4 個高 ROI 自動觸發訊號**：① 高風險方案/異動唯讀審查（持久化、併發、權限、支付/外部 API、核心模組）→ `send --readonly --restricted`；② 邊界清晰、可自動測試的非美學重型實作；③ 同 Bug 失敗 2 次斷路改派只讀診斷；④ 檔案歸屬不重疊的平行任務。
+- **4 條防空轉紅線**：2 分鐘內可完成的小修改/文案；任何前端版面/CSS/視覺打磨；未對齊的模糊需求；超過 2 輪的返工/互審。
+- **誠實邊界**：觸發條件、模式與 2 輪上限皆屬 `rules/AGENTS.md` 的模型規範引導，並非強制計費攔截；API 計費使用者請另於服務商後台設定預算上限。
+- **安全與共存保證**：僅寫入 `defaults.codex.permissions: "restricted"` 與 `defaults.codex.effort`（不影響其他 Cospan Harness）；唯讀審查固定帶 `--readonly --restricted`；規則內嵌 `node "<repo>/bin/cospan.mjs"`（無須設定 `cospan` PATH）；Windows 採用單指令 `--wait` 且相容 PowerShell 5.1 UTF-16LE 中文 `--prompt-file`；保護未受管上游 Cospan 外掛與共享設定；軌跡目錄於 POSIX 設為 `0700`（提 Issue 前請先遮罩敏感路徑與內容）。
+
+---
+
+## 常用指令速查
+
+_(Windows PowerShell 或未將 `~/.local/bin` 加入 `PATH` 時，請以 `node "$HOME/.agy-codex/repo/bin/agy-codex.mjs" <指令>` 取代 `agy-codex`。)_
+
+| 指令                                            | 說明                                                                                                                                                                                                                                                    |
+| ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `agy-codex install [選項]`                      | 安裝精簡外掛、規則、Codex 專屬沙盒與靜默預設、模型映射與 POSIX 連結（`--profile`、`--model-map`、`--with-flow`、`--no-flow`、`--unrestricted`、`--restricted`、`--keep-notify`、`--silent-notify`、`--force`、`--no-bin-link`、`--bin-link`、`--json`） |
+| `agy-codex profile [eco\|balanced\|thorough]`   | 查看或切換模式（同步更新 `rules/AGENTS.md` 與 `defaults.codex.effort`）                                                                                                                                                                                 |
+| `agy-codex doctor [--check] [--ping]`           | 唯讀檢查 Node、`codex` 契約、外掛/規則就緒狀態（失敗回傳非零退出碼）、本機 `models_cache.json`、`config.toml`（含 `model_provider` 與 `OPENAI_API_KEY` 狀態）與衝突路由                                                                                 |
+| `agy-codex stats [--days N] [--workspace 路徑]` | 零 Token 離線統計 `~/.cospan/trajectories/` 保留之 Codex 背景任務（每工作區最多保留 50 筆已結束紀錄）                                                                                                                                                   |
+| `agy-codex upgrade`                             | 在乾淨 Git 目錄拉取更新（`git pull --ff-only`）並保留原選項重裝                                                                                                                                                                                         |
+| `agy-codex uninstall [--purge-config]`          | 安全移除受管外掛與連結，保護上游安裝/共享設定與 `~/.cospan/trajectories/`                                                                                                                                                                               |
+
+底層調度指令（`send`、`ask`、`wait`、`continue`、`observe`、`result`、`cancel`、`restart`、`status`、`config`、`flow`）於 `cospan` 與 `agy-codex` 皆可使用；需要可編程工作流可於安裝時加 `--with-flow`。
+
+---
+
+## 常見問題（FAQ）
+
+- **ChatGPT Plus、OpenAI API Key 或企業自訂 `model_provider` 都能用嗎？**
+  可以。Plus 無 `astra` 可切 `agy-codex profile eco`；API / 中轉自訂模型可用 `agy-codex install --model-map sol=<常用模型>,astra=<旗艦模型>` 一次設定別名與預設模型。
+- **會改動 `~/.codex/config.toml` 嗎？**
+  絕不修改。
+- **原本就在用上游 `cospan` 怎麼辦？**
+  `agy-codex install` 會自動偵測未受管的上游外掛並安全中止；確認改用 Codex 專版再加 `--force`，或執行 `node "<repo>/bin/cospan.mjs" install --host agy --restricted --with-agy-rule` 保留其他技能。
+
+---
+
+## 致謝與授權
+
+- 基於 Keli Wen 的開源專案 **[keli-wen/cospan](https://github.com/keli-wen/cospan)** 打造，保留其 MIT 授權與核心編排引擎。
+- 以 [MIT License](LICENSE) 開源釋出。架構與上游同步說明詳見 [CUSTOMIZATIONS.md](CUSTOMIZATIONS.md)。
