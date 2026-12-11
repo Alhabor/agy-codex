@@ -44,8 +44,8 @@
 - [ ] `npm run lint`
 - [ ] `npm run format:check`
 - [ ] `npm test` _(pass/skip counts: `...`)_
-- [ ] `node bin/cospan.mjs install` _(required if `src/hosts/install/`, `skills/`, `src/mcp/`, or `web/` changed)_
-- [ ] `node bin/cospan.mjs doctor --check` _(zero-token CLI contract check, required if drivers/targets changed)_
+- [ ] `node tests/run.mjs tests/agy-codex/ tests/hosts/mcp-install.test.mjs` _(isolated bundle & install verification; avoid bare `node bin/cospan.mjs install` against a live checkout)_
+- [ ] `node bin/agy-codex.mjs doctor --check --offline` _(zero-token CLI contract & plugin readiness check)_
 - [ ] `Tests (Windows)` CI (`windows-latest`) green _(runs automatically once PR is Ready for review; first-time external PRs require maintainer CI approval)_
 
 **Observed notes / manual checks:**

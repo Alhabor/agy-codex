@@ -51,6 +51,7 @@ const CANDIDATE_SPECS = {
       path.join(home, '.npm-global', 'bin', 'codex'),
       '/usr/local/bin/codex',
       '/Applications/Codex.app/Contents/Resources/codex',
+      '/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex',
     ],
   },
   claude: {
@@ -136,15 +137,25 @@ function fallbackCandidates(spec, platform = process.platform) {
   ];
 }
 
-export function resolveTargetBinary(targetId) {
+function pinnedTargetBinary(targetId) {
+  const pinned = loadPinnedTargets()[targetId]?.binary;
+  return isExecutableFile(pinned) ? pinned : null;
+}
+
+export function resolveTargetBinary(targetId, { ignorePinned = false } = {}) {
   const spec = CANDIDATE_SPECS[targetId];
   if (!spec) return null;
 
   const fromEnv = process.env[spec.envVar];
-  if (fromEnv) return fromEnv;
+  if (fromEnv) {
+    const binary = fromEnv.includes('/') || fromEnv.includes('\\') ? fromEnv : whichBinary(fromEnv);
+    return binary || fromEnv;
+  }
 
-  const pinned = loadPinnedTargets()[targetId]?.binary;
-  if (pinned && isExecutableFile(pinned)) return pinned;
+  if (!ignorePinned) {
+    const pinned = pinnedTargetBinary(targetId);
+    if (pinned) return pinned;
+  }
 
   const fromPath = whichBinary(spec.binName);
   if (fromPath) return fromPath;
@@ -153,7 +164,7 @@ export function resolveTargetBinary(targetId) {
     const found = resolveWithExts(stem);
     if (found) return found;
   }
-  return null;
+  return ignorePinned ? pinnedTargetBinary(targetId) : null;
 }
 
 function unwrapNodeCmdShim(binary) {
@@ -255,10 +266,10 @@ export function probeTargetVersion(binary) {
   }
 }
 
-export function discoverAllTargets() {
+export function discoverAllTargets({ fresh = false } = {}) {
   const result = {};
   for (const [id, spec] of Object.entries(CANDIDATE_SPECS)) {
-    const binary = resolveTargetBinary(id);
+    const binary = resolveTargetBinary(id, { ignorePinned: fresh });
     const installed = !!binary && isExecutableFile(binary);
     result[id] = {
       id,

@@ -29,4 +29,4 @@ Load only the guide for the phase you are in:
 
 ## Base Verification Gate
 
-Run `npm run lint`, `npm run format:check`, and `npm test` before finishing any change (plus `node bin/cospan.mjs install` whenever installer/skill templates or `src/mcp/` change, and `npm run sync:ui` whenever `web/` or `dsh/client-bridge.js` changes).
+Run `npm run lint`, `npm run format:check`, and `npm test` before finishing any change (avoid running bare `node bin/cospan.mjs install` against the repo root without isolated temp directories, as the Codex host installer regenerates `skills/` in place; use `node bin/agy-codex.mjs install` for local Antigravity testing, and `npm run sync:ui` whenever `web/` or `dsh/client-bridge.js` changes).

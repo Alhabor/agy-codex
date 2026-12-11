@@ -77,11 +77,12 @@ export function pingTarget(targetId, binary, config, { model, effort, permission
       clearTimeout(timer);
       try {
         const out = driver.parseForegroundOutput({ stdout, stderr, exitCode: code ?? 1 });
+        const reply = (out.response || '').trim();
         resolve({
-          ok: true,
+          ok: Boolean(reply),
           latency_ms: Date.now() - t0,
           model: resolvedCfg.model,
-          reply: excerpt((out.response || '').trim(), 80).text,
+          ...(reply ? { reply: excerpt(reply, 80).text } : { error: 'empty response from target' }),
         });
       } catch (err) {
         resolve({ ok: false, latency_ms: Date.now() - t0, error: excerpt(err.message, 240).text });

@@ -12,9 +12,9 @@
 
 Handle work directly in AGY by default to avoid approximately 35–45 seconds of cold start and context serialization. Invoke `cospan-codex` proactively when any of these signals applies.
 
-1. **High-Stakes Read-Only Gate.** Audit plans or diffs involving persistence or migrations, concurrency, locks, state machines, auth, security, permissions, payments, external APIs, or core shared modules. Use `send --readonly` with the profile’s audit tier.
+1. **High-Stakes Read-Only Gate.** Audit plans or diffs involving persistence or migrations, concurrency, locks, state machines, auth, security, permissions, payments, external APIs, or core shared modules. Use `send --readonly --restricted` with the profile’s audit tier.
 2. **Clean-Contract Non-Aesthetic Offload.** Delegate backend, CLI, parser, algorithm, refactor, or test work when file boundaries are crisp and a test, typecheck, or lint gate can verify it. Send a tight spec using the profile’s build tier and independently run `git diff` (or directly inspect modified files in non-git workspaces) and the checks.
-3. **Stuck-Loop Circuit Breaker.** After two failed attempts at the same bug, test, or runtime error, stop retrying. Use `send --readonly` with the exact repro command and both failed hypotheses.
+3. **Stuck-Loop Circuit Breaker.** After two failed attempts at the same bug, test, or runtime error, stop retrying. Use `send --readonly --restricted` with the exact repro command and both failed hypotheses.
 4. **Conflict-Free Parallel Fan-Out.** When two or more tasks have disjoint file ownership, dispatch independently using the platform’s wait recipe below.
 
 **Anti-triggers.** Handle trivial edits under about two minutes, renames, copy or docs, frontend layout/CSS/styling/animation/UX polish, and fuzzy or unaligned requirements directly. Stop automatic delegation after two rework or review rounds.
@@ -25,16 +25,16 @@ Never rely on ambient `~/.codex/config.toml` defaults (which vary per machine an
 
 **Balanced.** Use medium effort for standard builds and high effort for deep work. Day-to-day engineering with occasional architecture and concurrency reviews.
 
-| Task                                               | Mode              | Model and effort                                                                   |
-| -------------------------------------------------- | ----------------- | ---------------------------------------------------------------------------------- |
-| Quick sanity check / trade-off Q&A                 | `ask`             | `--model sol --effort low`                                                         |
-| Plan or Diff adversarial review                    | `send --readonly` | `--model sol --effort high` (`astra`/`high` for critical architecture/concurrency) |
-| Standard logic, scripts, or test build             | `send` (writable) | `--model sol --effort medium`                                                      |
-| Complex concurrency, algorithms, or deep refactors | `send` (writable) | `--model sol --effort high` (or `astra`/`high`)                                    |
+| Task                                               | Mode                           | Model and effort                                                                   |
+| -------------------------------------------------- | ------------------------------ | ---------------------------------------------------------------------------------- |
+| Quick sanity check / trade-off Q&A                 | `ask`                          | `--model sol --effort low`                                                         |
+| Plan or Diff adversarial review                    | `send --readonly --restricted` | `--model sol --effort high` (`astra`/`high` for critical architecture/concurrency) |
+| Standard logic, scripts, or test build             | `send` (writable)              | `--model sol --effort medium`                                                      |
+| Complex concurrency, algorithms, or deep refactors | `send` (writable)              | `--model sol --effort high` (or `astra`/`high`)                                    |
 
 ## Mandatory Prompt Guardrails
 
-- **Sandbox & scope.** Keep the default `restricted` permissions (`read-only` for audits and reviews, `workspace-write` for builds). Include `--restricted` on high-stakes `send --readonly`, `send`, and `continue` calls so workspace settings cannot disable the sandbox. Never pass `--unrestricted` unless explicitly approved. Under `restricted` mode, Codex typically has no outbound network access (unless enabled in Codex config)—run package installs or network fetches in AGY before dispatching offline coding or audit tasks. Always declare exact target files or directories.
+- **Sandbox & scope.** Keep the default `restricted` permissions (`read-only` for audits and reviews, `workspace-write` for builds). Always use `send --readonly --restricted` for audits. Pass `--restricted` on high-stakes builds and continuations to enforce the sandbox. Never pass `--unrestricted` unless explicitly approved. Under `restricted` mode, Codex typically has no outbound network access (unless enabled in Codex config)—run package installs or network fetches in AGY before dispatching offline coding or audit tasks. Always declare exact target files or directories.
 - **Frontend protection.** Forbid changes to existing frontend layout, CSS, or visual styling unless the user explicitly requests UI edits.
 - **Git hygiene.** Forbid `git commit`, `git push`, `git reset --hard`, and `git checkout --`.
 - **Evidence-backed critique.** Require a concrete `file:line` and trigger scenario, or a runnable reproduction test.

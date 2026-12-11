@@ -319,13 +319,8 @@ export function ensureDefaultGlobalConfig() {
 export function validateGlobalCodexConfig({ includeMappings = false } = {}) {
   const file = globalConfigFilePath();
   const { config } = readGlobalConfigForUpdate(file);
-  const { defaults = {}, mappings = {} } = config;
-  if (!isConfigObject(defaults)) {
-    throw new Error(`defaults in global config ${file} must be an object`);
-  }
-  if (!isConfigObject(defaults.codex ?? {})) {
-    throw new Error(`defaults.codex in global config ${file} must be an object`);
-  }
+  const { mappings = {} } = config;
+  readCodexDefaults(config, file);
   if (includeMappings) {
     if (!isConfigObject(mappings)) {
       throw new Error(`mappings in global config ${file} must be an object`);
@@ -336,8 +331,8 @@ export function validateGlobalCodexConfig({ includeMappings = false } = {}) {
   }
 }
 
-export function updateGlobalCodexSettings({ permissions, disableNotify }) {
-  return writeGlobalCodexSettings({ permissions, disableNotify, codexOnly: true });
+export function updateGlobalCodexSettings({ permissions, disableNotify, effort }) {
+  return writeGlobalCodexSettings({ permissions, disableNotify, effort, codexOnly: true });
 }
 
 export function updateGlobalCodexMappings(codexMappings) {
@@ -365,9 +360,21 @@ export function updateGlobalCodexMappings(codexMappings) {
   if (!isConfigObject(codex)) {
     throw new Error(`mappings.codex in global config ${file} must be an object`);
   }
-  if (entries.every(([key, value]) => codex[key] === value)) return { updated: false };
-
-  config.mappings = { ...mappings, codex: { ...codex, ...Object.fromEntries(entries) } };
+  const overrides = Object.fromEntries(entries);
+  const mappingsChanged = entries.some(([key, value]) => codex[key] !== value);
+  let defaultsChanged = false;
+  if (overrides.sol) {
+    const { defaults, codex } = readCodexDefaults(config, file);
+    defaultsChanged = codex.model !== overrides.sol || codex.askModel !== overrides.sol;
+    if (defaultsChanged) {
+      config.defaults = {
+        ...defaults,
+        codex: { ...codex, model: overrides.sol, askModel: overrides.sol },
+      };
+    }
+  }
+  if (!mappingsChanged && !defaultsChanged) return { updated: false };
+  if (mappingsChanged) config.mappings = { ...mappings, codex: { ...codex, ...overrides } };
   return writeGlobalConfig(config, target, mode);
 }
 
@@ -423,12 +430,7 @@ function readGlobalConfigForUpdate(file) {
   return { config, target, mode };
 }
 
-function writeGlobalCodexSettings({ permissions, disableNotify, codexOnly = false }) {
-  if (!isPermissionMode(permissions) || typeof disableNotify !== 'boolean') {
-    throw new Error('Expected restricted or unrestricted permissions and a boolean disableNotify');
-  }
-  const file = globalConfigFilePath();
-  const { config, target, mode } = readGlobalConfigForUpdate(file);
+function readCodexDefaults(config, file) {
   const { defaults = {} } = config;
   if (!isConfigObject(defaults)) {
     throw new Error(`defaults in global config ${file} must be an object`);
@@ -437,17 +439,24 @@ function writeGlobalCodexSettings({ permissions, disableNotify, codexOnly = fals
   if (!isConfigObject(codex)) {
     throw new Error(`defaults.codex in global config ${file} must be an object`);
   }
-  const setGlobal =
-    !codexOnly || (permissions === 'restricted' && !Object.hasOwn(config, 'permissions'));
-  const changeGlobal = setGlobal && config.permissions !== permissions;
-  const changeCodex = codexOnly && codex.permissions !== permissions;
-  if (!changeGlobal && !changeCodex && codex.disableNotify === disableNotify) {
-    return { updated: false };
+  return { defaults, codex };
+}
+
+function writeGlobalCodexSettings({ permissions, disableNotify, effort, codexOnly = false }) {
+  if (!isPermissionMode(permissions) || typeof disableNotify !== 'boolean') {
+    throw new Error('Expected restricted or unrestricted permissions and a boolean disableNotify');
   }
+  const file = globalConfigFilePath();
+  const { config, target, mode } = readGlobalConfigForUpdate(file);
+  const { defaults, codex } = readCodexDefaults(config, file);
+  const changeGlobal = !codexOnly && config.permissions !== permissions;
+  const settings = codexOnly ? { permissions, disableNotify } : { disableNotify };
+  if (codexOnly && typeof effort === 'string' && effort.trim()) settings.effort = effort.trim();
+  const changeDefaults = Object.entries(settings).some(([key, value]) => codex[key] !== value);
+  if (!changeGlobal && !changeDefaults) return { updated: false };
 
   if (changeGlobal) config.permissions = permissions;
-  const codexPermissions = codexOnly ? { permissions } : {};
-  config.defaults = { ...defaults, codex: { ...codex, ...codexPermissions, disableNotify } };
+  config.defaults = { ...defaults, codex: { ...codex, ...settings } };
   return writeGlobalConfig(config, target, mode);
 }
 

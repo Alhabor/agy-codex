@@ -5,7 +5,11 @@ You are an **Antigravity (`agy`)** agent asked to install, upgrade, configure, o
 Follow this guide top to bottom. Report the final outcome **in the user's language**.
 
 > [!IMPORTANT]
-> If you fetched this document from a URL, read the **raw** text via `curl -fsSL https://raw.githubusercontent.com/Alhabor/agy-codex/main/docs/INSTALL_FOR_AGENTS.md` (or from a local checkout). Do not rely on web-summarized HTML.
+> Read the **raw** text of this guide—never rely on a web-summarized HTML page:
+>
+> - macOS / Linux: `curl -fsSL https://raw.githubusercontent.com/Alhabor/agy-codex/main/docs/INSTALL_FOR_AGENTS.md`
+> - Windows PowerShell: `curl.exe -fsSL https://raw.githubusercontent.com/Alhabor/agy-codex/main/docs/INSTALL_FOR_AGENTS.md` (do **not** use bare `curl -fsSL` in PowerShell 5.1, where `curl` aliases `Invoke-WebRequest`)
+> - If `raw.githubusercontent.com` is unreachable on the user's network, clone `https://github.com/Alhabor/agy-codex.git` into the checkout directory below and read its local `docs/INSTALL_FOR_AGENTS.md`.
 
 ---
 
@@ -15,10 +19,9 @@ Follow this guide top to bottom. Report the final outcome **in the user's langua
    - macOS / Linux: `node --version && git --version`
    - Windows PowerShell: `node --version; git --version`
 2. **OpenAI Codex CLI (`codex`)**:
-   - macOS / Linux: `command -v codex && codex --version`
-   - Windows PowerShell: `Get-Command codex; codex --version`
-   - Check login status if supported (`codex login status`), or confirm authentication via the optional `--ping` smoke test in Step 4.
-   - **Never install or authenticate `codex` yourself.** If `codex` is missing or reports unauthenticated, tell the user to install it and run `codex login`, then stop and wait.
+   - Do **not** abort early just because `command -v codex` fails—on macOS/Linux/Windows, `agy-codex` also discovers Codex in Homebrew, Linuxbrew, Volta, Bun, pnpm, `~/.npm-global/bin`, `Codex.app`, `ChatGPT.app`, and `%APPDATA%\npm`.
+   - You may still check `command -v codex` (or `Get-Command codex`) and `codex login status` if available, or let Step 2's `install` command probe all supported locations automatically.
+   - **Never install or authenticate `codex` yourself.** If Step 2 reports that `codex` is missing (or Step 4 reports unauthenticated), instruct the user to install it (e.g. `npm install -g @openai/codex` or `brew install --cask codex`) and run `codex login` (or configure `OPENAI_API_KEY` / `~/.codex/config.toml`), then stop and wait.
 
 ---
 
@@ -26,13 +29,13 @@ Follow this guide top to bottom. Report the final outcome **in the user's langua
 
 If the user specified a preference, map it to `--profile`:
 
-- `eco`: quota-conscious / ChatGPT Plus / no `astra` access (`sol` only)
+- `eco`: quota-conscious / ChatGPT Plus / accounts without `astra` (`sol` only)
 - `balanced` _(default)_: best daily ROI (`sol/medium` builds, `sol/high` or `astra/high` audits)
 - `thorough`: ChatGPT Pro / max rigor (`sol/high` builds, `astra/high` audits)
 
 Optional flags the user may request:
 
-- `--model-map sol=<slug>,astra=<slug>`: override Codex shortcut mappings (useful for API key, Azure, or custom `model_provider` setups)
+- `--model-map sol=<slug>,astra=<slug>`: override Codex shortcut mappings and default model (useful for API key, Azure, or custom `model_provider` setups)
 - `--with-flow`: also mount `cospan-flow` programmable workflows (omitted by default to keep skills slim)
 - `--unrestricted`: opt Codex out of default OS sandboxing (scoped to `defaults.codex.permissions`, only if explicitly requested)
 - `--keep-notify`: keep Codex desktop notification hooks enabled (suppressed by default)
@@ -40,88 +43,77 @@ Optional flags the user may request:
 
 ---
 
-## 2. Install or Upgrade
+## 2. Clone / Update & Install (Idempotent)
 
-If the user supplied a local checkout path, use that directory instead of cloning.
-
-### Fresh Install
+Choose `<REPO>`: if the user provided a local checkout path, use that exact path everywhere below; otherwise default to `~/.agy-codex/repo` (macOS/Linux) or `"$HOME\.agy-codex\repo"` (Windows PowerShell). Always chain commands so a failed `git` step never runs a stale installer.
 
 - **macOS / Linux (bash / zsh):**
 
   ```bash
-  git clone https://github.com/Alhabor/agy-codex.git ~/.agy-codex/repo
-  node ~/.agy-codex/repo/bin/agy-codex.mjs install --profile balanced
-  ```
-
-- **Windows (PowerShell):**
-
-  ```powershell
-  git clone https://github.com/Alhabor/agy-codex.git "$HOME\.agy-codex\repo"
-  node "$HOME\.agy-codex\repo\bin\agy-codex.mjs" install --profile balanced
-  ```
-
-_(Replace `--profile balanced` with the user's requested profile or extra flags.)_
-
-### Upgrade an Existing Checkout
-
-- **macOS / Linux:**
-
-  ```bash
-  # If upgrading from an older checkout that does not yet have bin/agy-codex.mjs, pull first:
-  if [ -f ~/.agy-codex/repo/bin/agy-codex.mjs ]; then
-    node ~/.agy-codex/repo/bin/agy-codex.mjs upgrade
+  REPO="${AGY_CODEX_REPO:-$HOME/.agy-codex/repo}"
+  if [ -d "$REPO/.git" ]; then
+    git -C "$REPO" pull --ff-only
   else
-    git -C ~/.agy-codex/repo pull --ff-only && node ~/.agy-codex/repo/bin/agy-codex.mjs install
-  fi
+    git clone https://github.com/Alhabor/agy-codex.git "$REPO"
+  fi && node "$REPO/bin/agy-codex.mjs" install --profile balanced
   ```
 
 - **Windows (PowerShell):**
 
   ```powershell
-  if (Test-Path "$HOME\.agy-codex\repo\bin\agy-codex.mjs") {
-    node "$HOME\.agy-codex\repo\bin\agy-codex.mjs" upgrade
+  $Repo = if ($env:AGY_CODEX_REPO) { $env:AGY_CODEX_REPO } else { "$HOME\.agy-codex\repo" }
+  if (Test-Path "$Repo\.git") {
+    git -C $Repo pull --ff-only
   } else {
-    git -C "$HOME\.agy-codex\repo" pull --ff-only; node "$HOME\.agy-codex\repo\bin\agy-codex.mjs" install
+    git clone https://github.com/Alhabor/agy-codex.git $Repo
+  }
+  if ($LASTEXITCODE -eq 0) {
+    node "$Repo\bin\agy-codex.mjs" install --profile balanced
   }
   ```
+
+_(Replace `--profile balanced` with the user's requested profile or extra flags. If an existing checkout already has `bin/agy-codex.mjs` and the user only asked to upgrade while preserving saved flags, `node "$REPO/bin/agy-codex.mjs" upgrade` does pull + reinstall in one command.)_
 
 ---
 
 ## 3. Zero-Token Verification (Run Automatically)
 
-Run the built-in doctor check to verify CLI flag contracts (exits non-zero if contracts fail), local `~/.codex/models_cache.json` entries, `~/.codex/config.toml` warnings, active rule profile, and any competing Codex routers:
+Run the built-in doctor check using the **same `<REPO>` path** from Step 2. It exits non-zero if either the Codex CLI contract fails **or** the managed plugin / `rules/AGENTS.md` / `cospan-codex` skill is incomplete:
 
 - **macOS / Linux:**
 
   ```bash
-  node ~/.agy-codex/repo/bin/agy-codex.mjs doctor --check --offline
+  node "$REPO/bin/agy-codex.mjs" doctor --check --offline
   ```
 
 - **Windows (PowerShell):**
 
   ```powershell
-  node "$HOME\.agy-codex\repo\bin\agy-codex.mjs" doctor --check --offline
+  node "$Repo\bin\agy-codex.mjs" doctor --check --offline
   ```
 
-> [!WARNING]
-> **Do not delete conflicting skills, hooks, or MCP servers without explicit user consent.** If `doctor` reports competing Codex skills/hooks/MCP entries (such as Orca `orchestration` or a legacy `codex-mcp` server), list their exact paths and ask the user whether they want you to clean them up.
+### Post-Check Actions
+
+- **Missing `astra` in `models_cache.json` (common on ChatGPT Plus):** If `doctor` warns that `astra` is missing while `sol` is present, tell the user immediately and offer to switch right now with `node "$REPO/bin/agy-codex.mjs" profile eco` (or `--model-map astra=<slug>`).
+- **Custom `model_provider`:** If `doctor` warns about a custom `model_provider`, help the user map shortcuts via `node "$REPO/bin/agy-codex.mjs" install --model-map sol=<slug>,astra=<slug>`.
+- **Conflicting routers:** **Never delete conflicting skills, hooks, or MCP servers without explicit user consent.** List their exact paths and ask the user whether they want you to clean them up.
 
 ---
 
 ## 4. Optional Live Smoke Test (Ask First)
 
-Before spending any model tokens, ask the user if they want to run a quick zero-tool live check (this also confirms Codex CLI authentication):
+Before spending any model tokens, ask the user if they want to run a quick live smoke test (`sol/low`, also confirms Codex authentication and non-empty response):
 
 - **macOS / Linux:**
 
   ```bash
-  node ~/.agy-codex/repo/bin/agy-codex.mjs doctor --ping
+  node "$REPO/bin/agy-codex.mjs" doctor --ping
   ```
 
 - **Windows (PowerShell):**
 
   ```powershell
-  node "$HOME\.agy-codex\repo\bin\agy-codex.mjs" doctor --ping
+  node "$Repo\bin\agy-codex.mjs" doctor --ping
   ```
 
 ---
@@ -131,6 +123,6 @@ Before spending any model tokens, ask the user if they want to run a quick zero-
 Summarize in the user's language:
 
 1. Installation/upgrade status, installed skills (`cospan-codex`, `cospan-jobs`, and `cospan-flow` if enabled), active profile (`eco` / `balanced` / `thorough`), and sandbox/silent-notify defaults.
-2. `doctor --check` results (Codex version, contract status, any local model-cache or conflict warnings).
-3. Remind the user to **reload or restart Antigravity** so `rules/AGENTS.md`, skills, and the `Cospan` sidebar panel take effect.
-4. Mention handy day-2 commands (via `agy-codex` on POSIX PATH or `node <repo>/bin/agy-codex.mjs` on any OS): `profile <eco|balanced|thorough>`, `stats --days 7`, and `uninstall`.
+2. `doctor --check` results (Codex version, contract status, plugin readiness, any local model-cache or conflict warnings).
+3. Remind the user to **reload or restart Antigravity** so `rules/AGENTS.md`, skills, and (in **Antigravity Desktop App**) the `Cospan` sidebar panel take effect.
+4. Mention handy day-2 commands (on POSIX with `~/.local/bin` on `PATH`: `agy-codex ...`; on Windows or any shell without PATH shims: `node "<REPO>/bin/agy-codex.mjs" ...`): `profile <eco|balanced|thorough>`, `stats --days 7`, and `uninstall`.

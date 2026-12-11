@@ -134,7 +134,12 @@ function loadRawPromptText(opts) {
   if (opts.prompt !== undefined) return String(opts.prompt);
   if (opts.promptFile !== undefined) {
     try {
-      return fs.readFileSync(opts.promptFile, 'utf8');
+      const buffer = fs.readFileSync(opts.promptFile);
+      if (buffer[0] === 0xff && buffer[1] === 0xfe) return buffer.toString('utf16le', 2);
+      if (buffer[0] === 0xef && buffer[1] === 0xbb && buffer[2] === 0xbf) {
+        return buffer.toString('utf8', 3);
+      }
+      return buffer.toString('utf8');
     } catch (err) {
       die(`cannot read --prompt-file "${opts.promptFile}": ${err.message}`);
     }

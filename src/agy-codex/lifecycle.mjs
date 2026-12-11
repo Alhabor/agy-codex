@@ -6,7 +6,9 @@ import { randomUUID } from 'node:crypto';
 import { pingTarget } from '../cli/admin.mjs';
 import { assertSafeAgyPluginDestination, runInstall } from '../hosts/install/installer.mjs';
 import { checkTargetCliContract } from '../runtime/drivers/contract-check.mjs';
+import { resolveCodexModelAndEffort } from '../runtime/drivers/codex.mjs';
 import { replaceFile } from '../runtime/jobs/state-lock.mjs';
+import { repoRoot } from '../runtime/jobs/store.mjs';
 import {
   cospanHomeDir,
   globalConfigFilePath,
@@ -34,6 +36,7 @@ import {
 import {
   DEFAULT_PROFILE,
   parseRuleHeader,
+  PROFILE_DETAILS,
   renderCollaborationRule,
   RULE_PROFILES,
   validateProfileName,
@@ -225,14 +228,22 @@ function readPlugin(pluginDir, saved) {
   const header = parseRuleHeader(ruleText);
   const manifest =
     exists && localFileInfo(manifestPath)?.isFile() ? readRecord(manifestPath) : null;
+  const installed = manifest?.name === 'cospan';
+  const managed = isAgyCodexManagedPlugin({ pluginDir, header, manifest }, saved);
+  const ruleInstalled = Boolean(ruleText?.trim());
+  const codexSkillInstalled = Boolean(
+    exists && localFileInfo(path.join(pluginDir, 'skills', 'cospan-codex', 'SKILL.md'))?.isFile()
+  );
   return {
     pluginDir,
     rulePath,
-    ruleInstalled: ruleText !== null,
+    ruleInstalled,
+    codexSkillInstalled,
     header,
     exists,
-    installed: manifest?.name === 'cospan',
-    managed: isAgyCodexManagedPlugin({ pluginDir, header, manifest }, saved),
+    installed,
+    managed,
+    ready: Boolean(installed && managed && ruleInstalled && header !== null && codexSkillInstalled),
   };
 }
 
@@ -242,6 +253,19 @@ function globalSettings() {
     config,
     permissions: resolveEffectivePermissions(config, 'codex'),
     disableNotify: resolveCodexDisableNotify(config),
+  };
+}
+
+function codexDispatchSettings(config) {
+  const { model, effort } = resolveCodexModelAndEffort({ kind: 'send', config });
+  const ask = resolveCodexModelAndEffort({ kind: 'ask', config });
+  return {
+    permissions: resolveEffectivePermissions(config, 'codex'),
+    disableNotify: resolveCodexDisableNotify(config),
+    model,
+    effort,
+    askModel: ask.model,
+    askEffort: ask.effort,
   };
 }
 
@@ -302,7 +326,8 @@ function assertCanReplacePlugin(pluginDir, saved, force) {
   throw new Error(
     `Found an existing non-agy-codex Cospan plugin at ${plugin.pluginDir}.${skillList} ` +
       'Pass --force to replace it with the slim Codex-only agy-codex bundle, or run ' +
-      '`cospan install --host agy --with-agy-rule` to preserve other harness skills.'
+      `\`node "${COSPAN_BIN_PATH}" install --host agy --restricted --with-agy-rule\` ` +
+      'to preserve other harness skills.'
   );
 }
 
@@ -344,6 +369,14 @@ export function installAgyCodex(opts = {}) {
   const cospanBin = opts.cospanBin ?? COSPAN_BIN_PATH;
   const state = resolveInstallState(opts, saved, path.join(pluginsRoot, 'cospan'));
   assertCanReplacePlugin(state.pluginDir, saved, opts.force);
+  const binary = resolveTargetBinary('codex', { ignorePinned: true });
+  if (!probeTargetVersion(binary) && !opts.force) {
+    throw new Error(
+      'OpenAI Codex CLI (codex) was not found. Install it (e.g. `npm install -g @openai/codex`) ' +
+        'and run `codex login`, then rerun `agy-codex install` ' +
+        '(or pass --force to install before setting up Codex).'
+    );
+  }
   const mappings = opts.modelMap === undefined ? null : parseModelMap(opts.modelMap);
   validateGlobalCodexConfig({ includeMappings: Boolean(mappings) });
   const content = renderCollaborationRule({ ...state, platform, cospanBin });
@@ -351,6 +384,7 @@ export function installAgyCodex(opts = {}) {
     host: 'agy',
     force: state.force,
     targets: ['codex'],
+    defaultPermissions: state.permissions,
     includeFlow: state.withFlow,
     withAgyRule: true,
     agyRuleContent: content,
@@ -359,7 +393,10 @@ export function installAgyCodex(opts = {}) {
     platform,
     syncDsh: false,
   });
-  const { updated } = updateGlobalCodexSettings(state);
+  const { updated } = updateGlobalCodexSettings({
+    ...state,
+    effort: PROFILE_DETAILS[state.profile].defaultEffort,
+  });
   const mappingsUpdated = mappings ? updateGlobalCodexMappings(mappings).updated : false;
   writeInstallState(state);
   const shims = linkCliShims({
@@ -367,6 +404,8 @@ export function installAgyCodex(opts = {}) {
     skip: state.noBinLink,
     platform,
   });
+  const removed = opts.noBinLink ? unlinkCliShims({ binDir: opts.binDir }) : [];
+  if (removed.length) shims.removed = removed;
   const { config } = globalSettings();
   const diagnostics = inspectEnvironment({ ...opts, config, profile: state.profile });
   return {
@@ -404,12 +443,14 @@ export function switchAgyCodexProfile({
     ...saved,
     profile,
     pluginDir,
-    permissions: saved?.permissions ?? plugin.header?.permissions ?? permissions,
-    disableNotify: saved?.disableNotify ?? disableNotify,
+    permissions,
+    disableNotify,
     withFlow:
       saved?.withFlow ?? fs.existsSync(path.join(plugin.pluginDir, 'skills', 'cospan-flow')),
   };
+  validateGlobalCodexConfig();
   writeTextAtomic(plugin.rulePath, renderCollaborationRule({ ...state, platform, cospanBin }));
+  updateGlobalCodexSettings({ ...state, effort: PROFILE_DETAILS[profile].defaultEffort });
   writeInstallState(state);
   return {
     ...state,
@@ -426,7 +467,11 @@ export function uninstallAgyCodex({ purgeConfig = false, pluginsRoot, binDir, re
   const shimsRemoved = unlinkCliShims({ binDir, repoRoot });
   const statePath = installStateFilePath();
   fs.rmSync(statePath, { force: true });
-  const purged = purgeConfig ? [globalConfigFilePath(), targetsFilePath()] : [];
+  const otherCospanHost = hasDirectoryEntries(path.join(cospanHomeDir(), 'codex-marketplace'));
+  const preserveShared =
+    otherCospanHost ||
+    (!plugin.managed && (plugin.installed || hasDirectoryEntries(plugin.pluginDir)));
+  const purged = purgeConfig && !preserveShared ? [globalConfigFilePath(), targetsFilePath()] : [];
   for (const file of purged) fs.rmSync(file, { force: true });
   return {
     pluginDir,
@@ -435,6 +480,12 @@ export function uninstallAgyCodex({ purgeConfig = false, pluginsRoot, binDir, re
     shimsRemoved,
     statePath,
     purged,
+    ...(purgeConfig && preserveShared
+      ? {
+          purgeSkippedReason:
+            'Preserved shared Cospan config because a non-agy-codex plugin is installed.',
+        }
+      : {}),
     trajectoriesPath: path.join(cospanHomeDir(), 'trajectories'),
   };
 }
@@ -500,16 +551,26 @@ export async function runAgyCodexDoctor({
   codexHome,
   homeDir,
 } = {}) {
-  const binary = resolveTargetBinary('codex');
+  const binary = resolveTargetBinary('codex', { ignorePinned: false });
   const version = probeTargetVersion(binary);
   const plugin = readAgyCodexProfile({ pluginsRoot, homeDir });
-  const { config, permissions, disableNotify } = globalSettings();
+  const globalConfig = codexDispatchSettings(globalSettings().config);
+  const { config, sources } = loadEffectiveConfig({ workspaceRoot: repoRoot() });
+  const effectiveConfig = codexDispatchSettings(config);
+  const workspaceConfigOverridden = sources.some(
+    ({ scope, keys }) =>
+      scope === 'workspace' &&
+      keys.some((key) => key === 'permissions' || /^(defaults|mappings)\.codex\./u.test(key))
+  );
   const profile = RULE_PROFILES.includes(plugin.profile) ? plugin.profile : DEFAULT_PROFILE;
   const report = {
     nodeVersion: process.version,
     codex: { installed: Boolean(version), binary, version },
     plugin,
-    config: { path: globalConfigFilePath(), permissions, disableNotify },
+    config: { path: globalConfigFilePath(), ...effectiveConfig },
+    globalConfig,
+    effectiveConfig,
+    workspaceConfigOverridden,
     ...inspectEnvironment({ codexHome, homeDir, config, profile }),
   };
   if (check) report.contractCheck = checkTargetCliContract('codex', binary);

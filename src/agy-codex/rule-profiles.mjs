@@ -5,7 +5,7 @@ export const DEFAULT_PROFILE = 'balanced';
 
 const ROUTING_TASKS = [
   ['Quick sanity check / trade-off Q&A', 'ask'],
-  ['Plan or Diff adversarial review', 'send --readonly'],
+  ['Plan or Diff adversarial review', 'send --readonly --restricted'],
   ['Standard logic, scripts, or test build', 'send'],
   ['Complex concurrency, algorithms, or deep refactors', 'send'],
 ];
@@ -19,6 +19,7 @@ const quick = { model: 'sol', effort: 'low' };
 export const PROFILE_DETAILS = {
   eco: {
     label: 'Eco',
+    defaultEffort: 'medium',
     summary: 'Favor lower-effort Sol runs and escalate only when the task warrants it.',
     bestFor: 'Routine engineering and quota-sensitive work.',
     routing: routing([
@@ -34,6 +35,7 @@ export const PROFILE_DETAILS = {
   },
   balanced: {
     label: 'Balanced',
+    defaultEffort: 'medium',
     summary: 'Use medium effort for standard builds and high effort for deep work.',
     bestFor: 'Day-to-day engineering with occasional architecture and concurrency reviews.',
     routing: routing([
@@ -49,6 +51,7 @@ export const PROFILE_DETAILS = {
   },
   thorough: {
     label: 'Thorough',
+    defaultEffort: 'high',
     summary: 'Use Astra for adversarial review and the most complex implementation.',
     bestFor: 'High-stakes projects with complex refactors or frequent review gates.',
     routing: routing([
@@ -86,17 +89,16 @@ function renderRoutingTable(rows) {
 const PERMISSION_GUIDANCE = {
   restricted: [
     'Keep the default `restricted` permissions (`read-only` for audits and reviews,',
-    '`workspace-write` for builds). Include `--restricted` on high-stakes `send --readonly`,',
-    '`send`, and `continue` calls so workspace settings cannot disable the sandbox.',
+    '`workspace-write` for builds). Always use `send --readonly --restricted` for audits.',
+    'Pass `--restricted` on high-stakes builds and continuations to enforce the sandbox.',
     'Never pass `--unrestricted` unless explicitly approved.',
     'Under `restricted` mode, Codex typically has no outbound network access (unless enabled',
     'in Codex config)—run package installs or network fetches in AGY before dispatching',
     'offline coding or audit tasks.',
   ].join(' '),
   unrestricted: [
-    'The install uses `unrestricted` permissions by default. Use `--readonly` for audits and',
-    'reviews and pass `--restricted` when OS sandboxing is wanted. For sensitive read-only',
-    'work, combine `--readonly` with `--restricted` to enforce the boundary.',
+    'The install uses `unrestricted` permissions by default. Always use',
+    '`send --readonly --restricted` for audits and reviews to enforce the sandbox.',
   ].join(' '),
 };
 
@@ -157,15 +159,15 @@ export function renderCollaborationRule({
     '',
     '1. **High-Stakes Read-Only Gate.** Audit plans or diffs involving persistence or ' +
       'migrations, concurrency, locks, state machines, auth, security, permissions, payments, ' +
-      'external APIs, or core shared modules. Use `send --readonly` with the profile’s audit ' +
-      'tier.',
+      'external APIs, or core shared modules. Use `send --readonly --restricted` with the ' +
+      'profile’s audit tier.',
     '2. **Clean-Contract Non-Aesthetic Offload.** Delegate backend, CLI, parser, algorithm, ' +
       'refactor, or test work when file boundaries are crisp and a test, typecheck, or lint ' +
       'gate can verify it. Send a tight spec using the profile’s build tier and independently ' +
       'run `git diff` (or directly inspect modified files in non-git workspaces) and the checks.',
     '3. **Stuck-Loop Circuit Breaker.** After two failed attempts at the same bug, test, or ' +
-      'runtime error, stop retrying. Use `send --readonly` with the exact repro command and ' +
-      'both failed hypotheses.',
+      'runtime error, stop retrying. Use `send --readonly --restricted` with the exact repro ' +
+      'command and both failed hypotheses.',
     '4. **Conflict-Free Parallel Fan-Out.** When two or more tasks have disjoint file ' +
       'ownership, dispatch independently using the platform’s wait recipe below.',
     '',

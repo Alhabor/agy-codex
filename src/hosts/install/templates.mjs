@@ -1,5 +1,9 @@
 import path from 'node:path';
-import { cliCommandPrefix, PACKAGE_ROOT } from '../../runtime/targets/package-bin.mjs';
+import {
+  cliCommandPrefix,
+  COSPAN_BIN_PATH,
+  PACKAGE_ROOT,
+} from '../../runtime/targets/package-bin.mjs';
 import { TARGET_EFFORTS, TARGET_MODEL_SHORTCUTS } from '../../runtime/targets/config.mjs';
 import { listActiveTargetIds } from '../../runtime/drivers/index.mjs';
 
@@ -187,24 +191,45 @@ function renderAgyWaitRecipeSection(cmd, useInlineWait) {
   );
 }
 
-function renderAgyLaunchAndWaitSections(targetId, cmd, doc, useInlineWait) {
+function renderAgyLaunchAndWaitSections(targetId, cmd, doc, useInlineWait, defaultPermissions) {
   const waitFlag = useInlineWait ? ' --wait' : '';
   const effortOptions = TARGET_EFFORTS[targetId].values.join('|');
   const launchTitle = useInlineWait
     ? 'Managed delegation (`send --wait`, default for any real task or tool-using work)'
     : 'Background session (`send`, default for any real task or tool-using work)';
+  const launch = useInlineWait
+    ? '  ```powershell\n' +
+      `  ${cmd} send --to ${targetId} --wait --readonly --restricted --prompt "Review this diff"\n`
+    : `  \`\`\`bash\n` +
+      `  ${cmd} send --to ${targetId} [--readonly] [--restricted] [--raw] \\\n` +
+      `    [--model <id>] [--effort <${effortOptions}>] [--timeout 60m] --prompt "<task>"\n`;
+  const permissions =
+    defaultPermissions === 'restricted'
+      ? 'Runs `restricted` by default (`read-only` for audits, `workspace-write` for builds). ' +
+        'Always pass `--readonly --restricted` for audits so workspace overrides cannot disable ' +
+        'sandboxing; never pass `--unrestricted` unless explicitly approved.'
+      : 'Runs `unrestricted` by default so cross-directory reads, builds, and tool caches never ' +
+        'stall on OS sandbox prompts. Pass `--restricted` (or set `"permissions": "restricted"` ' +
+        'in `config.json`) only when OS sandboxing is explicitly desired.';
+  const promptFileNote = useInlineWait
+    ? ' In PowerShell, write prompt files with `-Encoding utf8`.'
+    : '';
+  const windowsOptions = useInlineWait
+    ? `  - Optional flags: \`--model <id>\`, \`--effort <${effortOptions}>\`, ` +
+      '`--timeout 60m`.\n'
+    : '';
+  const readOnlyGuide =
+    defaultPermissions === 'restricted'
+      ? 'other read-only tasks'
+      : 'research, review, or verification';
   return (
     `## 1. Launch (\`send${waitFlag}\` vs \`ask\`)\n\n` +
     `- **${launchTitle}:**\n` +
-    `  \`\`\`bash\n` +
-    `  ${cmd} send --to ${targetId}${waitFlag} [--readonly] [--restricted] [--raw] \\\n` +
-    `    [--model <id>] [--effort <${effortOptions}>] [--timeout 60m] --prompt "<task>"\n` +
+    launch +
     `  \`\`\`\n` +
-    `  - **Permissions**: Runs \`unrestricted\` by default so cross-directory reads, builds, ` +
-    `and tool caches never stall on OS sandbox prompts. Pass \`--restricted\` (or set ` +
-    `\`"permissions": "restricted"\` in \`config.json\`) only when OS sandboxing is explicitly ` +
-    `desired.\n` +
-    `  - Add \`--readonly\` for research, review, or verification where ${targetId} must NOT ` +
+    windowsOptions +
+    `  - **Permissions**: ${permissions}\n` +
+    `  - Add \`--readonly\` for ${readOnlyGuide} where ${targetId} must NOT ` +
     `modify workspace files.\n` +
     `  - Omit \`--readonly\` when ${targetId} should edit files in the current workspace ` +
     `(pre-existing dirty paths are automatically listed in the envelope, and post-run file ` +
@@ -212,7 +237,7 @@ function renderAgyLaunchAndWaitSections(targetId, cmd, doc, useInlineWait) {
     `  - Add \`--raw\` only when passing a pre-framed machine protocol prompt with zero ` +
     `envelope wrapping.\n` +
     `  - For multi-paragraph prompts, write to a scratch file and pass \`--prompt-file <path>\` ` +
-    `(or pipe via \`--stdin\`).\n` +
+    `(or pipe via \`--stdin\`).${promptFileNote}\n` +
     `  - ${formatModelsContractNote(targetId, doc)}\n\n` +
     `- **Fast zero-tool foreground check (\`ask\`, seconds-long factual Q&A only):**\n` +
     `  \`\`\`bash\n` +
@@ -222,10 +247,17 @@ function renderAgyLaunchAndWaitSections(targetId, cmd, doc, useInlineWait) {
   );
 }
 
-export function renderAgyHostTargetSkill({ targetId, cospanBin, platform = process.platform }) {
+export function renderAgyHostTargetSkill({
+  targetId,
+  cospanBin = COSPAN_BIN_PATH,
+  platform = process.platform,
+  defaultPermissions = 'unrestricted',
+}) {
   const doc = TARGET_DOCS[targetId];
-  const cmd = cliCommandPrefix(cospanBin);
   const useInlineWait = platform === 'win32';
+  const cmd = useInlineWait
+    ? `node '${String(cospanBin).replaceAll('\\', '/').replaceAll("'", "''")}'`
+    : cliCommandPrefix(cospanBin);
   const waitFlag = useInlineWait ? ' --wait' : '';
   const selfNote =
     targetId === 'agy'
@@ -248,7 +280,7 @@ export function renderAgyHostTargetSkill({ targetId, cospanBin, platform = proce
     `rely on hidden role personas—state what you want inspected, reviewed, or changed directly ` +
     `in \`--prompt\`, and choose workspace write intent explicitly (\`--readonly\` vs default ` +
     `writable).\n\n` +
-    renderAgyLaunchAndWaitSections(targetId, cmd, doc, useInlineWait) +
+    renderAgyLaunchAndWaitSections(targetId, cmd, doc, useInlineWait, defaultPermissions) +
     `## 3. Multi-Turn Continuation & Result Discipline\n\n` +
     `- **Follow up in the exact same ${targetId} session:**\n` +
     `  \`\`\`bash\n` +

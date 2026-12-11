@@ -64,7 +64,13 @@ function writeTargetReferences(skillDir, targetId, hostMode, cospanBin, platform
   }
 }
 
-function agySuggestedPrompts(mountedTargets, includeFlow, hasTargetFilter) {
+function agySuggestedPrompts(
+  mountedTargets,
+  includeFlow,
+  hasTargetFilter,
+  defaultPermissions,
+  enforceRestrictedAudit = false
+) {
   const codexReview = 'Use cospan-codex in --readonly mode to review our current git diff';
   const flow = 'Use cospan-flow to list or run saved cross-harness workflows in this workspace';
   if (!hasTargetFilter && includeFlow) {
@@ -78,7 +84,9 @@ function agySuggestedPrompts(mountedTargets, includeFlow, hasTargetFilter) {
   const prompts = [];
   if (mountedTargets.includes('codex')) {
     prompts.push(
-      codexReview,
+      hasTargetFilter && (defaultPermissions === 'restricted' || enforceRestrictedAudit)
+        ? 'Use cospan-codex in --readonly --restricted mode to review our current git diff'
+        : codexReview,
       'Use cospan-codex with --model sol --effort medium to implement a scoped backend task'
     );
   }
@@ -89,7 +97,14 @@ function agySuggestedPrompts(mountedTargets, includeFlow, hasTargetFilter) {
   return prompts;
 }
 
-function writeAgySkills({ skillsRoot, mountedTargets, includeFlow, cospanBin, platform }) {
+function writeAgySkills({
+  skillsRoot,
+  mountedTargets,
+  includeFlow,
+  cospanBin,
+  platform,
+  defaultPermissions,
+}) {
   fs.rmSync(skillsRoot, { recursive: true, force: true });
   fs.mkdirSync(skillsRoot, { recursive: true });
 
@@ -97,7 +112,7 @@ function writeAgySkills({ skillsRoot, mountedTargets, includeFlow, cospanBin, pl
     const skillDir = path.join(skillsRoot, `cospan-${targetId}`);
     writeCleanDirFile(
       path.join(skillDir, 'SKILL.md'),
-      renderAgyHostTargetSkill({ targetId, cospanBin, platform })
+      renderAgyHostTargetSkill({ targetId, cospanBin, platform, defaultPermissions })
     );
     writeTargetReferences(skillDir, targetId, 'agy', cospanBin, platform);
   }
@@ -198,6 +213,7 @@ export function installForAgyHost({
   pluginsRoot = process.env.COSPAN_AGY_PLUGINS_DIR ||
     path.join(os.homedir(), '.gemini', 'config', 'plugins'),
   targets = null,
+  defaultPermissions = 'unrestricted',
   includeFlow = true,
   withAgyRule = false,
   agyRuleSource,
@@ -224,6 +240,7 @@ export function installForAgyHost({
     includeFlow,
     cospanBin,
     platform,
+    defaultPermissions,
   });
   if (withAgyRule) writeCleanDirFile(ruleDest, ruleContent);
   else fs.rmSync(ruleDest, { force: true });
@@ -240,7 +257,13 @@ export function installForAgyHost({
     fs.copyFileSync(srcIconSvg, path.join(pluginDir, 'assets', 'icon.svg'));
   }
 
-  const prompts = agySuggestedPrompts(mountedTargets, includeFlow, Boolean(targetAllowSet));
+  const prompts = agySuggestedPrompts(
+    mountedTargets,
+    includeFlow,
+    Boolean(targetAllowSet),
+    defaultPermissions,
+    Boolean(pluginMeta)
+  );
   const manifest = renderAgyManifest(pluginMeta, hasIconSvg, prompts);
   writeJsonFileAtomic(path.join(pluginDir, 'plugin.json'), manifest);
   writeCleanDirFile(path.join(pluginDir, 'README.md'), renderAgyReadme(skills, withAgyRule));
@@ -493,6 +516,7 @@ export function runInstall({
   force = false,
   registerWithCodexCli = true,
   targets = null,
+  defaultPermissions = 'unrestricted',
   includeFlow = true,
   restricted = false,
   withAgyRule = false,
@@ -508,13 +532,12 @@ export function runInstall({
       syncDshClient();
     } catch {}
   }
-  const discovered = discoverAllTargets();
-  const pinned = {};
-  for (const [id, info] of Object.entries(discovered)) {
-    if (info.installed && info.binary) {
-      pinned[id] = { binary: info.binary, version: info.version, phase: info.phase };
-    }
-  }
+  const discovered = discoverAllTargets({ fresh: true });
+  const pinned = Object.fromEntries(
+    Object.values(discovered)
+      .filter(({ installed, binary }) => installed && binary)
+      .map(({ id, binary, version, phase }) => [id, { binary, version, phase }])
+  );
   const results = [];
   if (host === 'all' || host === 'agy') {
     results.push(
@@ -522,6 +545,7 @@ export function runInstall({
         discovered,
         force,
         targets,
+        defaultPermissions,
         includeFlow,
         withAgyRule,
         agyRuleSource,

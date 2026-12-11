@@ -41,8 +41,8 @@ const HELP = [
   '  agy-codex uninstall [--purge-config] [--json]',
   '  agy-codex help | -h | --help | -v | --version',
   '',
-  'Doctor checks local files. --check probes the Codex CLI flags, and --ping runs Sol at low',
-  'effort. --offline skips any ping. Stats cover all recorded jobs by default.',
+  'Doctor checks local files. --check requires a ready plugin and compatible Codex CLI flags.',
+  '--ping runs Sol at low effort. --offline skips any ping. Stats cover all jobs by default.',
   '',
   'Cospan commands',
   '  send, ask, continue, wait, observe, result, cancel, restart, status, config, flow',
@@ -92,6 +92,7 @@ function formatInstall(result) {
       ? ['Codex CLI was not detected. Install it, then rerun agy-codex install.']
       : []),
     ...links,
+    ...(shims.removed ?? []).map((file) => `Removed shim ${file}`),
     '',
     ...formatDiagnostics(diagnostics),
     '',
@@ -131,16 +132,37 @@ function formatPing(ping) {
   ];
 }
 
+function formatPluginReadiness(plugin) {
+  if (plugin.ready) return 'Plugin ready yes';
+  const reasons = [];
+  if (!plugin.installed) reasons.push('missing plugin');
+  if (plugin.exists && !plugin.managed) reasons.push('unmanaged');
+  if (!plugin.ruleInstalled) reasons.push('missing rule');
+  if (!plugin.codexSkillInstalled) reasons.push('missing cospan-codex skill');
+  return `Plugin ready no (${reasons.join(', ')})`;
+}
+
+function formatDispatchSettings(config) {
+  return (
+    `permissions ${config.permissions} · send ${config.model}/${config.effort} · ` +
+    `ask ${config.askModel}/${config.askEffort} · ` +
+    `suppress notifications ${config.disableNotify ? 'yes' : 'no'}`
+  );
+}
+
 function formatDoctor(report) {
   const { nodeVersion, codex, plugin, config, contractCheck, ping } = report;
+  const { globalConfig, effectiveConfig, workspaceConfigOverridden } = report;
   return [
     `Node ${nodeVersion}`,
     `Codex ${codex.version ?? 'unavailable'}${codex.binary ? ` (${codex.binary})` : ''}`,
     `Antigravity plugin ${plugin.exists ? plugin.pluginDir : '(absent)'}`,
+    formatPluginReadiness(plugin),
     ...(plugin.exists || plugin.profile ? [formatActiveProfile(plugin)] : []),
     `Cospan config ${config.path}`,
-    `  Permissions ${config.permissions} · ` +
-      `suppress notifications ${config.disableNotify ? 'yes' : 'no'}`,
+    `  Global ${formatDispatchSettings(globalConfig)}`,
+    `  Effective ${formatDispatchSettings(effectiveConfig)}`,
+    ...(workspaceConfigOverridden ? ['Warning — Workspace config overrides Codex settings.'] : []),
     ...formatContract(contractCheck),
     ...formatPing(ping),
     '',
@@ -155,6 +177,7 @@ function formatUninstall(result) {
       : [`Kept Antigravity plugin path ${result.pluginDir} — ${result.pluginSkipReason}`]),
     ...result.shimsRemoved.map((file) => `Removed shim ${file}`),
     ...(result.purged.length ? ['Purged global config and pinned targets.'] : []),
+    ...(result.purgeSkippedReason ? [result.purgeSkippedReason] : []),
     `Preserved trajectories at ${result.trajectoriesPath}`,
   ].join('\n');
 }
@@ -246,7 +269,8 @@ function parseCommandOptions(command, args) {
 
 function doctorFailed(report, opts) {
   return (
-    (opts.check && !report.contractCheck?.ok) || (opts.ping && !opts.offline && !report.ping?.ok)
+    (opts.check && (!report.contractCheck?.ok || !report.plugin?.ready)) ||
+    (opts.ping && !opts.offline && !report.ping?.ok)
   );
 }
 

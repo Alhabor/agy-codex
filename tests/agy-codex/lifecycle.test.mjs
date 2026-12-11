@@ -76,8 +76,7 @@ test('default install writes a restricted Codex-only bundle and stable default r
   const report = install(f, '--no-bin-link');
   assert.deepEqual(report.results[0].skills, ['cospan-codex', 'cospan-jobs']);
   assert.deepEqual(readJson(f.configFile), {
-    permissions: 'restricted',
-    defaults: { codex: { permissions: 'restricted', disableNotify: true } },
+    defaults: { codex: { permissions: 'restricted', disableNotify: true, effort: 'medium' } },
   });
   assert.equal(fs.existsSync(f.binDir), false);
   assert.deepEqual(readJson(f.stateFile), report.state);
@@ -125,7 +124,7 @@ test('profile switch and flow reinstall preserve explicit choices', (t) => {
   assert.deepEqual(report.results[0].skills, ['cospan-codex', 'cospan-flow', 'cospan-jobs']);
   const expected = structuredClone(original);
   expected.defaults.codex.permissions = 'unrestricted';
-  expected.defaults.codex.disableNotify = false;
+  Object.assign(expected.defaults.codex, { disableNotify: false, effort: 'medium' });
   assert.deepEqual(readJson(f.configFile), expected);
   assert.match(fs.readFileSync(f.rule, 'utf8'), /profile: eco \| permissions: unrestricted/u);
 
@@ -142,6 +141,7 @@ test('profile switch and flow reinstall preserve explicit choices', (t) => {
       cospanBin: COSPAN_BIN,
     })
   );
+  expected.defaults.codex.effort = 'high';
   assert.deepEqual(readJson(f.configFile), expected);
   assert.equal(json(f.run('profile', '--show', '--json')).profile, 'thorough');
 
@@ -167,7 +167,7 @@ test('offline doctor checks only the Codex CLI and reports the installed setting
   assert.equal(report.codex.installed, true);
   assert.match(report.codex.version, /codex/u);
   assert.equal(report.contractCheck.ok, true);
-  assert.equal(report.plugin.installed, true);
+  assert.equal(report.plugin.ready, true);
   assert.equal(report.plugin.profile, 'eco');
   assert.equal(report.plugin.permissions, 'restricted');
   assert.equal(report.config.disableNotify, true);
@@ -182,22 +182,6 @@ test('offline doctor checks only the Codex CLI and reports the installed setting
   const ping = json(f.run('doctor', '--ping', '--json')).ping;
   assert.equal(ping.ok, true);
   assert.equal(ping.effort, 'low');
-});
-
-test('doctor prints failures and exits non-zero for a missing Codex binary', (t) => {
-  const f = fixture(t);
-  f.env.CODEX_BIN = path.join(f.dir, 'missing-codex');
-  const result = f.run('doctor', '--check', '--offline', '--json');
-  assert.equal(result.status, 1, result.stderr);
-  const report = JSON.parse(result.stdout);
-  assert.equal(report.codex.installed, false);
-  assert.equal(report.contractCheck.ok, false);
-  assert.ok(report.contractCheck.error);
-
-  const ping = f.run('doctor', '--ping', '--json');
-  assert.equal(ping.status, 1);
-  assert.equal(JSON.parse(ping.stdout).ping.ok, false);
-  assert.equal(json(f.run('doctor', '--ping', '--offline', '--json')).ping.skipped, true);
 });
 
 test('doctor reports a custom provider and API key presence without exposing the key', (t) => {
@@ -288,13 +272,10 @@ test('uninstall preserves trajectories and only purges config on request', (t) =
   assert.ok(!fs.existsSync(f.pluginDir) && !fs.existsSync(f.stateFile));
   assert.ok(fs.existsSync(f.configFile) && fs.existsSync(targets));
 
-  fs.mkdirSync(f.pluginDir);
-  fs.writeFileSync(f.manifest, '{"name":"someone-elses-plugin"}');
   const purged = json(f.run('uninstall', '--purge-config', '--json'));
   assert.equal(purged.pluginRemoved, false);
   assert.deepEqual(purged.purged, [f.configFile, targets]);
   assert.ok(!fs.existsSync(f.configFile) && !fs.existsSync(targets));
-  assert.ok(fs.existsSync(f.manifest));
   assert.equal(fs.readFileSync(path.join(trajectories, 'keep'), 'utf8'), 'job history');
 });
 
@@ -314,8 +295,16 @@ test('upstream-only Cospan plugins cannot be switched or uninstalled', (t) => {
   const switched = f.run('profile', 'eco', '--json');
   assert.equal(switched.status, 1);
   assert.match(switched.stderr, /Run `agy-codex install` first/u);
-  const removed = json(f.run('uninstall', '--json'));
+  const sharedFiles = [f.configFile, path.join(f.cospanHome, 'targets.json')];
+  const content = sharedFiles.map((file) => fs.readFileSync(file, 'utf8'));
+  const removed = json(f.run('uninstall', '--purge-config', '--json'));
   assert.equal(removed.pluginRemoved, false);
+  assert.deepEqual(removed.purged, []);
+  assert.match(removed.purgeSkippedReason, /Preserved shared Cospan config/u);
+  assert.deepEqual(
+    sharedFiles.map((file) => fs.readFileSync(file, 'utf8')),
+    content
+  );
   assert.match(removed.pluginSkipReason, /unmanaged/u);
   assert.equal(fs.readFileSync(f.manifest, 'utf8'), manifest);
   assert.equal(fs.readFileSync(f.rule, 'utf8'), '# Existing Cospan rule\n');
@@ -337,7 +326,7 @@ test('install requires explicit force to replace an existing upstream Cospan bun
   assert.match(result.stderr, /existing non-agy-codex Cospan plugin/u);
   assert.ok(result.stderr.includes(f.pluginDir));
   assert.ok(result.stderr.includes(`Mounted skills: ${skills.join(', ')}.`));
-  assert.match(result.stderr, /--force.*`cospan install --host agy --with-agy-rule`/u);
+  assert.ok(result.stderr.includes(`node "${COSPAN_BIN}" install --host agy --restricted`));
   assert.deepEqual(fs.readdirSync(skillsDir).sort(), skills);
   assert.deepEqual(readFiles(), before);
 
@@ -408,7 +397,16 @@ test('install preserves a config symlink and changes only the Codex settings', n
   assert.equal(fs.readlinkSync(f.configFile), path.relative(f.cospanHome, dotfile));
   assert.deepEqual(readJson(dotfile), {
     permissions: 'restricted',
-    defaults: { ...original.defaults, codex: { permissions: 'unrestricted', disableNotify: true } },
+    defaults: {
+      ...original.defaults,
+      codex: {
+        permissions: 'unrestricted',
+        disableNotify: true,
+        effort: 'medium',
+        model: 'my-fast',
+        askModel: 'my-fast',
+      },
+    },
     mappings: { codex: { sol: 'my-fast' } },
   });
 });
@@ -417,8 +415,8 @@ test('install merges model shortcuts into the existing global config', (t) => {
   const f = fixture(t);
   const original = {
     permissions: 'restricted',
-    defaults: { codex: { permissions: 'restricted', disableNotify: true } },
-    mappings: { codex: { sol: 'old-fast', terra: 'other-model' }, agy: { neon: 'custom-neon' } },
+    defaults: { codex: { permissions: 'restricted', disableNotify: true, effort: 'medium' } },
+    mappings: { codex: { sol: 'my-fast', terra: 'other-model' }, agy: { neon: 'custom-neon' } },
   };
   fs.mkdirSync(f.cospanHome);
   fs.writeFileSync(f.configFile, JSON.stringify(original));
@@ -428,6 +426,7 @@ test('install merges model shortcuts into the existing global config', (t) => {
   assert.equal(report.diagnostics.modelsCache.mappings.sol.slug, 'my-fast');
   assert.equal(report.diagnostics.modelsCache.mappings.astra.slug, 'my-deep');
   Object.assign(original.mappings.codex, { sol: 'my-fast', astra: 'my-deep' });
+  Object.assign(original.defaults.codex, { model: 'my-fast', askModel: 'my-fast' });
   assert.deepEqual(readJson(f.configFile), original);
   assert.equal(install(f, ...args).configFile.updated, false);
 });

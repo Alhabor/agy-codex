@@ -1,12 +1,12 @@
 name: Bug Report
-description: Report broken behavior, crashes, driver flag drift, or cross-platform issues in cospan.
+description: Report broken behavior, install/doctor issues, or cross-platform problems in agy-codex.
 title: 'bug(<area>): '
 labels: ['bug']
 body:
   - type: markdown
     attributes:
       value: |
-        Thanks for reporting a bug! For CLI / driver issues, running `cospan doctor --check --json` (zero tokens) helps diagnose most problems immediately.
+        Thanks for reporting a bug! Running `agy-codex doctor --check --offline --json` (zero tokens) helps diagnose most issues immediately. Please redact any private workspace paths, prompts, or secrets before pasting logs.
 
   - type: dropdown
     id: area
@@ -62,6 +62,6 @@ body:
   - type: textarea
     id: diagnostics
     attributes:
-      label: Diagnostics (`cospan doctor --check --json` / `cospan observe <id>` / logs)
-      description: Optional zero-token diagnostic output or relevant log tail (redact any private paths or secrets).
+      label: Diagnostics (`agy-codex doctor --check --offline --json` / redacted logs)
+      description: Optional zero-token diagnostic output or relevant log tail (ALWAYS redact private paths, prompts, or secrets from `~/.cospan/trajectories/`).
       render: text

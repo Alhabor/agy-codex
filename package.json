@@ -70,6 +70,8 @@
     ".mcp.json",
     "README.md",
     "README.zh-CN.md",
+    "docs/INSTALL_FOR_AGENTS.md",
+    "CUSTOMIZATIONS.md",
     "LICENSE"
   ],
   "dsh": {

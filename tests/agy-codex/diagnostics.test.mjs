@@ -38,7 +38,7 @@ test('model cache reports mapped slugs and warns only for missing profile models
   assert.equal(balanced.mappings.astra.available, false);
   assert.match(
     balanced.warnings[0],
-    /custom-astra.*agy-codex profile eco.*mappings\.codex\.astra/u
+    /custom-astra.*agy-codex install --model-map astra=<slug>.*agy-codex profile eco/u
   );
   assert.deepEqual(inspectCodexModelsCache({ ...opts, profile: 'eco' }).warnings, []);
   assert.equal(inspectCodexModelsCache({ ...opts, profile: 'thorough' }).warnings.length, 1);
@@ -46,7 +46,7 @@ test('model cache reports mapped slugs and warns only for missing profile models
   write(file, JSON.stringify({ models: [{ slug: 'custom-astra', visibility: 'hide' }] }));
   const thorough = inspectCodexModelsCache({ ...opts, profile: 'thorough' });
   assert.equal(thorough.mappings.astra.available, true);
-  assert.match(thorough.warnings[0], /custom-sol.*mappings\.codex\.sol/u);
+  assert.match(thorough.warnings[0], /custom-sol.*agy-codex install --model-map sol=<slug>/u);
 
   write(file, '{invalid');
   assert.match(inspectCodexModelsCache(opts).warnings[0], /Could not parse/u);

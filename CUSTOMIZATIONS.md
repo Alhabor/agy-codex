@@ -30,6 +30,8 @@ All distribution-specific logic lives in isolated directories (`bin/agy-codex.mj
 
 ```bash
 cd /path/to/agy-codex
+# One-time setup on a fresh clone:
+git remote get-url upstream >/dev/null 2>&1 || git remote add upstream https://github.com/keli-wen/cospan.git
 git fetch upstream
 git rebase upstream/master
 node tests/run.mjs tests/agy-codex/ tests/hosts/agy-codex-install.test.mjs tests/hosts/mcp-install.test.mjs tests/hosts/update-check.test.mjs tests/drivers/ tests/runtime/

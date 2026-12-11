@@ -27,6 +27,7 @@ test('each profile renders its routing and a round-trippable header', () => {
       expected[profile]
     );
     assert.equal(PROFILE_DETAILS[profile].routing.length, 4);
+    assert.equal((rule.match(/`send --readonly --restricted`/gu) ?? []).length, 4);
     assert.match(rule, /Never invoke raw `codex exec` directly/u);
     assert.match(rule, /WaitMsBeforeAsync: 500/u);
     assert.match(rule, /NotificationTimeoutSeconds: 300/u);
@@ -38,12 +39,12 @@ test('sandbox guidance follows the selected permission mode', () => {
   const restricted = renderCollaborationRule();
   const unrestricted = renderCollaborationRule({ permissions: 'unrestricted' });
   assert.match(restricted, /Never pass `--unrestricted` unless explicitly approved/u);
-  assert.match(restricted, /Include `--restricted` on high-stakes `send --readonly`, `send`/u);
+  assert.match(restricted, /Always use `send --readonly --restricted` for audits/u);
   assert.match(
     restricted,
     /Codex typically has no outbound network access.*network fetches in AGY/u
   );
-  assert.match(unrestricted, /pass `--restricted` when OS sandboxing is wanted/u);
+  assert.match(unrestricted, /Always use `send --readonly --restricted` for audits and reviews/u);
   assert.doesNotMatch(unrestricted, /no outbound network access/u);
   assert.deepEqual(parseRuleHeader(unrestricted), {
     profile: DEFAULT_PROFILE,

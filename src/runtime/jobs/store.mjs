@@ -30,7 +30,15 @@ export function repoRoot(cwd = process.cwd()) {
  */
 export function workspaceStateDir(root = repoRoot()) {
   const dir = workspaceTrajectoryDir(root);
-  fs.mkdirSync(path.join(dir, 'jobs'), { recursive: true });
+  const jobsDir = path.join(dir, 'jobs');
+  fs.mkdirSync(jobsDir, { recursive: true, mode: 0o700 });
+  if (process.platform !== 'win32') {
+    for (const directory of [path.dirname(dir), dir, jobsDir]) {
+      try {
+        fs.chmodSync(directory, 0o700);
+      } catch {}
+    }
+  }
   return dir;
 }
 

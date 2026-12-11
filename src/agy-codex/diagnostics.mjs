@@ -25,13 +25,10 @@ function parseModels(text) {
 }
 
 function missingModelWarning(shortcut, slug, profile) {
-  const fallback =
-    shortcut === 'astra' && profile !== 'eco'
-      ? ' Run `agy-codex profile eco` or override'
-      : ' Override';
+  const fallback = shortcut === 'astra' ? ' or run `agy-codex profile eco`' : '';
   return (
     `${profile} routes to ${shortcut} (${slug}), which is missing from models_cache.json.` +
-    `${fallback} mappings.codex.${shortcut} in ${globalConfigFilePath()}.`
+    ` Run \`agy-codex install --model-map ${shortcut}=<slug>\`${fallback}.`
   );
 }
 
