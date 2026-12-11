@@ -43,7 +43,12 @@ const CANDIDATE_SPECS = {
     winProgramSubpath: ['Codex', 'bin', 'codex'],
     posixFallbacks: (home) => [
       '/opt/homebrew/bin/codex',
+      '/home/linuxbrew/.linuxbrew/bin/codex',
       path.join(home, '.local', 'bin', 'codex'),
+      path.join(home, '.volta', 'bin', 'codex'),
+      path.join(home, '.bun', 'bin', 'codex'),
+      path.join(home, '.local', 'share', 'pnpm', 'codex'),
+      path.join(home, '.npm-global', 'bin', 'codex'),
       '/usr/local/bin/codex',
       '/Applications/Codex.app/Contents/Resources/codex',
     ],

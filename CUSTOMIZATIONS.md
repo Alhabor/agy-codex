@@ -1,37 +1,39 @@
-# AGY -> Codex Customizations (`Alhabor/agy-codex`)
+# AGY → Codex Architecture & Upstream Sync (`Alhabor/agy-codex`)
 
-This repository is a personal fork of [keli-wen/cospan](https://github.com/keli-wen/cospan) tailored for **single-direction Antigravity (AGY) -> OpenAI Codex (GPT)** workflows where the human interacts exclusively with Antigravity while Codex operates invisibly in the background.
+This repository is a minimal-diff distribution built on top of [keli-wen/cospan](https://github.com/keli-wen/cospan) (MIT), tailored for **single-direction Antigravity (AGY) → OpenAI Codex (GPT)** workflows where the human interacts exclusively with Antigravity while Codex works invisibly in the background.
 
-## What Is Customized vs. Upstream
+## Design Goal: Zero-Conflict Upstream Rebaseability
 
-1. **Slim Antigravity Installation Flags (`cospan install --host agy`)**
-   - `--targets <csv>`: Mount only specified targets (e.g., `--targets codex`) and tailor `plugin.json` `suggestedPrompts` + bundle `README.md` accordingly, keeping Antigravity's skill list clean.
-   - `--no-flow`: Optionally omit `cospan-flow` when only point-to-point delegation is needed.
-   - `--restricted`: Atomically merges `"permissions": "restricted"` and `"defaults.codex.disableNotify": true` into `~/.cospan/config.json` without clobbering existing user `defaults` or `mappings`.
-   - `--with-agy-rule`: Bundles [`assets/agy-codex-rule.md`](./assets/agy-codex-rule.md) into `~/.gemini/config/plugins/cospan/rules/AGENTS.md` so every Antigravity session inherits the single-translator UX, explicit model/effort tiering, frontend protection, and bounded rework rules.
+All distribution-specific logic lives in isolated directories (`bin/agy-codex.mjs`, `src/agy-codex/`, `tests/agy-codex/`) so upstream `cospan` updates (`codex-cli` flag updates, driver fixes, sidebar improvements, runtime bug fixes) rebase cleanly with minimal touch points.
 
-2. **Headless Codex Notification Suppression (`defaults.codex.disableNotify`)**
-   - When enabled (default `false` in built-ins for upstream compatibility; enabled automatically by `--restricted`), `cospan` passes `-c notify=[]` on headless `codex exec` / `codex exec resume` / `ask` / `doctor --ping` invocations so background agent turns do not spam desktop notification hooks configured in `~/.codex/config.toml`.
+### Isolated New Modules (Zero Upstream Overlap)
 
-3. **One-Command Personal Installer (`scripts/install-my-agy.sh`)**
-   - Installs the slim Codex-only Antigravity plugin (`cospan-codex`, `cospan-jobs`, `cospan-flow`, `cospan_board` sidebar, and `rules/AGENTS.md`), enables restricted defaults in `~/.cospan/config.json`, and links `~/.local/bin/cospan`.
+- `bin/agy-codex.mjs` — Public cross-platform CLI entrypoint (`install`, `profile`, `doctor`, `stats`, `upgrade`, `uninstall`, plus passthrough to `cospan` runtime commands).
+- `src/agy-codex/rule-profiles.mjs` — De-personalized, platform-aware collaboration rule generator with 3 profiles (`eco`, `balanced`, `thorough`) and machine-readable header metadata.
+- `src/agy-codex/diagnostics.mjs` — Read-only checks for `~/.codex/models_cache.json` cached slugs, `~/.codex/config.toml` settings (`[agents]` & top-level), and competing Codex routers (skills/hooks/MCP).
+- `src/agy-codex/stats.mjs` — Zero-token local telemetry aggregator over retained Codex jobs in `~/.cospan/trajectories/` with live status reconciliation, repo-root grouping, cache-hit metrics, human-readable durations, and coaching hints.
+- `src/agy-codex/lifecycle.mjs` — Cross-platform install, profile switch, upgrade, doctor, ownership-checked uninstall, and foreign-link-safe CLI shims (`~/.cospan/agy-codex.json`).
+- `src/agy-codex/cli.mjs` — Argument parsing, formatted output, exit-code propagation, and `cospan` passthrough router.
+- `tests/agy-codex/*.test.mjs` — Isolated temp-directory unit tests for all modules above.
 
-## Usage
+### Minimal Hooks in Upstream `cospan` Files
 
-### Install / Reinstall on macOS
+1. **`package.json` & `package-lock.json`**: Publishes as `@alhabor/agy-codex`, adds `"agy-codex": "./bin/agy-codex.mjs"` to `"bin"`, points repository/homepage/bugs to `Alhabor/agy-codex`, and keeps `"version"` synced with upstream manifests.
+2. **`.github/workflows/ci.yml` & `src/cli/update-check.mjs`**: Enables Ubuntu (Node 20/22), macOS (Node 22), and Windows (Node 22) CI on `main` and points update checks to `Alhabor/agy-codex`.
+3. **`eslint.config.mjs`**: Adds `src/agy-codex/cli.mjs` and `src/agy-codex/lifecycle.mjs` to `ENTRY_LAYERS` so runtime and host modules cannot accidentally import entry-layer code.
+4. **`src/runtime/targets/config.mjs` & `src/runtime/targets/registry.mjs`**: Adds `defaults.codex.disableNotify`, `applyRestrictedGlobalDefaults()`, `updateGlobalCodexSettings()` (scoped to `defaults.codex.permissions`), `updateGlobalCodexMappings()` (for `--model-map`), symlink-preserving atomic writes with Windows NTFS retry, and expanded POSIX package-manager fallbacks for `codex` discovery (Homebrew, Linuxbrew, Volta, Bun, pnpm, npm-global).
+5. **`src/runtime/drivers/codex.mjs`, `src/runtime/jobs/worker.mjs`, `src/cli/dispatch.mjs`, `src/cli/admin.mjs`**: Propagates `disableNotify` (`-c notify=[]`) across headless `ask`, `exec`, `resume`, and `doctor --ping` invocations without touching `~/.codex/config.toml`.
+6. **`src/hosts/install/installer.mjs`, `src/cli/args.mjs`, `src/cli/admin.mjs`**: Adds `--targets <csv>`, `--no-flow`, `--restricted`, `--with-agy-rule`, `--profile`, symlink-safe plugin destination guards, plus optional `agyRuleContent` and `pluginMeta` hooks on `installForAgyHost` while staying 100% compatible with upstream plugin schema tests.
+7. **`assets/agy-codex-rule.md` & `scripts/install-my-agy.sh`**: Default POSIX `balanced`/`restricted` rule snapshot (installed bundles embed the absolute `node "<repo>/bin/cospan.mjs"` command prefix for zero-PATH execution) and legacy wrapper.
+
+## Syncing Upstream `keli-wen/cospan` Updates
+
 ```bash
-bash /Users/alhabor/Projects/agy-codex/scripts/install-my-agy.sh
-# Optional: omit cospan-flow
-bash /Users/alhabor/Projects/agy-codex/scripts/install-my-agy.sh --no-flow
-```
-
-Reload or restart Antigravity after installing so the plugin, rule (`rules/AGENTS.md`), and `Cospan` sidebar panel activate.
-
-### Sync Upstream Cospan Updates
-```bash
-cd /Users/alhabor/Projects/agy-codex
+cd /path/to/agy-codex
 git fetch upstream
 git rebase upstream/master
-node tests/run.mjs tests/hosts/agy-codex-install.test.mjs tests/drivers/ tests/runtime/
-bash scripts/install-my-agy.sh
+node tests/run.mjs tests/agy-codex/ tests/hosts/agy-codex-install.test.mjs tests/hosts/mcp-install.test.mjs tests/hosts/update-check.test.mjs tests/drivers/ tests/runtime/
+node bin/agy-codex.mjs install
 ```
+
+Reload or restart Antigravity if skills, `rules/AGENTS.md`, or the `Cospan` sidebar changed.

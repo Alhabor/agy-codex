@@ -1,0 +1,275 @@
+import { parseArgs } from 'node:util';
+import { main as cospanMain } from '../cli.mjs';
+import { PACKAGE_VERSION } from '../runtime/targets/package-bin.mjs';
+import {
+  installAgyCodex,
+  readAgyCodexProfile,
+  runAgyCodexDoctor,
+  switchAgyCodexProfile,
+  uninstallAgyCodex,
+  upgradeAgyCodex,
+} from './lifecycle.mjs';
+import { PROFILE_DETAILS, RULE_PROFILES } from './rule-profiles.mjs';
+import { collectCodexStats, formatStatsReport } from './stats.mjs';
+
+const PASSTHROUGH = new Set([
+  'send',
+  'ask',
+  'continue',
+  'wait',
+  'observe',
+  'result',
+  'cancel',
+  'restart',
+  'status',
+  'config',
+  'flow',
+]);
+
+const HELP = [
+  'agy-codex — Codex worker and reviewer for Antigravity',
+  '',
+  'Usage',
+  '  agy-codex install [--profile eco|balanced|thorough] [--with-flow|--no-flow]',
+  '    [--unrestricted|--restricted] [--keep-notify|--silent-notify] [--force]',
+  '    [--model-map sol=<slug>,astra=<slug>,terra=<slug>,luna=<slug>]',
+  '    [--bin-link|--no-bin-link] [--json]',
+  '  agy-codex profile [eco|balanced|thorough] [--show] [--json]',
+  '  agy-codex doctor [--check] [--ping] [--offline] [--json]',
+  '  agy-codex stats [--days <n>|--all] [--workspace <path>] [--json]',
+  '  agy-codex upgrade [--json]',
+  '  agy-codex uninstall [--purge-config] [--json]',
+  '  agy-codex help | -h | --help | -v | --version',
+  '',
+  'Doctor checks local files. --check probes the Codex CLI flags, and --ping runs Sol at low',
+  'effort. --offline skips any ping. Stats cover all recorded jobs by default.',
+  '',
+  'Cospan commands',
+  '  send, ask, continue, wait, observe, result, cancel, restart, status, config, flow',
+  '  Use agy-codex <command> --help for Cospan usage.',
+].join('\n');
+
+function print(text) {
+  process.stdout.write(text + '\n');
+}
+
+function formatDiagnostics({ modelsCache, codexConfig, conflicts }) {
+  const mappings = Object.entries(modelsCache.mappings).map(([shortcut, { slug, available }]) => {
+    const status = available === null ? 'unknown' : available ? 'present' : 'missing';
+    return `  ${shortcut} → ${slug} (${status})`;
+  });
+  const toml = ['model', 'model_reasoning_effort', 'default_subagent_model'].map(
+    (key) => `  ${key} = ${codexConfig[key] ?? '(unset)'}`
+  );
+  return [
+    `Model cache ${modelsCache.exists ? modelsCache.path : '(absent)'}`,
+    ...mappings,
+    `Codex settings ${codexConfig.exists ? codexConfig.path : '(absent)'}`,
+    ...toml,
+    ...(codexConfig.model_provider ? [`  model_provider = ${codexConfig.model_provider}`] : []),
+    ...(codexConfig.openaiApiKeySet ? ['  OPENAI_API_KEY set'] : []),
+    `  Notify configured ${codexConfig.notifyConfigured ? 'yes' : 'no'}`,
+    ...modelsCache.warnings.map((message) => `Warning — ${message}`),
+    ...codexConfig.warnings.map((message) => `Warning — ${message}`),
+    ...conflicts.map(({ path, message }) => `Warning — ${message} (${path})`),
+  ];
+}
+
+function formatInstall(result) {
+  const { state, shims, diagnostics } = result;
+  const [plugin] = result.results;
+  const links = shims.skipped
+    ? [`CLI shims skipped (${shims.reason}).`, ...(shims.hint ? [shims.hint] : [])]
+    : [
+        ...shims.links.map((link) => `CLI shim ${link}`),
+        ...shims.warnings.map((message) => `Warning — ${message}`),
+      ];
+  return [
+    `Installed AGY → Codex at ${plugin.pluginDir}`,
+    `Profile ${state.profile} · ${state.permissions} · flow ${state.withFlow ? 'on' : 'off'}`,
+    `Skills ${plugin.skills.join(', ')}`,
+    ...(!plugin.skills.includes('cospan-codex')
+      ? ['Codex CLI was not detected. Install it, then rerun agy-codex install.']
+      : []),
+    ...links,
+    '',
+    ...formatDiagnostics(diagnostics),
+    '',
+    'Reload or restart Antigravity to load the updated plugin and rule.',
+  ].join('\n');
+}
+
+function formatActiveProfile(plugin) {
+  if (plugin.profile) return `Rule profile ${plugin.profile} · ${plugin.permissions}`;
+  return `Rule profile ${plugin.managed ? 'unset' : 'unmanaged'}`;
+}
+
+function formatProfile(result, switched) {
+  const summary = switched
+    ? `Set profile to ${result.profile} (${result.permissions}). Reload Antigravity.`
+    : formatActiveProfile(result);
+  return [
+    summary,
+    ...RULE_PROFILES.map((name) => `  ${name} — ${PROFILE_DETAILS[name].summary}`),
+    ...(result.modelsCache?.warnings ?? []).map((message) => `Warning — ${message}`),
+  ].join('\n');
+}
+
+function formatContract(check) {
+  if (!check) return [];
+  if (check.ok) return [`Codex CLI contract passed (${check.verified_flags} flags).`];
+  return [`Codex CLI contract failed — ${check.error || check.missing_flags.join(', ')}`];
+}
+
+function formatPing(ping) {
+  if (!ping) return [];
+  if (ping.skipped) return [`Codex ping skipped (${ping.reason}).`];
+  return [
+    ping.ok
+      ? `Codex ping passed in ${ping.latency_ms} ms (${ping.model}/${ping.effort}).`
+      : `Codex ping failed — ${ping.error}`,
+  ];
+}
+
+function formatDoctor(report) {
+  const { nodeVersion, codex, plugin, config, contractCheck, ping } = report;
+  return [
+    `Node ${nodeVersion}`,
+    `Codex ${codex.version ?? 'unavailable'}${codex.binary ? ` (${codex.binary})` : ''}`,
+    `Antigravity plugin ${plugin.exists ? plugin.pluginDir : '(absent)'}`,
+    ...(plugin.exists || plugin.profile ? [formatActiveProfile(plugin)] : []),
+    `Cospan config ${config.path}`,
+    `  Permissions ${config.permissions} · ` +
+      `suppress notifications ${config.disableNotify ? 'yes' : 'no'}`,
+    ...formatContract(contractCheck),
+    ...formatPing(ping),
+    '',
+    ...formatDiagnostics(report),
+  ].join('\n');
+}
+
+function formatUninstall(result) {
+  return [
+    ...(result.pluginRemoved
+      ? [`Removed Antigravity plugin ${result.pluginDir}`]
+      : [`Kept Antigravity plugin path ${result.pluginDir} — ${result.pluginSkipReason}`]),
+    ...result.shimsRemoved.map((file) => `Removed shim ${file}`),
+    ...(result.purged.length ? ['Purged global config and pinned targets.'] : []),
+    `Preserved trajectories at ${result.trajectoriesPath}`,
+  ].join('\n');
+}
+
+function requireExclusive(values, first, second) {
+  if (values[first] !== undefined && values[second] !== undefined) {
+    throw new Error(`Cannot combine --${first} and --${second}.`);
+  }
+}
+
+function cmdInstall(opts) {
+  requireExclusive(opts, 'restricted', 'unrestricted');
+  requireExclusive(opts, 'with-flow', 'no-flow');
+  requireExclusive(opts, 'keep-notify', 'silent-notify');
+  requireExclusive(opts, 'bin-link', 'no-bin-link');
+  return installAgyCodex({
+    profile: opts.profile,
+    withFlow: opts['no-flow'] ? false : opts['with-flow'],
+    unrestricted: opts.restricted ? false : opts.unrestricted,
+    keepNotify: opts['silent-notify'] ? false : opts['keep-notify'],
+    force: opts.force,
+    modelMap: opts['model-map'],
+    noBinLink: opts['bin-link'] ? false : opts['no-bin-link'],
+  });
+}
+
+function cmdProfile(opts, [profile]) {
+  if (opts.show && profile) throw new Error('Use --show or supply a profile name.');
+  return profile === undefined ? readAgyCodexProfile() : switchAgyCodexProfile({ profile });
+}
+
+function statsFilters(opts) {
+  const days = opts.days === undefined ? null : Number(opts.days);
+  return { days, workspace: opts.workspace };
+}
+
+function cmdStats(opts) {
+  requireExclusive(opts, 'days', 'all');
+  return collectCodexStats(statsFilters(opts));
+}
+
+const COMMANDS = {
+  install: {
+    flags: [
+      'profile:',
+      'model-map:',
+      'with-flow',
+      'no-flow',
+      'unrestricted',
+      'restricted',
+      'keep-notify',
+      'silent-notify',
+      'force',
+      'bin-link',
+      'no-bin-link',
+    ],
+    run: cmdInstall,
+    format: formatInstall,
+  },
+  profile: {
+    flags: ['show'],
+    run: cmdProfile,
+    format: (report, _, args) => formatProfile(report, args.length > 0),
+  },
+  doctor: { flags: ['check', 'ping', 'offline'], run: runAgyCodexDoctor, format: formatDoctor },
+  stats: {
+    flags: ['days:', 'workspace:', 'all'],
+    run: cmdStats,
+    format: (report, opts) => formatStatsReport(report, statsFilters(opts)),
+  },
+  upgrade: { flags: [], run: () => upgradeAgyCodex(), format: formatInstall },
+  uninstall: {
+    flags: ['purge-config'],
+    run: (opts) => uninstallAgyCodex({ purgeConfig: opts['purge-config'] }),
+    format: formatUninstall,
+  },
+};
+
+function parseCommandOptions(command, args) {
+  const options = { json: { type: 'boolean' } };
+  for (const flag of COMMANDS[command].flags) {
+    const takesValue = flag.endsWith(':');
+    options[takesValue ? flag.slice(0, -1) : flag] = { type: takesValue ? 'string' : 'boolean' };
+  }
+  const parsed = parseArgs({ args, options, allowPositionals: command === 'profile' });
+  if (parsed.positionals.length > 1) throw new Error('Supply one profile name.');
+  return parsed;
+}
+
+function doctorFailed(report, opts) {
+  return (
+    (opts.check && !report.contractCheck?.ok) || (opts.ping && !opts.offline && !report.ping?.ok)
+  );
+}
+
+export async function main(argv = process.argv.slice(2)) {
+  const [command, ...args] = argv;
+  if (PASSTHROUGH.has(command)) return cospanMain(argv);
+  if (command === '-v' || command === '--version') return print(`agy-codex ${PACKAGE_VERSION}`);
+  if (!command || ['help', '-h', '--help'].includes(command)) return print(HELP);
+
+  try {
+    if (!Object.hasOwn(COMMANDS, command)) {
+      throw new Error(`Unknown command "${command}". Run agy-codex --help.`);
+    }
+    if (args.includes('--help') || args.includes('-h')) return print(HELP);
+    const { values, positionals } = parseCommandOptions(command, args);
+    const handler = COMMANDS[command];
+    const result = await handler.run(values, positionals);
+    print(
+      values.json ? JSON.stringify(result, null, 2) : handler.format(result, values, positionals)
+    );
+    if (command === 'doctor' && doctorFailed(result, values)) process.exitCode = 1;
+  } catch (error) {
+    process.stderr.write(`agy-codex error: ${error.message}\n`);
+    process.exitCode = error.exitCode ?? 1;
+  }
+}

@@ -6,7 +6,7 @@ import { spawn } from 'node:child_process';
 import { BUILTIN_CONFIG, cospanHomeDir } from '../runtime/targets/config.mjs';
 
 export const DEFAULT_UPDATE_URL =
-  'https://raw.githubusercontent.com/keli-wen/cospan/master/package.json';
+  'https://raw.githubusercontent.com/Alhabor/agy-codex/main/package.json';
 export const DEFAULT_UPDATE_TTL_MS = 24 * 60 * 60 * 1000;
 export const DEFAULT_NOTIFY_COOLDOWN_MS = 12 * 60 * 60 * 1000;
 const DEFAULT_FETCH_TIMEOUT_MS = 1500;
@@ -165,13 +165,16 @@ async function performNetworkCheck({ cache, cachePath, url, timeoutMs, fetchImpl
   const now = new Date().toISOString();
   try {
     const latestVersion = await fetchRemoteVersion(url, timeoutMs, fetchImpl);
-    writeUpdateCache({ ...(cache || {}), checkedAt: now, latestVersion, error: null }, cachePath);
+    writeUpdateCache(
+      { ...(cache || {}), url, checkedAt: now, latestVersion, error: null },
+      cachePath
+    );
     return buildUpdateResult({ ok: true, latestVersion, checkedAt: now });
   } catch (err) {
     const message = err?.name === 'AbortError' ? `timed out after ${timeoutMs}ms` : err.message;
-    const prevLatest = cache?.latestVersion || null;
+    const prevLatest = cache?.url === url ? cache.latestVersion || null : null;
     writeUpdateCache(
-      { ...(cache || {}), checkedAt: now, latestVersion: prevLatest, error: message },
+      { ...(cache || {}), url, checkedAt: now, latestVersion: prevLatest, error: message },
       cachePath
     );
     return buildUpdateResult({
@@ -188,14 +191,14 @@ export async function checkForUpdate(opts = {}) {
   if (isUpdateCheckDisabled(config)) {
     return buildUpdateResult({ ok: false, skipped: true, reason: 'disabled' });
   }
+  const url = opts.url || process.env.COSPAN_UPDATE_URL || DEFAULT_UPDATE_URL;
   const cachePath = opts.cachePath || updateCheckCachePath();
   const cache = readUpdateCache(cachePath);
-  if (!force && isCacheFresh(cache, resolveTtlMs(opts.ttlMs))) {
+  if (!force && cache?.url === url && isCacheFresh(cache, resolveTtlMs(opts.ttlMs))) {
     return cachedCheckResult(cache);
   }
-  const url = opts.url || process.env.COSPAN_UPDATE_URL || DEFAULT_UPDATE_URL;
   const skipReason = resolveNetworkSkipReason(offline, fetchImpl, url);
-  if (skipReason) return skippedCheckResult(cache, skipReason);
+  if (skipReason) return skippedCheckResult(cache?.url === url ? cache : null, skipReason);
 
   const timeoutMs =
     opts.timeoutMs || Number(process.env.COSPAN_UPDATE_TIMEOUT_MS) || DEFAULT_FETCH_TIMEOUT_MS;

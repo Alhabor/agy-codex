@@ -1,7 +1,7 @@
 {
-  "name": "cospan",
+  "name": "@alhabor/agy-codex",
   "version": "0.2.2",
-  "description": "Cross-harness coding agent orchestration CLI, plugin, and MCP server — connect Antigravity, Codex, Claude Code, DeepSeek Harness, and Grok Build via async delegation and programmable workflows (cospan-flow).",
+  "description": "Delegate coding tasks and reviews from Antigravity to OpenAI Codex with a CLI and plugin built on Cospan.",
   "type": "module",
   "exports": {
     ".": "./src/cli.mjs",
@@ -9,15 +9,19 @@
     "./*": "./*"
   },
   "bin": {
-    "cospan": "./bin/cospan.mjs"
+    "cospan": "./bin/cospan.mjs",
+    "agy-codex": "./bin/agy-codex.mjs"
   },
   "icon": "./assets/icon.svg",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/keli-wen/cospan.git"
+    "url": "git+https://github.com/Alhabor/agy-codex.git"
   },
-  "homepage": "https://github.com/keli-wen/cospan",
-  "bugs": "https://github.com/keli-wen/cospan/issues",
+  "homepage": "https://github.com/Alhabor/agy-codex",
+  "bugs": "https://github.com/Alhabor/agy-codex/issues",
+  "publishConfig": {
+    "access": "public"
+  },
   "keywords": [
     "cospan",
     "cospan-flow",

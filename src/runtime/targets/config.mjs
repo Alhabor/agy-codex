@@ -316,16 +316,102 @@ export function ensureDefaultGlobalConfig() {
   return { path: file, created: true };
 }
 
-export function applyRestrictedGlobalDefaults() {
+export function validateGlobalCodexConfig({ includeMappings = false } = {}) {
   const file = globalConfigFilePath();
+  const { config } = readGlobalConfigForUpdate(file);
+  const { defaults = {}, mappings = {} } = config;
+  if (!isConfigObject(defaults)) {
+    throw new Error(`defaults in global config ${file} must be an object`);
+  }
+  if (!isConfigObject(defaults.codex ?? {})) {
+    throw new Error(`defaults.codex in global config ${file} must be an object`);
+  }
+  if (includeMappings) {
+    if (!isConfigObject(mappings)) {
+      throw new Error(`mappings in global config ${file} must be an object`);
+    }
+    if (!isConfigObject(mappings.codex ?? {})) {
+      throw new Error(`mappings.codex in global config ${file} must be an object`);
+    }
+  }
+}
+
+export function updateGlobalCodexSettings({ permissions, disableNotify }) {
+  return writeGlobalCodexSettings({ permissions, disableNotify, codexOnly: true });
+}
+
+export function updateGlobalCodexMappings(codexMappings) {
+  if (
+    !isConfigObject(codexMappings) ||
+    ![Object.prototype, null].includes(Object.getPrototypeOf(codexMappings))
+  ) {
+    throw new Error('Expected a plain object of Codex mappings');
+  }
+  const entries = Reflect.ownKeys(codexMappings).map((key) => [key, codexMappings[key]]);
+  const invalid = ([key, value]) =>
+    typeof key !== 'string' || !key.trim() || typeof value !== 'string' || !value.trim();
+  if (entries.some(invalid)) {
+    throw new Error('Expected non-empty string keys and values for Codex mappings');
+  }
+  if (entries.length === 0) return { updated: false };
+
+  const file = globalConfigFilePath();
+  const { config, target, mode } = readGlobalConfigForUpdate(file);
+  const { mappings = {} } = config;
+  if (!isConfigObject(mappings)) {
+    throw new Error(`mappings in global config ${file} must be an object`);
+  }
+  const { codex = {} } = mappings;
+  if (!isConfigObject(codex)) {
+    throw new Error(`mappings.codex in global config ${file} must be an object`);
+  }
+  if (entries.every(([key, value]) => codex[key] === value)) return { updated: false };
+
+  config.mappings = { ...mappings, codex: { ...codex, ...Object.fromEntries(entries) } };
+  return writeGlobalConfig(config, target, mode);
+}
+
+export function applyRestrictedGlobalDefaults() {
+  return writeGlobalCodexSettings({ permissions: 'restricted', disableNotify: true });
+}
+
+const renameWait = new Int32Array(new SharedArrayBuffer(4));
+
+function replaceGlobalConfig(tmp, target) {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      fs.renameSync(tmp, target);
+      return;
+    } catch (error) {
+      if (attempt >= 50 || !['EPERM', 'EBUSY', 'EACCES'].includes(error.code)) throw error;
+      Atomics.wait(renameWait, 0, 0, 10);
+    }
+  }
+}
+
+function writeGlobalConfig(config, target, mode) {
+  const tmp = `${target}.${randomUUID()}.tmp`;
+  try {
+    fs.writeFileSync(tmp, JSON.stringify(config, null, 2) + '\n', { mode, flag: 'wx' });
+    replaceGlobalConfig(tmp, target);
+  } finally {
+    fs.rmSync(tmp, { force: true });
+  }
+  return { updated: true };
+}
+
+function readGlobalConfigForUpdate(file) {
+  const target = fs.lstatSync(file, { throwIfNoEntry: false })?.isSymbolicLink()
+    ? realpathNative(file)
+    : file;
   let content = '{}';
   let mode = 0o666;
   try {
-    content = fs.readFileSync(file, 'utf8');
-    mode = fs.statSync(file).mode & 0o777;
+    content = fs.readFileSync(target, 'utf8');
+    mode = fs.statSync(target).mode & 0o777;
   } catch (error) {
     if (error.code !== 'ENOENT') throw error;
-    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.mkdirSync(path.dirname(target), { recursive: true });
   }
   let config;
   try {
@@ -334,7 +420,15 @@ export function applyRestrictedGlobalDefaults() {
     throw new Error(`invalid JSON in global config ${file}: ${error.message}`, { cause: error });
   }
   if (!isConfigObject(config)) throw new Error(`global config ${file} must contain a JSON object`);
+  return { config, target, mode };
+}
 
+function writeGlobalCodexSettings({ permissions, disableNotify, codexOnly = false }) {
+  if (!isPermissionMode(permissions) || typeof disableNotify !== 'boolean') {
+    throw new Error('Expected restricted or unrestricted permissions and a boolean disableNotify');
+  }
+  const file = globalConfigFilePath();
+  const { config, target, mode } = readGlobalConfigForUpdate(file);
   const { defaults = {} } = config;
   if (!isConfigObject(defaults)) {
     throw new Error(`defaults in global config ${file} must be an object`);
@@ -343,20 +437,18 @@ export function applyRestrictedGlobalDefaults() {
   if (!isConfigObject(codex)) {
     throw new Error(`defaults.codex in global config ${file} must be an object`);
   }
-  if (config.permissions === 'restricted' && codex.disableNotify === true) {
+  const setGlobal =
+    !codexOnly || (permissions === 'restricted' && !Object.hasOwn(config, 'permissions'));
+  const changeGlobal = setGlobal && config.permissions !== permissions;
+  const changeCodex = codexOnly && codex.permissions !== permissions;
+  if (!changeGlobal && !changeCodex && codex.disableNotify === disableNotify) {
     return { updated: false };
   }
 
-  config.permissions = 'restricted';
-  config.defaults = { ...defaults, codex: { ...codex, disableNotify: true } };
-  const tmp = `${file}.${randomUUID()}.tmp`;
-  try {
-    fs.writeFileSync(tmp, JSON.stringify(config, null, 2) + '\n', { mode, flag: 'wx' });
-    fs.renameSync(tmp, file);
-  } finally {
-    fs.rmSync(tmp, { force: true });
-  }
-  return { updated: true };
+  if (changeGlobal) config.permissions = permissions;
+  const codexPermissions = codexOnly ? { permissions } : {};
+  config.defaults = { ...defaults, codex: { ...codex, ...codexPermissions, disableNotify } };
+  return writeGlobalConfig(config, target, mode);
 }
 
 export function writeConfigTemplate(targetFile) {

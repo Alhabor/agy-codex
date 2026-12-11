@@ -125,6 +125,68 @@ function renderAgyReadme(skills, withAgyRule) {
   );
 }
 
+function readAgyRule(source = path.join(PACKAGE_ROOT, 'assets', 'agy-codex-rule.md')) {
+  if (!fs.existsSync(source)) {
+    throw new Error(`Antigravity collaboration rule source not found: ${source}`);
+  }
+  return fs.readFileSync(source, 'utf8');
+}
+
+function renderAgyManifest(pluginMeta, hasIconSvg, suggestedPrompts) {
+  return {
+    name: 'cospan',
+    displayName: pluginMeta?.displayName ?? 'Cospan',
+    version: PACKAGE_VERSION,
+    description:
+      pluginMeta?.description ??
+      'Unified orchestration across coding agents — connect Antigravity (agy), OpenAI Codex, ' +
+        'Claude Code, DeepSeek Harness (dsh), and Grok Build (grok) via async delegation and ' +
+        'programmable cross-harness workflows (cospan-flow).',
+    ...(hasIconSvg ? { logo: 'assets/icon.svg' } : {}),
+    author: pluginMeta?.author ?? 'Keli Wen',
+    repository: pluginMeta?.repository ?? 'https://github.com/keli-wen/cospan',
+    suggestedPrompts,
+  };
+}
+
+function checkPluginEntry(file, directory, writable = directory) {
+  const info = fs.lstatSync(file, { throwIfNoEntry: false });
+  if (!info) return false;
+  if (info.isSymbolicLink())
+    throw new Error(`Refusing symlinked Antigravity plugin destination: ${file}`);
+  if (directory ? !info.isDirectory() : !info.isFile()) {
+    throw new Error(`Invalid Antigravity plugin destination: ${file}`);
+  }
+  if (writable) {
+    fs.accessSync(file, fs.constants.W_OK | (directory ? fs.constants.X_OK : 0));
+  }
+  return true;
+}
+
+export function assertSafeAgyPluginDestination(pluginDir) {
+  if (!checkPluginEntry(pluginDir, true)) {
+    let parent = path.dirname(path.resolve(pluginDir));
+    while (!fs.existsSync(parent) && path.dirname(parent) !== parent) parent = path.dirname(parent);
+    fs.accessSync(parent, fs.constants.W_OK | fs.constants.X_OK);
+    return;
+  }
+  checkPluginEntry(path.join(pluginDir, 'skills'), true);
+  checkPluginEntry(path.join(pluginDir, 'rules'), true);
+  checkPluginEntry(path.join(pluginDir, 'rules', 'AGENTS.md'), false, true);
+  checkPluginEntry(path.join(pluginDir, 'plugin.json'), false);
+}
+
+function assertSafeAgyBundleDestinations(pluginDir) {
+  assertSafeAgyPluginDestination(pluginDir);
+  for (const dir of ['sidecars', 'sidecars/cospan_board', 'assets']) {
+    checkPluginEntry(path.join(pluginDir, dir), true);
+  }
+  checkPluginEntry(path.join(pluginDir, 'sidecars', 'cospan_board', 'sidecar.json'), false);
+  for (const file of ['assets/icon.svg', 'README.md']) {
+    checkPluginEntry(path.join(pluginDir, file), false, true);
+  }
+}
+
 /**
  * Install the Antigravity (`agy`) plugin bundle into `~/.gemini/config/plugins/cospan/`.
  */
@@ -138,14 +200,14 @@ export function installForAgyHost({
   targets = null,
   includeFlow = true,
   withAgyRule = false,
-  agyRuleSource = path.join(PACKAGE_ROOT, 'assets', 'agy-codex-rule.md'),
+  agyRuleSource,
+  agyRuleContent,
+  pluginMeta,
 }) {
   const pluginDir = path.join(pluginsRoot, 'cospan');
+  assertSafeAgyBundleDestinations(pluginDir);
   const ruleDest = path.join(pluginDir, 'rules', 'AGENTS.md');
-  if (withAgyRule && !fs.existsSync(agyRuleSource)) {
-    throw new Error(`Antigravity collaboration rule source not found: ${agyRuleSource}`);
-  }
-  const ruleContent = withAgyRule ? fs.readFileSync(agyRuleSource, 'utf8') : null;
+  const ruleContent = withAgyRule ? (agyRuleContent ?? readAgyRule(agyRuleSource)) : null;
   const targetAllowSet = Array.isArray(targets) && targets.length ? new Set(targets) : null;
   const mountedTargets = MOUNTABLE_TARGET_IDS.filter((targetId) => {
     const allowed = !targetAllowSet || targetAllowSet.has(targetId);
@@ -178,19 +240,8 @@ export function installForAgyHost({
     fs.copyFileSync(srcIconSvg, path.join(pluginDir, 'assets', 'icon.svg'));
   }
 
-  const manifest = {
-    name: 'cospan',
-    displayName: 'Cospan',
-    version: PACKAGE_VERSION,
-    description:
-      'Unified orchestration across coding agents — connect Antigravity (agy), OpenAI Codex, ' +
-      'Claude Code, DeepSeek Harness (dsh), and Grok Build (grok) via async delegation and ' +
-      'programmable cross-harness workflows (cospan-flow).',
-    ...(hasIconSvg ? { logo: 'assets/icon.svg' } : {}),
-    author: 'Keli Wen',
-    repository: 'https://github.com/keli-wen/cospan',
-    suggestedPrompts: agySuggestedPrompts(mountedTargets, includeFlow, Boolean(targetAllowSet)),
-  };
+  const prompts = agySuggestedPrompts(mountedTargets, includeFlow, Boolean(targetAllowSet));
+  const manifest = renderAgyManifest(pluginMeta, hasIconSvg, prompts);
   writeJsonFileAtomic(path.join(pluginDir, 'plugin.json'), manifest);
   writeCleanDirFile(path.join(pluginDir, 'README.md'), renderAgyReadme(skills, withAgyRule));
 
@@ -445,12 +496,18 @@ export function runInstall({
   includeFlow = true,
   restricted = false,
   withAgyRule = false,
+  agyRuleSource,
+  agyRuleContent,
+  pluginMeta,
+  pluginsRoot,
+  syncDsh,
+  platform,
 } = {}) {
-  try {
-    syncDshClient();
-  } catch {}
-  const configFile = ensureDefaultGlobalConfig();
-  if (restricted && applyRestrictedGlobalDefaults().updated) configFile.updated = true;
+  if (syncDsh !== false) {
+    try {
+      syncDshClient();
+    } catch {}
+  }
   const discovered = discoverAllTargets();
   const pinned = {};
   for (const [id, info] of Object.entries(discovered)) {
@@ -458,12 +515,26 @@ export function runInstall({
       pinned[id] = { binary: info.binary, version: info.version, phase: info.phase };
     }
   }
-  const targetsPath = savePinnedTargets(pinned);
-
   const results = [];
   if (host === 'all' || host === 'agy') {
-    results.push(installForAgyHost({ discovered, force, targets, includeFlow, withAgyRule }));
+    results.push(
+      installForAgyHost({
+        discovered,
+        force,
+        targets,
+        includeFlow,
+        withAgyRule,
+        agyRuleSource,
+        agyRuleContent,
+        pluginMeta,
+        pluginsRoot,
+        platform,
+      })
+    );
   }
+  const configFile = ensureDefaultGlobalConfig();
+  if (restricted && applyRestrictedGlobalDefaults().updated) configFile.updated = true;
+  const targetsPath = savePinnedTargets(pinned);
   if (host === 'all' || host === 'codex') {
     results.push(installForCodexHost({ discovered, force, registerWithCodexCli }));
   }

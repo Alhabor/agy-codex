@@ -1,10 +1,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
+import { renderCollaborationRule } from '../agy-codex/rule-profiles.mjs';
 import { checkAllInstalledContracts } from '../runtime/drivers/contract-check.mjs';
 import { getDriver, listActiveTargetIds } from '../runtime/drivers/index.mjs';
 import { runInstall } from '../hosts/install/installer.mjs';
 import { excerpt } from '../runtime/observation.mjs';
+import { COSPAN_BIN_PATH } from '../runtime/targets/package-bin.mjs';
 import { buildSpawnCommand, discoverAllTargets } from '../runtime/targets/registry.mjs';
 import {
   cospanHomeDir,
@@ -25,11 +27,10 @@ import {
   formatUpdateStatusLine,
 } from './update-check.mjs';
 
-function pingTarget(targetId, binary, config) {
+export function pingTarget(targetId, binary, config, { model, effort, permissions } = {}) {
   const driver = getDriver(targetId);
-  const resolvedCfg = driver.resolveConfig({ kind: 'ask', config });
+  const resolvedCfg = driver.resolveConfig({ kind: 'ask', model, effort, config });
   const workspace = repoRoot();
-  const permissions = resolveEffectivePermissions(config, targetId);
   const inv = driver.buildInvocation({
     kind: 'ask',
     prompt: 'Reply with the exact word OK and nothing else.',
@@ -38,7 +39,7 @@ function pingTarget(targetId, binary, config) {
     timeout: '45s',
     workspace,
     readonly: true,
-    permissions,
+    permissions: permissions ?? resolveEffectivePermissions(config, targetId),
     disableNotify: targetId === 'codex' && resolveCodexDisableNotify(config),
   });
   const spawnCmd = buildSpawnCommand(binary, inv.args);
@@ -267,12 +268,30 @@ function parseInstallTargets(csv) {
   return targets;
 }
 
+function installAgyRuleContent(opts, host, platform) {
+  if (!opts.withAgyRule || host === 'codex') return undefined;
+  const permissions =
+    opts.restricted || opts.profile === undefined
+      ? 'restricted'
+      : resolveEffectivePermissions(loadEffectiveConfig({ workspaceRoot: null }).config, 'codex');
+  return renderCollaborationRule({
+    profile: opts.profile,
+    permissions,
+    platform,
+    cospanBin: opts.cospanBin ?? COSPAN_BIN_PATH,
+  });
+}
+
 export function cmdInstall(opts) {
   validatePermissionsFlags(opts);
   const host = (opts.host || 'all').toLowerCase();
   if (!['all', 'agy', 'codex'].includes(host)) {
     die(`invalid --host "${opts.host}" (expected all|agy|codex)`);
   }
+  if (opts.profile !== undefined && (!opts.withAgyRule || host === 'codex')) {
+    die('--profile requires --with-agy-rule and an Antigravity host');
+  }
+  const platform = opts.platform ?? process.platform;
   const outcome = runInstall({
     host,
     force: Boolean(opts.force),
@@ -281,6 +300,8 @@ export function cmdInstall(opts) {
     includeFlow: !opts.noFlow,
     restricted: Boolean(opts.restricted),
     withAgyRule: Boolean(opts.withAgyRule),
+    agyRuleContent: installAgyRuleContent(opts, host, platform),
+    platform,
   });
 
   if (opts.json) {

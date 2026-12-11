@@ -4,9 +4,17 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { pathToFileURL } from 'node:url';
+import { renderCollaborationRule } from '../../src/agy-codex/rule-profiles.mjs';
 import { installForAgyHost } from '../../src/hosts/install/installer.mjs';
 import { codexDriver } from '../../src/runtime/drivers/codex.mjs';
-import { buildChildEnv, FAKE_FILES, rmTree, ROOT_DIR, runCospan } from '../helpers/windows.mjs';
+import {
+  buildChildEnv,
+  COSPAN_BIN,
+  FAKE_FILES,
+  rmTree,
+  ROOT_DIR,
+  runCospan,
+} from '../helpers/windows.mjs';
 
 const ruleSource = path.join(ROOT_DIR, 'assets', 'agy-codex-rule.md');
 const installedTargets = Object.keys(FAKE_FILES).map((id) => [id, { installed: true }]);
@@ -36,6 +44,7 @@ function cliFixture(dir, overrides = {}) {
       COSPAN_HOME: cospanHome,
       COSPAN_CONFIG_DIR: cospanHome,
       COSPAN_AGY_PLUGINS_DIR: path.join(dir, 'plugins'),
+      AGY_CODEX_BIN_DIR: path.join(dir, 'bin'),
       COSPAN_NO_UPDATE_CHECK: '1',
       AGY_BIN: FAKE_FILES.agy,
       CODEX_BIN: FAKE_FILES.codex,
@@ -71,11 +80,10 @@ test('Antigravity target filter prunes existing skills and updates suggested pro
     assert.deepEqual(fs.readdirSync(path.join(pluginDir, 'skills')).sort(), skills);
     assert.deepEqual(readPrompts(pluginDir), [reviewPrompt, taskPrompt, flowPrompt]);
     const readme = fs.readFileSync(path.join(pluginDir, 'README.md'), 'utf8');
-    assert.deepEqual(readme.split('\n').filter((line) => line.startsWith('- ')), [
-      '- `cospan-codex`',
-      '- `cospan-flow`',
-      '- `cospan-jobs` (internal)',
-    ]);
+    assert.deepEqual(
+      readme.split('\n').filter((line) => line.startsWith('- ')),
+      ['- `cospan-codex`', '- `cospan-flow`', '- `cospan-jobs` (internal)']
+    );
   });
 });
 
@@ -155,7 +163,10 @@ test('restricted CLI install merges global defaults and is idempotent', () => {
     assert.deepEqual(outcome.configFile, { path: configFile, created: false, updated: true });
     const [bundle] = outcome.results;
     assert.deepEqual(bundle.skills, ['cospan-codex', 'cospan-jobs']);
-    assert.equal(fs.readFileSync(bundle.rule, 'utf8'), fs.readFileSync(ruleSource, 'utf8'));
+    assert.equal(
+      fs.readFileSync(bundle.rule, 'utf8'),
+      renderCollaborationRule({ platform: process.platform, cospanBin: COSPAN_BIN })
+    );
     const expected = structuredClone(prior);
     expected.permissions = 'restricted';
     expected.defaults.codex.disableNotify = true;

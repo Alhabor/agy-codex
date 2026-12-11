@@ -19,6 +19,7 @@ const VALUE_FLAGS = new Set([
   '--prompt-file',
   '--host',
   '--targets',
+  '--profile',
   '--config',
 ]);
 
@@ -225,7 +226,8 @@ export function printHelp() {
     '    [--config <path>] [--json]',
     '  cospan doctor [--check] [--ping] [--offline] [--json]',
     '  cospan install [--host all|agy|codex] [--force] [--no-codex-cli] [--json]',
-    '    [--targets <csv>] [--no-flow] [--restricted] [--with-agy-rule]',
+    '    [--targets <csv>] [--no-flow] [--restricted]',
+    '    [--with-agy-rule [--profile eco|balanced|thorough]]',
     '',
     ...formatHelpEffortLines(),
     '',

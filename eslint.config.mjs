@@ -4,7 +4,14 @@ import importX from 'eslint-plugin-import-x';
 import nodePlugin from 'eslint-plugin-n';
 import globals from 'globals';
 
-const ENTRY_LAYERS = ['./src/cli', './src/cli.mjs', './src/mcp', './src/sidecar'];
+const ENTRY_LAYERS = [
+  './src/cli',
+  './src/cli.mjs',
+  './src/agy-codex/cli.mjs',
+  './src/agy-codex/lifecycle.mjs',
+  './src/mcp',
+  './src/sidecar',
+];
 const RUNTIME_FORBIDDEN = [...ENTRY_LAYERS, './src/hosts'];
 
 export default [

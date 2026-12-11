@@ -2,21 +2,19 @@
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-cospan_entry="$REPO_ROOT/bin/cospan.mjs"
-
-node "$cospan_entry" install --host agy --targets codex --restricted --with-agy-rule "$@"
-
-if [[ "${COSPAN_SKIP_BIN_SYMLINK:-}" != 1 ]]; then
-  bin_dir="$HOME/.local/bin"
-  bin_path="$bin_dir/cospan"
-  mkdir -p "$bin_dir"
-
-  if [[ -L "$bin_path" || ! -e "$bin_path" ]]; then
-    [[ -x "$cospan_entry" ]] || chmod +x "$cospan_entry"
-    ln -sfn "$cospan_entry" "$bin_path"
-  else
-    printf 'Warning: keeping existing file at %s\n' "$bin_path" >&2
-  fi
+default_flow=1
+for arg in "$@"; do
+  case "$arg" in
+    --targets|--targets=*|--host|--host=*|--no-codex-cli|--with-agy-rule|--config|--config=*)
+      exec node "$REPO_ROOT/bin/cospan.mjs" install --host agy --restricted --with-agy-rule "$@"
+      ;;
+    --with-flow|--no-flow) default_flow=0 ;;
+  esac
+done
+if [[ "${COSPAN_SKIP_BIN_SYMLINK:-}" == 1 ]]; then
+  set -- --no-bin-link "$@"
 fi
-
-printf 'Reload or restart Antigravity to load the updated plugin, rule, and sidebar.\n' >&2
+if [[ "$default_flow" == 1 ]]; then
+  set -- --with-flow "$@"
+fi
+exec node "$REPO_ROOT/bin/agy-codex.mjs" install "$@"
