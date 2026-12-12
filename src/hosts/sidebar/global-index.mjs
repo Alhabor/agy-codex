@@ -8,9 +8,9 @@ import {
   workspaceTrajectoryDir,
 } from '../../runtime/targets/config.mjs';
 import { readTextRetry } from '../../runtime/jobs/state-lock.mjs';
-import { resolveFamilyTrajectories } from '../../runtime/jobs/repo-family.mjs';
+import { gitCommonDir, resolveFamilyTrajectories } from '../../runtime/jobs/repo-family.mjs';
 import { callerSessionFor, inheritBoardSpecs } from './board-spec.mjs';
-import { pidAlive } from '../../runtime/jobs/store.mjs';
+import { liveJobStatus } from '../../runtime/jobs/store.mjs';
 
 // Cache file projections by version. An inventory drops snapshots for paths it no longer visits.
 const snapshots = new Map();
@@ -158,6 +158,14 @@ function parseRegistration(record) {
   return { common, registered };
 }
 
+function matchesRegistration(root, common) {
+  // Missing checkouts retain their history. An existing path must still be a
+  // checkout of this family, even when the index and state files are unchanged.
+  if (!fs.existsSync(root)) return true;
+  if (root !== common && !fs.existsSync(path.join(root, '.git'))) return false;
+  return gitCommonDir(root, { fresh: true }) === common;
+}
+
 function familyRegistrations(home, visited) {
   const byTrajectory = new Map();
   const dir = path.join(home, 'repo-index');
@@ -170,19 +178,18 @@ function familyRegistrations(home, visited) {
     const { common, registered } = record;
     // A primary checkout points directly to common. A linked checkout points to its own
     // administration directory. Resolve this against the current filesystem on each inventory.
-    const source =
+    const candidate =
       [...registered.values()].find((root) => checkoutGitDir(root, visited) === common) ||
       defaultSource(common, visited);
+    const source = candidate && matchesRegistration(candidate, common) ? candidate : null;
     if (source) byTrajectory.set(workspaceTrajectoryDir(source), { root: source, common, source });
     for (const [trajectory, root] of registered) {
+      if (root === source || workspaceTrajectoryDir(root) !== trajectory) continue;
+      if (!matchesRegistration(root, common)) continue;
       byTrajectory.set(trajectory, { root, common, source });
     }
   }
   return byTrajectory;
-}
-
-function isRunning(job) {
-  return job.status === 'running' && (!job.pid || pidAlive(job.pid));
 }
 
 const inferredRoots = new WeakMap();
@@ -219,7 +226,7 @@ function addEntry(families, identity, trajectoryDir, jobs, pinned = false) {
   }
   if (source && (!family.source || root === source)) family.source = source;
   if (pinned) family.pinned = true;
-  family.entries.set(root, { workspace_root: root, trajectory_dir: trajectoryDir, jobs });
+  family.entries.set(root, { workspace_root: root, trajectory_dir: trajectoryDir, common, jobs });
 }
 
 function finalizeFamily(family) {
@@ -340,7 +347,7 @@ export function groupJobHeaders(entries) {
         group.kind = 'flow';
       }
       group.members.push({ job, entry });
-      if (isRunning(job)) group.running = true;
+      if (!group.running && liveJobStatus(job) === 'running') group.running = true;
       const started = Date.parse(job.started_at) || 0;
       group.started = job.id === id ? started : group.started || started;
       group.latest = Math.max(group.latest, started, Date.parse(job.finished_at) || 0);
@@ -430,11 +437,16 @@ function catalog(inputs) {
 // each page stats its own state files so newly finished jobs are visible immediately.
 let lastCatalog;
 const catalogKey = (roots) => JSON.stringify([cospanHomeDir(), roots]);
-function lookupFamilies(roots) {
+function lookupFamilies(roots, target) {
   if (lastCatalog?.key === catalogKey(roots) && Date.now() - lastCatalog.at < 2000) {
-    return lastCatalog.families;
+    const family = lastCatalog.families.find((f) => containsRoot(f, target));
+    if (family && [...family.pageEntries].every(validEntry)) return lastCatalog.families;
   }
   return catalog(roots);
+}
+
+function validEntry(entry) {
+  return !entry.common || matchesRegistration(entry.workspace_root, entry.common);
 }
 
 export function listGlobalRepos(inputs = process.cwd(), { callerSessionId } = {}) {
@@ -487,10 +499,9 @@ function containsRoot(family, root) {
 
 export function resolveSidebarRepo(roots, repo) {
   const root = absolutePath(repo);
-  return (
-    (root && lookupFamilies(roots).find((family) => containsRoot(family, root))?.workspace_root) ||
-    null
-  );
+  if (!root) return null;
+  const family = lookupFamilies(roots, root).find((f) => containsRoot(f, root));
+  return family?.workspace_root || null;
 }
 
 function membersInFamily(family, id) {
@@ -523,6 +534,7 @@ export function resolveSidebarJobRoot(roots, repo, id) {
   if (!family) return null;
   const entries = membersInFamily(family, id);
   const exact = entries.find((e) => e.jobs.some((j) => j.id === id));
+  if (exact && !validEntry(exact)) return null;
   return exact?.workspace_root || (entries.length ? family.workspace_root : null);
 }
 
@@ -535,12 +547,13 @@ export function flowMemberEntries(roots, id) {
 }
 
 export function globalBoardPage(roots, repo) {
-  const families = repo ? lookupFamilies(roots) : catalog(roots);
+  const target = absolutePath(repo);
+  const families = target ? lookupFamilies(roots, target) : catalog(roots);
   const workspace = families.find((f) => f.pinned)?.workspace_root || '';
   if (!repo) {
     return { workspace, groups: families.flatMap((f) => f.groups) };
   }
-  const target = absolutePath(repo);
+  if (!target) return { workspace, groups: [] };
   const family = families.find((f) => containsRoot(f, target));
   if (!family) return { workspace, groups: [] };
   const entries = [...family.pageEntries].map((entry) => ({

@@ -3,7 +3,12 @@ import { COSPAN_BIN_PATH, PACKAGE_VERSION } from '../runtime/targets/package-bin
 import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
-import { BUILTIN_CONFIG, cospanHomeDir } from '../runtime/targets/config.mjs';
+import {
+  BUILTIN_CONFIG,
+  KNOWN_LEGACY_DEFAULTS,
+  cospanHomeDir,
+  isLegacyDefault,
+} from '../runtime/targets/config.mjs';
 
 export const DEFAULT_UPDATE_URL =
   'https://raw.githubusercontent.com/Alhabor/agy-codex/main/package.json';
@@ -12,13 +17,6 @@ export const DEFAULT_NOTIFY_COOLDOWN_MS = 12 * 60 * 60 * 1000;
 const DEFAULT_FETCH_TIMEOUT_MS = 1500;
 
 export { PACKAGE_VERSION };
-
-const KNOWN_LEGACY_DEFAULTS = {
-  'mappings.codex.astra': ['gpt-6-astra', 'gpt-6.1-astra'],
-  'mappings.codex.sol': ['gpt-6.1-sol'],
-  'defaults.codex.model': ['gpt-6.1-sol'],
-  'defaults.codex.askModel': ['gpt-6.1-sol'],
-};
 
 function parseSemver(raw) {
   const clean = String(raw || '')
@@ -269,18 +267,18 @@ function readBuiltinByDottedKey(dotted) {
 
 export function detectStaleConfigOverrides(overrides = {}) {
   const findings = [];
-  for (const [key, legacyValues] of Object.entries(KNOWN_LEGACY_DEFAULTS)) {
+  for (const key of Object.keys(KNOWN_LEGACY_DEFAULTS)) {
     const info = overrides[key];
-    if (!info) continue;
-    const builtinValue = readBuiltinByDottedKey(key);
+    if (!isLegacyDefault(key, info)) continue;
+    const builtinValue = info.effective_value ?? readBuiltinByDottedKey(key);
     if (builtinValue === undefined || info.value === builtinValue) continue;
-    if (!legacyValues.includes(info.value)) continue;
     findings.push({
       key,
       current_value: info.value,
       builtin_value: builtinValue,
       scope: info.scope,
       source: info.source,
+      ...(info.effective_value === builtinValue ? { auto_migrated: true } : {}),
     });
   }
   return findings;

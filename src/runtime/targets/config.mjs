@@ -2,10 +2,31 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
+import {
+  CODEX_TIERS,
+  checkCodexModelEffort,
+  readCodexModelsCache,
+  resolveCodexHome,
+  resolveCodexMappings,
+  usesCodexApiKey,
+} from './codex-models-cache.mjs';
+
+// Capture the effective catalog and auth mode without retaining keys or serializing metadata.
+const codexContexts = new WeakMap();
+export function configCodexHome(config) {
+  return codexContexts.get(config)?.codexHome;
+}
+
+export function configCodexContext(config, { codexHome, env } = {}) {
+  const saved = codexContexts.get(config);
+  const home = resolveCodexHome(codexHome ?? saved?.codexHome, env);
+  if (!env && home === saved?.codexHome) return saved;
+  return { codexHome: home, apiKeyMode: usesCodexApiKey({ codexHome: home, env }) };
+}
 
 export const TARGET_MODEL_SHORTCUTS = {
   agy: ['neon', 'carbon', 'hydrogen', 'opus', 'sonnet'],
-  codex: ['sol', 'terra', 'astra', 'luna'],
+  codex: CODEX_TIERS,
   claude: ['sonnet', 'opus', 'haiku', 'fable'],
   dsh: ['flash', 'pro', 'v4.1-flash', 'v4-pro'],
   grok: ['build', 'fast'],
@@ -17,7 +38,8 @@ export const TARGET_EFFORTS = {
     qualifier: '`xhigh` on `neon`, `hydrogen`',
   },
   codex: {
-    values: ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'],
+    values: ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra', 'persistent'],
+    qualifier: 'use `persistent` only with a model that supports it, such as `astra`',
   },
   claude: {
     values: ['low', 'medium', 'high', 'xhigh', 'max'],
@@ -29,6 +51,28 @@ export const TARGET_EFFORTS = {
     values: ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'],
   },
 };
+
+export function getTargetEffortValues(targetId, codexHome, catalog) {
+  const baseline = TARGET_EFFORTS[targetId]?.values ?? [];
+  if (targetId !== 'codex') return [...baseline];
+  const { efforts } = catalog ?? readCodexModelsCache(codexHome);
+  return [...new Set([...baseline, ...efforts])];
+}
+
+export const KNOWN_LEGACY_DEFAULTS = {
+  'mappings.codex.astra': ['gpt-6-astra', 'gpt-6.1-astra', 'gpt-6.2-astra'],
+  'mappings.codex.sol': ['gpt-6.1-sol'],
+  'defaults.codex.model': ['gpt-6.1-sol'],
+  'defaults.codex.askModel': ['gpt-6.1-sol'],
+};
+
+export function isLegacyDefault(key, entry) {
+  return (
+    (entry?.scope === 'global' || entry?.scope === 'legacy_global') &&
+    !entry.pinned &&
+    KNOWN_LEGACY_DEFAULTS[key]?.includes(entry.value)
+  );
+}
 
 export const BUILTIN_CONFIG = {
   permissions: 'unrestricted',
@@ -82,7 +126,7 @@ export const BUILTIN_CONFIG = {
     codex: {
       sol: 'gpt-6.2-sol',
       terra: 'gpt-6.1-terra',
-      astra: 'gpt-6.2-astra',
+      astra: 'gpt-6.3-astra',
       luna: 'gpt-6-luna',
       spark: 'gpt-5.3-codex-spark',
     },
@@ -159,18 +203,50 @@ function isPermissionMode(value) {
   return value === 'restricted' || value === 'unrestricted';
 }
 
+function validatePermissions(value, key, filePath) {
+  if (value === undefined || isPermissionMode(value)) return;
+  const location = filePath ? ` in ${filePath}` : '';
+  throw new Error(`Invalid ${key}${location}: expected "restricted" or "unrestricted"`);
+}
+
 function isConfigObject(value) {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
-function readJsonIfExists(filePath) {
-  if (!filePath || !fs.existsSync(filePath)) return null;
-  try {
-    const parsed = JSON.parse(fs.readFileSync(filePath, 'utf8'));
-    return isConfigObject(parsed) ? parsed : null;
-  } catch {
-    return null;
+function validatePermissionConfig(config, filePath) {
+  validatePermissions(config?.permissions, 'permissions', filePath);
+  const defaults = config?.defaults;
+  if (defaults === undefined) return;
+  const location = filePath ? ` in ${filePath}` : '';
+  if (!isConfigObject(defaults)) throw new Error(`defaults${location} must be an object`);
+  for (const [target, settings] of Object.entries(defaults)) {
+    if (!isConfigObject(settings)) {
+      throw new Error(`defaults.${target}${location} must be an object`);
+    }
+    validatePermissions(settings.permissions, `defaults.${target}.permissions`, filePath);
   }
+}
+
+function parseConfigJson(content, label) {
+  let parsed;
+  try {
+    parsed = JSON.parse(content);
+  } catch (error) {
+    throw new Error(`invalid JSON in ${label}`, { cause: error });
+  }
+  if (!isConfigObject(parsed)) throw new Error(`${label} must contain a JSON object`);
+  return parsed;
+}
+
+function readJsonIfExists(filePath) {
+  let content;
+  try {
+    content = fs.readFileSync(filePath, 'utf8');
+  } catch (error) {
+    if (error.code === 'ENOENT') return null;
+    throw new Error(`cannot read config file ${filePath}: ${error.message}`, { cause: error });
+  }
+  return parseConfigJson(content, `config file ${filePath}`);
 }
 
 function mergeGroupWithProvenance({
@@ -184,7 +260,7 @@ function mergeGroupWithProvenance({
 }) {
   if (!incomingGroup || typeof incomingGroup !== 'object') return;
   for (const [targetId, vals] of Object.entries(incomingGroup)) {
-    if (!vals || typeof vals !== 'object' || Array.isArray(vals)) continue;
+    if (!isConfigObject(vals)) continue;
     targetGroup[targetId] = { ...(targetGroup[targetId] || {}), ...vals };
     for (const [k, v] of Object.entries(vals)) {
       const dotted = `${prefix}.${targetId}.${k}`;
@@ -195,10 +271,10 @@ function mergeGroupWithProvenance({
 }
 
 function mergeConfigLayer(base, layer, { filePath, scope, overrides }) {
-  if (!layer || typeof layer !== 'object') return { merged: base, keys: [] };
+  validatePermissionConfig(layer, filePath);
   const out = structuredClone(base);
   const keys = [];
-  if (isPermissionMode(layer.permissions)) {
+  if (layer.permissions !== undefined) {
     out.permissions = layer.permissions;
     overrides.permissions = { value: layer.permissions, source: filePath, scope };
     keys.push('permissions');
@@ -226,6 +302,17 @@ function mergeConfigLayer(base, layer, { filePath, scope, overrides }) {
     overrides,
     keys,
   });
+  // A marker belongs only to its own layer and exact saved value. A later override
+  // gets fresh provenance, even if its slug matches a prior global default.
+  if (isConfigObject(layer.codexModelPins)) {
+    for (const key of keys) {
+      const tier = key.startsWith('defaults.codex.') ? 'sol' : key.split('.')[2];
+      const entry = overrides[key];
+      if (isLegacyDefault(key, entry) && layer.codexModelPins[tier] === entry.value) {
+        entry.pinned = true;
+      }
+    }
+  }
   return { merged: out, keys };
 }
 
@@ -242,6 +329,35 @@ function nonWorkspaceConfigCandidates(workspaceRoot) {
   ].filter(Boolean);
 }
 
+// Layered configs include built-ins, so use provenance to distinguish explicit pins.
+// Drivers can also receive sparse configs directly, in which case every supplied key is a pin.
+export function resolveTargetRouting(targetId, config, { overrides, codexHome, env } = {}) {
+  const defaults = { ...BUILTIN_CONFIG.defaults[targetId], ...config?.defaults?.[targetId] };
+  const mappings = { ...BUILTIN_CONFIG.mappings[targetId], ...config?.mappings?.[targetId] };
+  if (targetId !== 'codex') return { defaults, mappings };
+
+  let baseline;
+  function resolve(group, field, tier) {
+    const key = `${group}.codex.${field}`;
+    const pin = overrides?.[key];
+    const value = overrides ? pin?.value : config?.[group]?.codex?.[field];
+    if (value !== undefined && value !== 'auto' && !isLegacyDefault(key, pin)) {
+      return value;
+    }
+    if (value === undefined && group === 'defaults') return mappings.sol;
+    if (!baseline) {
+      const context = configCodexContext(config, { codexHome, env });
+      const { models } = readCodexModelsCache(context.codexHome);
+      baseline = resolveCodexMappings(models, BUILTIN_CONFIG.mappings.codex, context.apiKeyMode);
+    }
+    if (pin) pin.effective_value = baseline[tier];
+    return baseline[tier];
+  }
+  for (const tier of CODEX_TIERS) mappings[tier] = resolve('mappings', tier, tier);
+  for (const field of ['model', 'askModel']) defaults[field] = resolve('defaults', field, 'sol');
+  return { defaults, mappings };
+}
+
 /**
  * Load effective configuration across:
  * built-in -> legacy global -> global -> trajectory -> workspace -> explicit `--config`.
@@ -249,6 +365,9 @@ function nonWorkspaceConfigCandidates(workspaceRoot) {
 export function loadEffectiveConfig({
   workspaceRoot = process.cwd(),
   explicitConfigPath = null,
+  includeExplicitEnv = true,
+  codexHome,
+  env = process.env,
 } = {}) {
   let merged = structuredClone(BUILTIN_CONFIG);
   const loadedFiles = [];
@@ -275,7 +394,7 @@ export function loadEffectiveConfig({
     }
   }
 
-  const explicit = explicitConfigPath || process.env.COSPAN_CONFIG || null;
+  const explicit = explicitConfigPath || (includeExplicitEnv && process.env.COSPAN_CONFIG);
   if (explicit) {
     const resolved = path.resolve(explicit);
     const data = readJsonIfExists(resolved);
@@ -283,6 +402,10 @@ export function loadEffectiveConfig({
     applyLayer('explicit', resolved, data);
   }
 
+  codexContexts.set(merged, configCodexContext(merged, { codexHome, env }));
+  const routing = resolveTargetRouting('codex', merged, { overrides });
+  merged.mappings.codex = routing.mappings;
+  merged.defaults.codex = routing.defaults;
   return { config: merged, loadedFiles, sources, overrides };
 }
 
@@ -291,12 +414,11 @@ export function resolveEffectivePermissions(
   targetId,
   { restricted = false, unrestricted = false } = {}
 ) {
+  validatePermissionConfig(config);
+  const targetPerm = targetId ? config?.defaults?.[targetId]?.permissions : undefined;
   if (restricted) return 'restricted';
   if (unrestricted) return 'unrestricted';
-  const targetPerm = targetId ? config?.defaults?.[targetId]?.permissions : null;
-  if (isPermissionMode(targetPerm)) return targetPerm;
-  if (isPermissionMode(config?.permissions)) return config.permissions;
-  return 'unrestricted';
+  return targetPerm ?? config?.permissions ?? BUILTIN_CONFIG.permissions;
 }
 
 export function resolveCodexDisableNotify(config) {
@@ -320,7 +442,6 @@ export function validateGlobalCodexConfig({ includeMappings = false } = {}) {
   const file = globalConfigFilePath();
   const { config } = readGlobalConfigForUpdate(file);
   const { mappings = {} } = config;
-  readCodexDefaults(config, file);
   if (includeMappings) {
     if (!isConfigObject(mappings)) {
       throw new Error(`mappings in global config ${file} must be an object`);
@@ -332,7 +453,33 @@ export function validateGlobalCodexConfig({ includeMappings = false } = {}) {
 }
 
 export function updateGlobalCodexSettings({ permissions, disableNotify, effort }) {
-  return writeGlobalCodexSettings({ permissions, disableNotify, effort, codexOnly: true });
+  if (!isPermissionMode(permissions) || typeof disableNotify !== 'boolean') {
+    throw new Error('Expected restricted or unrestricted permissions and a boolean disableNotify');
+  }
+  const settings = { permissions, disableNotify };
+  if (typeof effort === 'string' && effort.trim()) settings.effort = effort.trim();
+  return writeGlobalCodexSettings(settings);
+}
+
+export function updateGlobalCodexEffort(effort) {
+  return writeGlobalCodexSettings({ effort });
+}
+
+// A --model-map value identical to an old global default needs explicit provenance on reload.
+function updateModelPins(config, entries) {
+  const pins = { ...config.codexModelPins };
+  let changed = false;
+  for (const [tier, slug] of entries) {
+    const legacy = KNOWN_LEGACY_DEFAULTS[`mappings.codex.${tier}`]?.includes(slug);
+    if (legacy ? pins[tier] === slug : !Object.hasOwn(pins, tier)) continue;
+    if (legacy) pins[tier] = slug;
+    else delete pins[tier];
+    changed = true;
+  }
+  if (!changed) return false;
+  if (Object.keys(pins).length) config.codexModelPins = pins;
+  else delete config.codexModelPins;
+  return true;
 }
 
 export function updateGlobalCodexMappings(codexMappings) {
@@ -364,7 +511,8 @@ export function updateGlobalCodexMappings(codexMappings) {
   const mappingsChanged = entries.some(([key, value]) => codex[key] !== value);
   let defaultsChanged = false;
   if (overrides.sol) {
-    const { defaults, codex } = readCodexDefaults(config, file);
+    const { defaults = {} } = config;
+    const { codex = {} } = defaults;
     defaultsChanged = codex.model !== overrides.sol || codex.askModel !== overrides.sol;
     if (defaultsChanged) {
       config.defaults = {
@@ -373,13 +521,14 @@ export function updateGlobalCodexMappings(codexMappings) {
       };
     }
   }
-  if (!mappingsChanged && !defaultsChanged) return { updated: false };
+  const pinsChanged = updateModelPins(config, entries);
+  if (!mappingsChanged && !defaultsChanged && !pinsChanged) return { updated: false };
   if (mappingsChanged) config.mappings = { ...mappings, codex: { ...codex, ...overrides } };
   return writeGlobalConfig(config, target, mode);
 }
 
 export function applyRestrictedGlobalDefaults() {
-  return writeGlobalCodexSettings({ permissions: 'restricted', disableNotify: true });
+  return writeGlobalCodexSettings({ disableNotify: true }, 'restricted');
 }
 
 const renameWait = new Int32Array(new SharedArrayBuffer(4));
@@ -420,42 +569,21 @@ function readGlobalConfigForUpdate(file) {
     if (error.code !== 'ENOENT') throw error;
     fs.mkdirSync(path.dirname(target), { recursive: true });
   }
-  let config;
-  try {
-    config = JSON.parse(content);
-  } catch (error) {
-    throw new Error(`invalid JSON in global config ${file}: ${error.message}`, { cause: error });
-  }
-  if (!isConfigObject(config)) throw new Error(`global config ${file} must contain a JSON object`);
+  const config = parseConfigJson(content, `global config ${file}`);
+  validatePermissionConfig(config, `global config ${file}`);
   return { config, target, mode };
 }
 
-function readCodexDefaults(config, file) {
-  const { defaults = {} } = config;
-  if (!isConfigObject(defaults)) {
-    throw new Error(`defaults in global config ${file} must be an object`);
-  }
-  const { codex = {} } = defaults;
-  if (!isConfigObject(codex)) {
-    throw new Error(`defaults.codex in global config ${file} must be an object`);
-  }
-  return { defaults, codex };
-}
-
-function writeGlobalCodexSettings({ permissions, disableNotify, effort, codexOnly = false }) {
-  if (!isPermissionMode(permissions) || typeof disableNotify !== 'boolean') {
-    throw new Error('Expected restricted or unrestricted permissions and a boolean disableNotify');
-  }
+function writeGlobalCodexSettings(settings, globalPermissions) {
   const file = globalConfigFilePath();
   const { config, target, mode } = readGlobalConfigForUpdate(file);
-  const { defaults, codex } = readCodexDefaults(config, file);
-  const changeGlobal = !codexOnly && config.permissions !== permissions;
-  const settings = codexOnly ? { permissions, disableNotify } : { disableNotify };
-  if (codexOnly && typeof effort === 'string' && effort.trim()) settings.effort = effort.trim();
+  const { defaults = {} } = config;
+  const { codex = {} } = defaults;
+  const changeGlobal = globalPermissions !== undefined && config.permissions !== globalPermissions;
   const changeDefaults = Object.entries(settings).some(([key, value]) => codex[key] !== value);
   if (!changeGlobal && !changeDefaults) return { updated: false };
 
-  if (changeGlobal) config.permissions = permissions;
+  if (changeGlobal) config.permissions = globalPermissions;
   config.defaults = { ...defaults, codex: { ...codex, ...settings } };
   return writeGlobalConfig(config, target, mode);
 }
@@ -472,30 +600,42 @@ function resolvePriorEffortInput(driver, prior) {
   return prior.effort || undefined;
 }
 
-export function resolveJobModelAndEffort({ driver, model, effort, config, prior = null }) {
-  if (!prior) return driver.resolveConfig({ kind: 'send', model, effort, config });
+export function resolveJobModelAndEffort({
+  driver,
+  model,
+  effort,
+  config,
+  prior = null,
+  codexHome,
+}) {
+  const options = { kind: 'send', config, codexHome };
+  if (!prior) return driver.resolveConfig({ ...options, model, effort });
   const hasModel = model !== undefined;
   const hasEffort = effort !== undefined;
-  if (hasModel && hasEffort) return driver.resolveConfig({ kind: 'send', model, effort, config });
+  if (hasModel && hasEffort) return driver.resolveConfig({ ...options, model, effort });
   if (!hasModel && !hasEffort) {
     return { model: prior.model ?? null, effort: prior.effort ?? null };
   }
   if (hasModel) {
     return driver.resolveConfig({
-      kind: 'send',
+      ...options,
       model,
       effort: resolvePriorEffortInput(driver, prior),
-      config,
     });
   }
   const priorModelInherit = prior.model_inherit ?? prior.model == null;
   if (priorModelInherit) {
     const modelInput = driver.id === 'agy' ? undefined : 'inherit';
-    return driver.resolveConfig({ kind: 'send', model: modelInput, effort, config });
+    return driver.resolveConfig({ ...options, model: modelInput, effort });
   }
   if (driver.id === 'agy') {
-    return driver.resolveConfig({ kind: 'send', model: prior.model, effort, config });
+    return driver.resolveConfig({ ...options, model: prior.model, effort });
   }
-  const effortOnly = driver.resolveConfig({ kind: 'send', model: 'inherit', effort, config });
+  const effortOnly = driver.resolveConfig({ ...options, model: 'inherit', effort });
+  if (driver.id === 'codex') {
+    // The prior model is a resolved slug. A later shortcut must not redirect a resume.
+    const catalog = readCodexModelsCache(codexHome ?? configCodexHome(config));
+    checkCodexModelEffort(catalog, prior.model, effortOnly.effort, true);
+  }
   return { model: prior.model, effort: effortOnly.effort };
 }

@@ -8,9 +8,19 @@ import {
   boundBatchRunningSummary,
   collectUniqueWaitIds,
   computeBatchExitCode,
+  waitForBatchJobs,
 } from '../../src/runtime/jobs/batch-wait.mjs';
+import { MAX_RETAINED_JOBS } from '../../src/runtime/jobs/contract.mjs';
+import {
+  finishJob,
+  listBatchCaches,
+  loadState,
+  updateState,
+  workspaceStateDir,
+} from '../../src/runtime/jobs/store.mjs';
 import { COSPAN_BIN as BIN, FAKE_FILES } from '../helpers/paths.mjs';
-import { rmTree } from '../helpers/windows.mjs';
+import { runCospanInHome, withTempWorkspace } from '../helpers/sidebar.mjs';
+import { rmTree, spawnTracked } from '../helpers/windows.mjs';
 
 const { agy: FAKE_AGY, codex: FAKE_CODEX } = FAKE_FILES;
 
@@ -205,3 +215,222 @@ test('batch WaitAll resolves mixed main + sibling worktree job IDs together', ()
     rmTree(`${repo}-cospan-cfg`);
   }
 });
+
+test('batch wait retains answers pruned after a poll and between polls by 51 completions', (t) =>
+  withTempWorkspace(async ({ repo }) => {
+    const dir = workspaceStateDir(repo);
+    const makeJob = (id) => ({
+      id,
+      target: 'agy',
+      status: 'running',
+      pid: process.pid,
+      result_file: path.join(dir, 'jobs', `${id}.result.md`),
+    });
+    const early = makeJob('early');
+    const burst = makeJob('burst');
+    const late = makeJob('late');
+    updateState((state) => state.jobs.push(early, burst, late), repo);
+    const previousCode = process.exitCode;
+    let output = '';
+    const write = process.stdout.write.bind(process.stdout);
+    const capture = t.mock.method(process.stdout, 'write', (chunk, ...args) => {
+      if (typeof chunk !== 'string') return write(chunk, ...args);
+      output += String(chunk);
+      return true;
+    });
+    try {
+      const options = { root: repo, budget: 5000, pollMs: 1 };
+      const waiting = waitForBatchJobs([late.id, early.id, burst.id], options);
+      finishJob(early.id, 'EARLY_BODY', { status: 'attention' }, repo);
+      // The first poll timer was queued before this one, while both jobs were running.
+      await new Promise((resolve) => setTimeout(resolve, 1));
+      // No poll can run between this synchronous completion and eviction.
+      const second = finishJob(burst.id, 'BURST_BODY\n', { status: 'done' }, repo);
+      updateState((state) => {
+        for (let i = 0; i <= MAX_RETAINED_JOBS; i++) {
+          state.jobs.push({
+            id: `other-${i}`,
+            status: 'done',
+            finished_at: second.finished_at,
+            completed_seq: ++state.completed_seq,
+          });
+        }
+      }, repo);
+      const retained = loadState(repo).jobs;
+      for (const removed of [early, burst]) {
+        assert.ok(!retained.some((job) => job.id === removed.id));
+        assert.equal(fs.existsSync(removed.result_file), false);
+        assert.equal(fs.existsSync(`${removed.result_file}.status.json`), false);
+      }
+      finishJob(late.id, 'LATE_BODY\n', { status: 'done' }, repo);
+      await waiting;
+      assert.equal(process.exitCode, 5);
+      const sections = output.split('\n---\n\n');
+      assert.equal(sections.length, 3);
+      assert.match(sections[0], /# Job late .*status=done\)\n\nLATE_BODY/);
+      assert.match(sections[1], /# Job early .*status=attention\)\n\nEARLY_BODY\n$/);
+      assert.match(sections[2], /# Job burst .*status=done\)\n\nBURST_BODY/);
+      assert.ok(!fs.readdirSync(dir).some((name) => name.startsWith('wait-')));
+    } finally {
+      capture.mock.restore();
+      process.exitCode = previousCode;
+    }
+  }));
+
+async function withPendingBatch({ repo, home }, timeout, run, crashedIds = []) {
+  const dir = workspaceStateDir(repo);
+  const ids = ['completed', 'pending', ...crashedIds];
+  const jobs = ids.map((id) => ({
+    id,
+    target: 'agy',
+    status: 'running',
+    pid: crashedIds.includes(id) ? 0 : process.pid,
+    result_file: path.join(dir, 'jobs', `${id}.result.md`),
+  }));
+  updateState((state) => state.jobs.push(...jobs), repo);
+  const first = finishJob('completed', 'CACHED_ANSWER\n', { status: 'attention' }, repo);
+  const args = [BIN, 'wait', ...ids, '--timeout', timeout];
+  const { child, exited } = spawnTracked(process.execPath, args, {
+    cwd: repo,
+    windowsHide: true,
+    env: { ...process.env, COSPAN_HOME: home, COSPAN_CONFIG_DIR: home },
+  });
+  try {
+    const deadline = Date.now() + 5000;
+    while (Date.now() < deadline && child.exitCode === null) {
+      const name = fs.readdirSync(dir).find((item) => item.startsWith(`wait-${child.pid}-`));
+      if (name && fs.existsSync(path.join(dir, name, '0.json'))) {
+        return await run({ dir, first, child, exited, cache: path.join(dir, name) });
+      }
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    assert.fail('CLI did not cache the completed answer');
+  } finally {
+    if (child.exitCode === null && child.signalCode === null) child.kill();
+    await exited;
+  }
+}
+
+test('eviction then timeout preserves answers across CLI retries and cleans up on delivery', () =>
+  withTempWorkspace(async (workspace) => {
+    const { repo, home } = workspace;
+    const retry = () =>
+      runCospanInHome(['wait', 'completed', 'pending', '--timeout', '0s'], { cwd: repo, home });
+    await withPendingBatch(workspace, '1s', async ({ dir, first, exited }) => {
+      updateState((state) => {
+        for (let i = 0; i <= MAX_RETAINED_JOBS; i++) {
+          state.jobs.push({
+            id: `newer-${i}`,
+            status: 'done',
+            finished_at: first.finished_at,
+            completed_seq: ++state.completed_seq,
+          });
+        }
+      }, repo);
+      assert.equal(fs.existsSync(first.result_file), false);
+      assert.ok(!loadState(repo).jobs.some((job) => job.id === first.id));
+      const timedOut = await exited;
+      assert.equal(timedOut.code, 2, timedOut.stderr);
+      assert.deepEqual(JSON.parse(timedOut.stdout).completed_ids, ['completed']);
+      assert.doesNotMatch(timedOut.stdout, /CACHED_ANSWER/);
+      const again = retry();
+      assert.equal(again.code, 2, again.stderr);
+      assert.deepEqual(JSON.parse(again.stdout).pending_ids, ['pending']);
+      const caches = () => fs.readdirSync(dir).filter((name) => name.startsWith('wait-'));
+      assert.equal(caches().length, 1);
+      finishJob('pending', 'LATE_ANSWER\n', { status: 'done' }, repo);
+      const delivered = retry();
+      assert.equal(delivered.code, 5, delivered.stderr);
+      assert.match(delivered.stdout, /# Job completed .*status=attention\)\n\nCACHED_ANSWER/);
+      assert.match(delivered.stdout, /# Job pending .*status=done\)\n\nLATE_ANSWER/);
+      assert.equal(caches().length, 0);
+    });
+  }));
+
+test('evicted crash survives repeated timeout handoffs until its sibling finishes (exit 3)', () =>
+  withTempWorkspace(async (workspace) => {
+    const { repo, home } = workspace;
+    const args = ['wait', 'completed', 'pending', 'crash', 'recovered', '--timeout', '20ms'];
+    const retry = () => runCospanInHome(args, { cwd: repo, home });
+    const run = async ({ dir, first, exited }) => {
+      updateState((state) => {
+        for (let i = 0; i < MAX_RETAINED_JOBS; i++) {
+          state.jobs.push({ id: `other-${i}`, status: 'done', finished_at: first.finished_at });
+        }
+      }, repo);
+      assert.ok(!loadState(repo).jobs.some((job) => ['crash', 'recovered'].includes(job.id)));
+      const timedOut = await exited;
+      assert.equal(timedOut.code, 2, timedOut.stderr);
+      const again = retry();
+      assert.equal(again.code, 2, again.stderr);
+      const summary = JSON.parse(again.stdout);
+      assert.deepEqual(summary.pending_ids, ['pending']);
+      assert.equal(summary.jobs.find((job) => job.job_id === 'crash').status, 'crashed');
+
+      // A later authoritative record must supersede the cached crash inference.
+      const recovered = {
+        id: 'recovered',
+        target: 'agy',
+        status: 'running',
+        pid: process.pid,
+        result_file: path.join(dir, 'jobs', 'recovered.result.md'),
+      };
+      updateState((state) => state.jobs.push(recovered), repo);
+      finishJob('recovered', 'RECOVERED_ANSWER\n', { status: 'done' }, repo);
+      finishJob('pending', 'SIBLING_ANSWER\n', { status: 'done' }, repo);
+      const delivered = retry();
+      assert.equal(delivered.code, 3, delivered.stderr);
+      assert.match(delivered.stdout, /Job crash .*finished with status crashed/);
+      assert.match(delivered.stdout, /# Job recovered .*status=done\)\n\nRECOVERED_ANSWER/);
+      assert.match(delivered.stdout, /# Job pending .*status=done\)\n\nSIBLING_ANSWER/);
+    };
+    await withPendingBatch(workspace, '1s', run, ['crash', 'recovered']);
+  }));
+
+test('cleanup bounds retry caches by age and count without expiring live waits', () =>
+  withTempWorkspace(({ repo }) => {
+    const dir = workspaceStateDir(repo);
+    const makeCache = () => fs.mkdtempSync(path.join(dir, `wait-${process.pid}-`));
+    const active = makeCache();
+    fs.utimesSync(active, 1, 1);
+    const retries = Array.from({ length: 17 }, (_, index) => {
+      const cache = makeCache();
+      const marker = path.join(cache, 'retry');
+      fs.writeFileSync(marker, '');
+      const at = new Date(Date.now() - index * 1000);
+      fs.utimesSync(marker, at, at);
+      return cache;
+    });
+    const retained = listBatchCaches(dir);
+    assert.deepEqual(retained.active, [active]);
+    assert.deepEqual(retained.retries, retries.slice(0, 16));
+    assert.equal(fs.existsSync(retries[16]), false);
+    fs.utimesSync(path.join(retries[0], 'retry'), 1, 1);
+    assert.equal(listBatchCaches(dir).retries.length, 15);
+    assert.equal(fs.existsSync(retries[0]), false);
+    assert.equal(fs.existsSync(active), true);
+  }));
+
+test(
+  'SIGTERM releases only the interrupted batch and a later wait sweeps abandoned caches',
+  { skip: process.platform === 'win32' },
+  () =>
+    withTempWorkspace(async (workspace) => {
+      const { repo, home } = workspace;
+      await withPendingBatch(workspace, '10s', async ({ dir, child, exited, cache }) => {
+        const active = fs.mkdtempSync(path.join(dir, `wait-${process.pid}-`));
+        fs.writeFileSync(path.join(active, '0'), 'active');
+        child.kill('SIGTERM');
+        await exited;
+        assert.equal(child.signalCode, 'SIGTERM');
+        assert.equal(fs.existsSync(cache), false);
+        const abandoned = fs.mkdtempSync(path.join(dir, `wait-${child.pid}-`));
+        fs.writeFileSync(path.join(abandoned, '0'), 'abandoned');
+        finishJob('pending', 'finished\n', { status: 'done' }, repo);
+        const res = runCospanInHome(['wait', 'completed', 'pending'], { cwd: repo, home });
+        assert.equal(res.code, 5, res.stderr);
+        assert.equal(fs.existsSync(abandoned), false);
+        assert.equal(fs.readFileSync(path.join(active, '0'), 'utf8'), 'active');
+      });
+    })
+);

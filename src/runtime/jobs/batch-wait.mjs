@@ -1,8 +1,19 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { die, JOB_EXIT_CODES } from './contract.mjs';
 import { writeSettledJobResponse } from './diagnostics.mjs';
-import { liveJobStatus, loadState, lookupJob } from './store.mjs';
+import { resolveFamilyTrajectories } from './repo-family.mjs';
+import {
+  listBatchCaches,
+  liveJobStatus,
+  loadState,
+  lookupJob,
+  removeBatchCache,
+  snapshotBatchJob,
+  workspaceStateDir,
+} from './store.mjs';
 import { bytes, excerpt } from '../observation.mjs';
-import { readTextRetry } from './state-lock.mjs';
+import { atomicJSON, readTextRetry } from './state-lock.mjs';
 
 const BATCH_SUMMARY_MAX_BYTES = 8192;
 
@@ -153,24 +164,95 @@ export function buildBatchRunningSummary(entries) {
   });
 }
 
-function readBatchEntries(ids, rootsById, defaultRoot, missingMessage) {
+function createBatchCache(ids) {
+  const directories = new Map();
+  const previous = new Map();
+  const requested = new Set(ids);
+  function retriesFor(trajDir) {
+    if (previous.has(trajDir)) return previous.get(trajDir);
+    const matches = [];
+    for (const dir of listBatchCaches(trajDir).retries) {
+      const saved = readJsonSafe(path.join(dir, 'ids.json'));
+      if (
+        Array.isArray(saved) &&
+        saved.length === ids.length &&
+        saved.every((id) => requested.has(id))
+      ) {
+        matches.push({ dir, ids: saved });
+      }
+    }
+    previous.set(trajDir, matches);
+    return matches;
+  }
+
+  function cacheFor(targetRoot) {
+    if (!directories.has(targetRoot)) {
+      const trajDir = workspaceStateDir(targetRoot);
+      const dir = fs.mkdtempSync(path.join(trajDir, `wait-${process.pid}-`));
+      directories.set(targetRoot, dir);
+      atomicJSON(path.join(dir, 'ids.json'), ids);
+      retriesFor(trajDir);
+    }
+    return directories.get(targetRoot);
+  }
+
+  function recover(id, root) {
+    for (const entry of resolveFamilyTrajectories(root)) {
+      if (!fs.existsSync(entry.trajectory_dir)) continue;
+      for (const saved of retriesFor(entry.trajectory_dir)) {
+        const job = readJsonSafe(path.join(saved.dir, `${saved.ids.indexOf(id)}.json`));
+        if (job?.id === id) return { job, root: entry.workspace_root };
+      }
+    }
+    return null;
+  }
+
+  function close(outcome) {
+    for (const dir of directories.values()) {
+      if (outcome === 'timeout') fs.writeFileSync(path.join(dir, 'retry'), '');
+      else removeBatchCache(dir);
+      if (!outcome) continue;
+      const trajDir = path.dirname(dir);
+      for (const saved of previous.get(trajDir) || []) removeBatchCache(saved.dir);
+      if (outcome === 'timeout') listBatchCaches(trajDir);
+    }
+  }
+  return { cacheFor, recover, close };
+}
+
+function readBatchEntries(ids, { rootsById, root, settled, cacheFor, recover }) {
   const stateByRoot = new Map();
   const jobsForRoot = (targetRoot) => {
     if (!stateByRoot.has(targetRoot)) stateByRoot.set(targetRoot, loadState(targetRoot).jobs || []);
     return stateByRoot.get(targetRoot);
   };
-  return ids.map((id) => {
-    const knownRoot = rootsById.get(id);
-    let job = knownRoot ? jobsForRoot(knownRoot).find((j) => j.id === id) || null : null;
-    if (!job && !knownRoot) {
-      const found = lookupJob(id, defaultRoot);
-      if (found) {
-        rootsById.set(id, found.root);
-        job = found.job;
-      }
+  return ids.map((id, index) => {
+    if (settled.has(id)) return settled.get(id);
+    const initial = !rootsById.has(id);
+    const targetRoot = rootsById.get(id) ?? root;
+    let file = path.join(cacheFor(targetRoot), String(index));
+    let job = jobsForRoot(targetRoot).find((j) => j.id === id) || readJsonSafe(`${file}.json`);
+    if (!job && initial) {
+      const found = lookupJob(id, root) || recover(id, root);
+      if (!found) die(`no job "${id}" in this repository`);
+      rootsById.set(id, found.root);
+      file = path.join(cacheFor(found.root), String(index));
+      job = found.job;
+    } else if (initial) {
+      rootsById.set(id, targetRoot);
     }
-    if (!job) die(missingMessage(id));
-    return { id, job, status: liveJobStatus(job) };
+    if (job?.id !== id) die(`job record "${id}" disappeared from state.json`);
+    const status = liveJobStatus(job);
+    if (status === 'crashed') {
+      // Carry the inference into this wait and its next retry, but keep polling
+      // state.json first so a later worker commit can supersede it.
+      if (initial) atomicJSON(`${file}.json`, job);
+    } else if (status !== 'running') {
+      job = snapshotBatchJob(job, status, file);
+      atomicJSON(`${file}.json`, job);
+      settled.set(id, { id, job, status });
+    }
+    return { id, job, status };
   });
 }
 
@@ -186,42 +268,55 @@ function writeSettledBatchDeliverables(entries) {
   process.exitCode = computeBatchExitCode(entries.map((e) => e.status));
 }
 
-export async function waitForBatchJobs(ids, { root, budget, pollMs = 200 }) {
-  const rootsById = new Map();
-  const readInitial = () =>
-    readBatchEntries(ids, rootsById, root, (id) => `no job "${id}" in this repository`);
-  const readActive = () =>
-    readBatchEntries(
-      ids,
-      rootsById,
-      root,
-      (id) => `job record "${id}" disappeared from state.json`
-    );
-
-  let entries = readInitial();
-  const start = Date.now();
-  while (entries.some((e) => e.status === 'running') && Date.now() - start < budget) {
-    await new Promise((r) => setTimeout(r, Math.min(pollMs, budget - (Date.now() - start))));
-    entries = readActive();
+// Leave application-owned signal handlers alone. For default CLI signals, release
+// private links synchronously and restore the normal signal exit semantics.
+function watchInterruption(close) {
+  const clean = () => close();
+  const handlers = new Map();
+  process.once('exit', clean);
+  for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
+    if (process.listenerCount(signal)) continue;
+    const handler = () => {
+      try {
+        clean();
+      } finally {
+        process.kill(process.pid, signal);
+      }
+    };
+    handlers.set(signal, handler);
+    process.once(signal, handler);
   }
+  return () => {
+    process.removeListener('exit', clean);
+    for (const [signal, handler] of handlers) process.removeListener(signal, handler);
+  };
+}
 
-  if (entries.some((e) => e.status === 'running')) {
-    const summary = buildBatchRunningSummary(entries);
+export async function waitForBatchJobs(ids, { root, budget, pollMs = 200 }) {
+  const cache = createBatchCache(ids);
+  const detach = watchInterruption(cache.close);
+  const batch = { root, ...cache, rootsById: new Map(), settled: new Map() };
+  let outcome;
+  const readActive = () => readBatchEntries(ids, batch);
+  try {
+    let entries = readActive();
+    const start = Date.now();
+    while (entries.some((e) => e.status === 'running') && Date.now() - start < budget) {
+      await new Promise((r) => setTimeout(r, Math.min(pollMs, budget - (Date.now() - start))));
+      entries = readActive();
+    }
+
     entries = readActive();
     if (entries.some((e) => e.status === 'running')) {
-      process.stdout.write(JSON.stringify(summary) + '\n');
+      process.stdout.write(JSON.stringify(buildBatchRunningSummary(entries)) + '\n');
       process.exitCode = 2;
+      outcome = 'timeout';
       return;
     }
+    writeSettledBatchDeliverables(entries);
+    outcome = 'delivered';
+  } finally {
+    detach();
+    cache.close(outcome);
   }
-
-  // Ensure every settled entry reflects fresh state before writing deliverables
-  entries = readActive();
-  const hasRunning = entries.some((e) => e.status === 'running');
-  if (hasRunning) {
-    process.stdout.write(JSON.stringify(buildBatchRunningSummary(entries)) + '\n');
-    process.exitCode = 2;
-    return;
-  }
-  writeSettledBatchDeliverables(entries);
 }

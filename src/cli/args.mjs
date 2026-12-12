@@ -6,7 +6,7 @@ import {
   parseValidSendTimeout,
 } from '../runtime/jobs/contract.mjs';
 import { PACKAGE_VERSION } from '../runtime/targets/package-bin.mjs';
-import { TARGET_EFFORTS } from '../runtime/targets/config.mjs';
+import { getTargetEffortValues, TARGET_EFFORTS } from '../runtime/targets/config.mjs';
 
 const VALUE_FLAGS = new Set([
   '--to',
@@ -190,10 +190,16 @@ export function pickExplicitPermission(opts, fallback = null) {
   return fallback;
 }
 
+// The standalone MCP bundle asks the installed CLI for the same live values as dispatch.
+export function printCodexEfforts() {
+  process.stdout.write(JSON.stringify(getTargetEffortValues('codex')) + '\n');
+}
+
 function formatHelpEffortLines() {
   return [
     'Supported --effort values per target:',
-    ...Object.entries(TARGET_EFFORTS).map(([id, { values, qualifier }]) => {
+    ...Object.entries(TARGET_EFFORTS).map(([id, { qualifier }]) => {
+      const values = getTargetEffortValues(id);
       const note = qualifier ? ` (${qualifier.replaceAll('`', '')})` : '';
       return `  ${id}: ${values.join('|')}${note}`;
     }),
@@ -212,14 +218,16 @@ export function printHelp() {
     '  cospan ask  --to <agy|codex|claude|dsh|grok> [--restricted|--unrestricted]',
     '    [--model <id>] [--effort <lvl>] [--timeout <dur>] [--config <path>]',
     '    (--prompt <t> | --prompt-file <p> | --stdin)',
-    '  cospan continue (--id <job-id> | --last [--to <target>]) [--wait]',
+    '  cospan continue (--id <job-id> | --last [--to <target>]) [--wait] [--readonly]',
     '    [--restricted|--unrestricted] [--timeout <dur>] [--model <id>] [--effort <lvl>]',
     '    (--prompt <t> | --prompt-file <p> | --stdin)',
     '  cospan wait [<job-id>...] [--timeout <dur>]',
     '  cospan observe [<job-id>]',
     '  cospan result [<job-id>]',
     '  cospan cancel <job-id>',
-    '  cospan restart <job-id> [--wait] [--timeout <dur>]',
+    '  cospan restart <job-id> [--wait] [--timeout <dur>] [--readonly]',
+    '    [--restricted|--unrestricted]',
+    '    (continue and restart inherit access and permissions unless overridden)',
     '  cospan status [<job-id>]',
     '  cospan flow <name|path> [--wait] [--foreground] [--restricted|--unrestricted]',
     '    [--timeout <dur>] [--config <path>] [--json] (--prompt <t> | --prompt-file <p> | --stdin)',

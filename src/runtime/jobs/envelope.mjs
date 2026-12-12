@@ -2,6 +2,12 @@ import { spawnSync } from 'node:child_process';
 
 const MAX_DIRTY_STATUS_LINES = 100;
 const MAX_DIRTY_STATUS_BYTES = 16 * 1024;
+const WORKER_GIT_OPTIONS = {
+  encoding: 'utf8',
+  timeout: 1500,
+  killSignal: 'SIGKILL',
+  maxBuffer: 4 * 1024 * 1024,
+};
 export const FOOTER_WARNING_HEADER = '[cospan warning]';
 export const FOOTER_DELTA_HEADER = '[cospan workspace delta]';
 const escapeRegex = (s) => s.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
@@ -29,22 +35,27 @@ export function sh(cmd, args, opts = {}) {
     windowsHide: true,
     ...opts,
   });
-  return { code: r.status ?? -1, out: (r.stdout || '').trim(), err: (r.stderr || '').trim() };
+  const err = r.error?.message || (r.stderr || '').trim();
+  if (r.error) process.stderr.write(`cospan warning: ${err}\n`);
+  return { code: r.error ? -1 : (r.status ?? -1), out: (r.stdout || '').trim(), err };
 }
 
-// Uses -uall so nested untracked files appear; revisit if huge untracked dirs stall status.
+// Keep the leading index column intact. A partial snapshot cannot establish a delta.
 export function gitPorcelain(cwd) {
   const r = spawnSync('git', ['--no-optional-locks', 'status', '--porcelain=v1', '-uall'], {
+    ...WORKER_GIT_OPTIONS,
     cwd,
-    encoding: 'utf8',
-    maxBuffer: 64 * 1024 * 1024,
     windowsHide: true,
   });
-  return (r.status ?? -1) === 0 ? (r.stdout || '').trimEnd() : null;
+  if (!r.error && r.status === 0) return r.stdout.trimEnd();
+  const cause = r.error?.code || r.signal || `exit ${r.status}`;
+  const warning = `git status failed (${cause}). Workspace changes could not be verified.`;
+  process.stderr.write(`cospan warning: ${warning}\n`);
+  return null;
 }
 
 export function gitBranch(cwd) {
-  const r = sh('git', ['rev-parse', '--abbrev-ref', 'HEAD'], { cwd });
+  const r = sh('git', ['rev-parse', '--abbrev-ref', 'HEAD'], { ...WORKER_GIT_OPTIONS, cwd });
   return r.code === 0 && r.out ? r.out : 'none';
 }
 

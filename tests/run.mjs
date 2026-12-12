@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { ROOT_DIR, TESTS_DIR } from './helpers/paths.mjs';
@@ -62,8 +63,15 @@ if (uniqueFiles.length === 0) {
   process.exit(1);
 }
 
-const res = spawnSync(process.execPath, ['--test', ...flags, ...uniqueFiles], {
-  cwd: ROOT_DIR,
-  stdio: 'inherit',
-});
-process.exit(res.status ?? 1);
+// Baseline routing tests must not depend on the developer's current Codex model catalog.
+const codexHome = fs.mkdtempSync(path.join(os.tmpdir(), 'cospan-test-codex-'));
+try {
+  const res = spawnSync(process.execPath, ['--test', ...flags, ...uniqueFiles], {
+    cwd: ROOT_DIR,
+    env: { ...process.env, CODEX_HOME: codexHome },
+    stdio: 'inherit',
+  });
+  process.exitCode = res.status ?? 1;
+} finally {
+  fs.rmSync(codexHome, { recursive: true, force: true });
+}

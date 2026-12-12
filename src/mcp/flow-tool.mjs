@@ -1,3 +1,29 @@
+export const PERMISSION_PROPERTIES = {
+  restricted: {
+    type: 'boolean',
+    description:
+      'Set true to request OS sandboxing for target executions (`--restricted`). ' +
+      'False or omitted leaves the cospan config default in effect unless unrestricted is true.',
+  },
+  unrestricted: {
+    type: 'boolean',
+    description:
+      'Set true to explicitly disable target sandboxing (`--unrestricted`), even for read-only ' +
+      'tasks. False or omitted has no effect. Cannot be true together with restricted.',
+  },
+};
+
+export function appendPermissionFlags(cliArgs, args) {
+  if (args.restricted === true && args.unrestricted === true) {
+    return {
+      isError: true,
+      content: [{ type: 'text', text: '`restricted` and `unrestricted` cannot both be true.' }],
+    };
+  }
+  if (args.restricted === true) cliArgs.push('--restricted');
+  if (args.unrestricted === true) cliArgs.push('--unrestricted');
+}
+
 export const FLOW_MCP_TOOL = {
   name: 'cospan_flow',
   description:
@@ -37,13 +63,7 @@ export const FLOW_MCP_TOOL = {
         type: 'string',
         description: 'Optional flow hard limit up to "120m" (default "120m").',
       },
-      restricted: {
-        type: 'boolean',
-        description:
-          'Set true to propagate restricted target permissions (`--restricted`) across all ' +
-          'spawned child harness executions; false/omitted uses cospan config default ' +
-          '("unrestricted").',
-      },
+      ...PERMISSION_PROPERTIES,
     },
     required: ['cwd'],
   },
@@ -62,6 +82,9 @@ function hasValidFlowLaunchId(stdout) {
 }
 
 export async function runFlowMcpTool(runCliAsync, formatTextOutcome, cospanBin, args, cwd, env) {
+  const cliArgs = ['flow', 'run', '--stdin', '--json'];
+  const error = appendPermissionFlags(cliArgs, args);
+  if (error) return error;
   if (args.list) {
     const res = await runCliAsync(cospanBin, ['flow', 'list', '--json'], { cwd, env });
     return formatTextOutcome(res, res.exitCode !== 0);
@@ -89,9 +112,6 @@ export async function runFlowMcpTool(runCliAsync, formatTextOutcome, cospanBin, 
       content: [{ type: 'text', text: `cospan_flow: invalid flow specifier "${flowSpec}".` }],
     };
   }
-  const cliArgs = ['flow', 'run', '--stdin', '--json'];
-  if (args.restricted === true) cliArgs.push('--restricted');
-  else if (args.restricted === false) cliArgs.push('--unrestricted');
   if (args.timeout) cliArgs.push('--timeout', String(args.timeout));
   cliArgs.push('--', flowSpec);
   const res = await runCliAsync(cospanBin, cliArgs, {

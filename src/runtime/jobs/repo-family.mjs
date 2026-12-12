@@ -63,13 +63,13 @@ export function registerRepoTrajectory(workspaceRoot) {
   if (!workspaceRoot) return null;
   const canonicalRoot = canonicalizeExistingPath(workspaceRoot);
   const trajDir = workspaceTrajectoryDir(canonicalRoot);
-  const cachedIndex = registeredTrajectories.get(trajDir);
-  if (cachedIndex && fs.existsSync(cachedIndex)) return cachedIndex;
-
-  const commonDir = gitCommonDir(canonicalRoot);
+  const commonDir = gitCommonDir(canonicalRoot, { fresh: true });
   if (!commonDir) return null;
 
   const indexFile = repoIndexFilePath(commonDir);
+  if (registeredTrajectories.get(trajDir) === indexFile && fs.existsSync(indexFile)) {
+    return indexFile;
+  }
   const existing = readRepoIndex(indexFile);
   const found = existing.trajectories.find(
     (item) => item.trajectory_dir === trajDir && item.workspace_root === canonicalRoot
@@ -125,7 +125,7 @@ export function clearRepoFamilyCaches() {
   registeredTrajectories.clear();
 }
 
-export function resolveFamilyTrajectories(workspaceRoot) {
+export function resolveFamilyTrajectories(workspaceRoot, { includeHistorical = true } = {}) {
   const primaryRoot = canonicalizeExistingPath(workspaceRoot);
   const primaryTrajDir = workspaceTrajectoryDir(primaryRoot);
   const primaryEntry = {
@@ -135,12 +135,18 @@ export function resolveFamilyTrajectories(workspaceRoot) {
     worktree_name: null,
   };
 
-  const commonDir = gitCommonDir(primaryRoot);
+  const commonDir = gitCommonDir(primaryRoot, { fresh: true });
   if (!commonDir) return [primaryEntry];
 
   const byTrajDir = new Map([[primaryTrajDir, primaryEntry]]);
-  const addSibling = (wtRoot, trajDir) => {
+  const addSibling = (wtRoot, trajDir, indexed = false) => {
     if (!trajDir || byTrajDir.has(trajDir)) return;
+    // Both Git's worktree list and the persistent index can outlive a checkout.
+    // Never use a cached common dir as evidence of current membership.
+    if (fs.existsSync(wtRoot)) {
+      if (gitCommonDir(wtRoot, { fresh: true }) !== commonDir) return;
+    } else if (!indexed || !includeHistorical) return;
+    if (indexed && workspaceTrajectoryDir(wtRoot) !== trajDir) return;
     byTrajDir.set(trajDir, {
       workspace_root: wtRoot,
       trajectory_dir: trajDir,
@@ -155,8 +161,8 @@ export function resolveFamilyTrajectories(workspaceRoot) {
 
   const indexed = readRepoIndex(repoIndexFilePath(commonDir));
   for (const item of indexed.trajectories) {
-    if (item && item.trajectory_dir && item.workspace_root) {
-      addSibling(item.workspace_root, item.trajectory_dir);
+    if (typeof item?.workspace_root === 'string' && path.isAbsolute(item.workspace_root)) {
+      addSibling(item.workspace_root, item.trajectory_dir, true);
     }
   }
 

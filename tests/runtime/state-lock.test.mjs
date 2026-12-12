@@ -7,6 +7,7 @@ import { spawnSync } from 'node:child_process';
 import { requestSafeJobCancellation } from '../../src/runtime/jobs/tree.mjs';
 import { cliCommandPrefix } from '../../src/runtime/targets/package-bin.mjs';
 import { writeSettledJobResponse } from '../../src/runtime/jobs/diagnostics.mjs';
+import { MAX_RETAINED_JOBS } from '../../src/runtime/jobs/contract.mjs';
 import {
   finishJob,
   liveJobStatus,
@@ -445,4 +446,93 @@ test('finishJob publishes terminal status only after the result is readable', (t
     assert.ok(resultRenames >= 2);
     assert.equal(liveJobStatus(job), 'done');
     assert.equal(fs.readFileSync(resultFile, 'utf8'), 'complete\n');
+  }));
+
+test('finishJob keeps the committed answer through lock timeout and error recovery', (t) =>
+  withTempWorkspace(({ repo }) => {
+    const dir = workspaceStateDir(repo);
+    const file = path.join(dir, 'jobs', 'answer.result.md');
+    const job = { id: 'answer', status: 'running', pid: process.pid, result_file: file };
+    updateState((state) => state.jobs.push(job), repo);
+    const fields = { status: 'done', warnings: true, native: { id: 'original' } };
+    const recover = () => finishJob(job.id, 'failed', { status: 'error', reason: 'io' }, repo);
+    const marker = `${file}.status.json`;
+    let committed;
+    withStateLock(path.join(dir, 'state.lock'), () => {
+      let now = Date.now();
+      const clock = t.mock.method(Date, 'now', () => (now += 10001));
+      try {
+        const buildAnswer = () => {
+          // A competing publisher cannot enter between the terminal check and the rename.
+          assert.throws(recover, /Timed out acquiring/);
+          assert.equal(fs.existsSync(file), false);
+          return 'answer\n';
+        };
+        assert.throws(() => finishJob(job.id, buildAnswer, fields, repo), /Timed out acquiring/);
+        assert.equal(loadState(repo).jobs[0].status, 'running');
+        assert.equal(liveJobStatus(loadState(repo).jobs[0]), 'done');
+        committed = fs.readFileSync(marker, 'utf8');
+        assert.equal(JSON.parse(committed).status, 'done');
+        assert.throws(recover, /Timed out acquiring/);
+        assert.equal(fs.readFileSync(file, 'utf8'), 'answer\n');
+        assert.equal(fs.readFileSync(marker, 'utf8'), committed);
+      } finally {
+        clock.mock.restore();
+      }
+    });
+
+    const recovered = recover();
+    assert.equal(recovered.status, 'done');
+    assert.equal(recovered.finished_at, JSON.parse(committed).finished_at);
+    assert.equal(recovered.warnings, true);
+    assert.deepEqual(recovered.native, fields.native);
+    assert.deepEqual(loadState(repo).jobs[0], recovered);
+    assert.equal(fs.readFileSync(marker, 'utf8'), committed);
+    assert.equal(fs.readFileSync(file, 'utf8'), 'answer\n');
+
+    // A terminal index alone must also prevent a second publication.
+    fs.unlinkSync(marker);
+    assert.deepEqual(recover(), recovered);
+    assert.equal(fs.existsSync(marker), false);
+    assert.equal(fs.readFileSync(file, 'utf8'), 'answer\n');
+  }));
+
+test('failed state replacement leaves pruned job artifacts and flow rosters intact', (t) =>
+  withTempWorkspace(({ repo }) => {
+    const dir = workspaceStateDir(repo);
+    const base = path.join(dir, 'jobs', 'old');
+    const old = {
+      id: 'old',
+      target: 'flow',
+      status: 'done',
+      spec_file: `${base}.spec.json`,
+      result_file: `${base}.result.md`,
+    };
+    const paths = [
+      old.spec_file,
+      old.result_file,
+      `${old.result_file}.status.json`,
+      `${base}.trace.json`,
+      `${base}-step.roster.json`,
+    ];
+    for (const file of paths) fs.writeFileSync(file, '{}\n');
+    updateState((state) => state.jobs.push(old), repo);
+    const fill = (state) => {
+      for (let i = 0; i < MAX_RETAINED_JOBS; i++) {
+        state.jobs.push({ id: `new-${i}`, status: 'done', completed_seq: i + 1 });
+      }
+    };
+    const rename = fs.renameSync;
+    const fault = t.mock.method(fs, 'renameSync', (from, to) => {
+      if (to === path.join(dir, 'state.json')) throw new Error('state replacement failed');
+      return rename(from, to);
+    });
+    assert.throws(() => updateState(fill, repo), /state replacement failed/);
+    fault.mock.restore();
+    assert.deepEqual(loadState(repo).jobs, [old]);
+    for (const file of paths) assert.equal(fs.readFileSync(file, 'utf8'), '{}\n');
+
+    updateState(fill, repo);
+    assert.equal(loadState(repo).jobs.length, MAX_RETAINED_JOBS);
+    for (const file of paths) assert.equal(fs.existsSync(file), false);
   }));

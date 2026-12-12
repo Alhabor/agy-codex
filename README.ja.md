@@ -62,8 +62,12 @@ git clone https://github.com/Alhabor/agy-codex.git を実行してローカル�
 設定変更も自然な日本語で Antigravity に伝えるだけです：
 
 - **「agy-codex を eco プロファイルに切り替えて」** — クォータ節約（ChatGPT Plus ユーザーにおすすめ）
+- 「Codex の残り利用枠とリセット時刻、リセットクレジットの枚数を教えて」— `agy-codex quota` を実行
 - **「直近7日間の agy-codex の利用統計を見せて」** — Codex の稼働回数やクォータ消費状況を確認
+- **「agy-codex を更新して」** — `agy-codex upgrade` を実行し、保存済みの設定を引き継ぐ
 - **「agy-codex をアンインストールして」** — いつでもきれいに削除
+
+自動選択される GPT モデルと指定可能な推論レベルは、Codex のローカル `models_cache.json` に合わせて更新されるため、設定の手動変更は不要です。明示的に固定したモデルは引き続き使われます。
 
 <details>
 <summary><strong>ターミナルから手動インストールする場合（macOS / Linux / Windows、再実行で更新可能）</strong></summary>
@@ -163,16 +167,21 @@ node "$HOME/.agy-codex/repo/bin/agy-codex.mjs" doctor --check --offline
 
 _(Windows PowerShell や `~/.local/bin` が `PATH` に無い環境では、`agy-codex` の代わりに `node "$HOME/.agy-codex/repo/bin/agy-codex.mjs"` を実行してください。)_
 
-| コマンド                                      | 概要                                                                                                                                                                                                                                                                                 |
-| --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `agy-codex install [flags]`                   | スリム AGY プラグイン・ルール・Codex 専用サンドボックス/通知抑制・モデルマップ・POSIX シムを導入（`--profile`, `--model-map`, `--with-flow`, `--no-flow`, `--unrestricted`, `--restricted`, `--keep-notify`, `--silent-notify`, `--force`, `--no-bin-link`, `--bin-link`, `--json`） |
-| `agy-codex profile [eco\|balanced\|thorough]` | プロファイル確認・切替（管理下 `rules/AGENTS.md` と `defaults.codex.effort` を同期更新）                                                                                                                                                                                             |
-| `agy-codex doctor [--check] [--ping]`         | Node、`codex` 契約、プラグイン/ルール準備状態（失敗時は非ゼロ終了）、`models_cache.json`、`config.toml`（`model_provider` / `OPENAI_API_KEY` 有無）、競合ルーターを読み取り専用で診断                                                                                                |
-| `agy-codex stats [--days N] [--workspace P]`  | `~/.cospan/trajectories/` の保持済み Codex ジョブ（ワークスペースあたり最大50件）をオフライン 0 トークン集計                                                                                                                                                                         |
-| `agy-codex upgrade`                           | クリーンな Git チェックアウトを `git pull --ff-only` して保存済み設定で再インストール                                                                                                                                                                                                |
-| `agy-codex uninstall [--purge-config]`        | `agy-codex` 管理のプラグインとシムのみ安全に削除（上流インストール・共有設定・`trajectories/` を保護）                                                                                                                                                                               |
+| コマンド                                                             | 概要                                                                                                                                                                                                                                                                                                                                                                          |
+| -------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `agy-codex install [flags]`                                          | スリム AGY プラグイン・ルール・Codex 専用サンドボックス/通知抑制・モデルマップ・POSIX シムを導入（`--profile`, `--model-map`, `--with-flow`, `--no-flow`, `--unrestricted`, `--restricted`, `--keep-notify`, `--silent-notify`, `--force`, `--no-bin-link`, `--bin-link`, `--json`）                                                                                          |
+| `agy-codex profile [eco\|balanced\|thorough]`                        | プロファイル確認・切替（管理下 `rules/AGENTS.md` と `defaults.codex.effort` を同期更新）                                                                                                                                                                                                                                                                                      |
+| `agy-codex doctor [--check] [--ping] [--quota] [--offline] [--json]` | Node、`codex` の互換性、プラグインとルールの準備状態、`models_cache.json`、`config.toml`（`model_provider` と `OPENAI_API_KEY` の有無）、競合ルーターを確認。プラグインの更新状況も表示。`--check` は互換性や準備状態に問題がある場合に非ゼロで終了し、`--offline` はネットワーク確認と ping を省略。 `--quota` で利用枠の概要を表示しても `--check` の結果には影響しません。 |
+| `agy-codex quota [--offline] [--json]`                               | モデルのトークンを消費せず、残り利用枠、リセット時刻、リセットクレジットを読み取り専用で確認。リアルタイムの取得に失敗した場合や `--offline` 指定時は、直近の有効なセッション記録を参照します。リセットクレジットはオンラインでのみ確認できます。                                                                                                                             |
+| `agy-codex stats [--days N] [--workspace P]`                         | `~/.cospan/trajectories/` の保持済み Codex ジョブ（ワークスペースあたり最大50件）をオフライン 0 トークン集計                                                                                                                                                                                                                                                                  |
+| `agy-codex upgrade`                                                  | 「agy-codex を更新して」と頼むと、変更のない Git 作業ツリーで `git pull --ff-only` を実行し、保存済みのプロファイルと設定で再インストールします。                                                                                                                                                                                                                             |
+| `agy-codex uninstall [--purge-config]`                               | `agy-codex` 管理のプラグインとシムのみ安全に削除（上流インストール・共有設定・`trajectories/` を保護）                                                                                                                                                                                                                                                                        |
 
 ランタイムコマンド（`send`, `ask`, `wait`, `continue`, `observe`, `result`, `cancel`, `restart`, `status`, `config`, `flow`）もそのまま利用可能です。`cospan-flow` ワークフローを使う場合は `--with-flow` を付けてインストールしてください。
+
+`agy-codex stats --days 7 --include-codex-sessions` は `$CODEX_HOME/sessions` も調べます。既定は `~/.codex/sessions` で、`--codex-sessions-dir <パス>` で変更できます。対応する Cospan スレッドがない `codex exec` は直接実行の可能性があります。ジョブ記録を削除した場合も該当します。サブエージェントは他のセッションに個別に計上します。続行したジョブはセッションの累積値と照合し、カウンターのリセット前の使用量も合算します。セッション記録がない場合、続行時に減少していないカウンターは累積値とみなします。対象期間は開始時刻で絞り込みます。`--json` の `codex_sessions` には、読み飛ばした圧縮ファイル数とスレッド ID のない使用量も表示されます。
+
+`doctor` はモデルの提供終了、同じ階層の新モデル、サブエージェントのバージョンの遅れ、パッケージの更新、インストール済みプラグインのバージョンの不一致を知らせます。`--offline` でネットワーク確認を省略できます。固定していない既定モデルは `models_cache.json` で利用可能な最新の Sol に追従します。マッピングや既定値を `auto` にすると自動選択に戻ります。固定の指定がない旧バージョンのグローバル既定値は自動移行されます。旧モデルに固定するには `agy-codex install --model-map astra=<slug>` を実行してください。推論レベルもキャッシュに合わせて更新されます。対応モデルでは `--model astra --effort persistent` を使えます。
 
 ---
 

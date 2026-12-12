@@ -1,9 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { parseCliArgs } from '../../src/cli/args.mjs';
 import { agyDriver, resolveAgyModel } from '../../src/runtime/drivers/agy.mjs';
 import { codexDriver, resolveCodexModelAndEffort } from '../../src/runtime/drivers/codex.mjs';
 import { boundSnapshot, bytes } from '../../src/runtime/observation.mjs';
-import { BUILTIN_CONFIG } from '../../src/runtime/targets/config.mjs';
+import { BUILTIN_CONFIG, TARGET_EFFORTS } from '../../src/runtime/targets/config.mjs';
 
 test('agy model resolution: gemini-4-hydrogen-medium default, mappings, and overrides', () => {
   const emptyCfg = { defaults: {}, mappings: {} };
@@ -219,8 +220,36 @@ test('codex sol forwards native max and ultra reasoning efforts without warnings
   assert.equal(stderr.mock.callCount(), 0);
   assert.throws(() => resolveCodexModelAndEffort({ model: 'sol', effort: 'bogus', config }), {
     message:
-      'invalid --effort "bogus" for codex (expected none|minimal|low|medium|high|xhigh|max|ultra)',
+      'invalid --effort "bogus" for codex ' +
+      '(expected none|minimal|low|medium|high|xhigh|max|ultra|persistent)',
   });
+});
+
+test('codex astra accepts --effort persistent and forwards it unchanged', () => {
+  assert.equal(BUILTIN_CONFIG.mappings.codex.astra, 'gpt-6.3-astra');
+  assert.ok(TARGET_EFFORTS.codex.values.includes('persistent'));
+  const { opts } = parseCliArgs([
+    'send',
+    '--to',
+    'codex',
+    '--model',
+    'astra',
+    '--effort',
+    'persistent',
+  ]);
+  const config = { defaults: {}, mappings: {} };
+  const resolved = codexDriver.resolveConfig({ model: opts.model, effort: opts.effort, config });
+  const { args } = codexDriver.buildInvocation({ prompt: 'hi', workspace: '/repo', ...resolved });
+  assert.deepEqual(args.slice(-5, -1), [
+    '-m',
+    'gpt-6.3-astra',
+    '-c',
+    'model_reasoning_effort="persistent"',
+  ]);
+  assert.equal(
+    codexDriver.resolveConfig({ model: 'gpt-6.2-astra', config }).model,
+    'gpt-6.2-astra'
+  );
 });
 
 test('codex model resolution, unrestricted default, and restricted flag asymmetry', () => {
@@ -234,7 +263,7 @@ test('codex model resolution, unrestricted default, and restricted flag asymmetr
     effort: 'low',
   });
   assert.deepEqual(resolveCodexModelAndEffort({ kind: 'send', model: 'astra', config: emptyCfg }), {
-    model: 'gpt-6.2-astra',
+    model: 'gpt-6.3-astra',
     effort: 'high',
   });
   assert.deepEqual(

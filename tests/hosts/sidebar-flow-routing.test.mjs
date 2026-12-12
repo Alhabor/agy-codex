@@ -110,7 +110,9 @@ test('a bare family keeps its placeholder owner when a different worktree is pin
     fs.mkdirSync(index);
     execFileSync('git', ['init', '--bare', '-q', bare], { windowsHide: true });
     for (const root of [early, middle, late]) {
-      fs.mkdirSync(root);
+      execFileSync('git', ['-C', bare, 'worktree', 'add', '-q', '--orphan', root], {
+        windowsHide: true,
+      });
       seedTrajectory(root, [{ ...child, id: path.basename(root), cwd: root }]);
     }
     fs.writeFileSync(

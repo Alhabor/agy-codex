@@ -108,8 +108,8 @@ export const codexDriver = {
     return conversationId ? `codex resume ${conversationId}` : null;
   },
 
-  resolveConfig({ kind = 'send', model, effort, config } = {}) {
-    return resolveCodexModelAndEffort({ kind, model, effort, config });
+  resolveConfig({ kind = 'send', model, effort, config, codexHome } = {}) {
+    return resolveCodexModelAndEffort({ kind, model, effort, config, codexHome });
   },
 
   buildInvocation({

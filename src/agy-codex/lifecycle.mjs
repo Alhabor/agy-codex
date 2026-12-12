@@ -18,6 +18,7 @@ import {
   resolveEffectivePermissions,
   TARGET_MODEL_SHORTCUTS,
   targetsFilePath,
+  updateGlobalCodexEffort,
   updateGlobalCodexMappings,
   updateGlobalCodexSettings,
   validateGlobalCodexConfig,
@@ -33,6 +34,8 @@ import {
   inspectCodexModelsCache,
   scanAgyConflicts,
 } from './diagnostics.mjs';
+import { inspectPluginUpdate } from './plugin-update.mjs';
+import { readCodexQuota } from './quota.mjs';
 import {
   DEFAULT_PROFILE,
   parseRuleHeader,
@@ -219,16 +222,21 @@ export function isAgyCodexManagedPlugin(plugin, savedState) {
   return savedPath !== null && savedPath === canonicalPath(path.resolve(plugin.pluginDir));
 }
 
+function readPluginRule(rulePath) {
+  if (!localFileInfo(path.dirname(rulePath))?.isDirectory()) return null;
+  return localFileInfo(rulePath)?.isFile() ? readText(rulePath) : null;
+}
+
 function readPlugin(pluginDir, saved) {
   const rulePath = path.join(pluginDir, 'rules', 'AGENTS.md');
   const manifestPath = path.join(pluginDir, 'plugin.json');
   const exists = Boolean(localFileInfo(pluginDir)?.isDirectory());
-  const rulesDir = exists && localFileInfo(path.dirname(rulePath))?.isDirectory();
-  const ruleText = rulesDir && localFileInfo(rulePath)?.isFile() ? readText(rulePath) : null;
+  const ruleText = exists ? readPluginRule(rulePath) : null;
   const header = parseRuleHeader(ruleText);
   const manifest =
     exists && localFileInfo(manifestPath)?.isFile() ? readRecord(manifestPath) : null;
   const installed = manifest?.name === 'cospan';
+  const version = installed && typeof manifest.version === 'string' ? manifest.version.trim() : '';
   const managed = isAgyCodexManagedPlugin({ pluginDir, header, manifest }, saved);
   const ruleInstalled = Boolean(ruleText?.trim());
   const codexSkillInstalled = Boolean(
@@ -242,13 +250,19 @@ function readPlugin(pluginDir, saved) {
     header,
     exists,
     installed,
+    version: version || null,
     managed,
     ready: Boolean(installed && managed && ruleInstalled && header !== null && codexSkillInstalled),
   };
 }
 
-function globalSettings() {
-  const { config } = loadEffectiveConfig({ workspaceRoot: null });
+function globalSettings(codexHome) {
+  const { config } = loadEffectiveConfig({
+    workspaceRoot: null,
+    explicitConfigPath: null,
+    includeExplicitEnv: false,
+    codexHome,
+  });
   return {
     config,
     permissions: resolveEffectivePermissions(config, 'codex'),
@@ -256,9 +270,9 @@ function globalSettings() {
   };
 }
 
-function codexDispatchSettings(config) {
-  const { model, effort } = resolveCodexModelAndEffort({ kind: 'send', config });
-  const ask = resolveCodexModelAndEffort({ kind: 'ask', config });
+function codexDispatchSettings(config, codexHome) {
+  const { model, effort } = resolveCodexModelAndEffort({ kind: 'send', config, codexHome });
+  const ask = resolveCodexModelAndEffort({ kind: 'ask', config, codexHome });
   return {
     permissions: resolveEffectivePermissions(config, 'codex'),
     disableNotify: resolveCodexDisableNotify(config),
@@ -269,18 +283,19 @@ function codexDispatchSettings(config) {
   };
 }
 
-export function readAgyCodexProfile({ pluginsRoot, homeDir } = {}) {
+export function readAgyCodexProfile({ pluginsRoot, homeDir, codexHome } = {}) {
   const saved = readInstallState();
   const pluginDir = path.resolve(pluginsDir(pluginsRoot, homeDir), 'cospan');
   const { header, ...plugin } = readPlugin(pluginDir, saved);
   return {
     ...plugin,
     managed: Boolean(plugin.managed),
+    noBinLink: Boolean(plugin.managed && saved?.noBinLink),
     profile: header?.profile ?? (plugin.managed ? (saved?.profile ?? null) : null),
     permissions:
       header?.permissions ??
       (plugin.managed ? saved?.permissions : null) ??
-      (plugin.installed ? globalSettings().permissions : 'restricted'),
+      (plugin.installed ? globalSettings(codexHome).permissions : 'restricted'),
     withFlow:
       (plugin.managed ? saved?.withFlow : null) ??
       (plugin.exists && fs.existsSync(path.join(plugin.pluginDir, 'skills', 'cospan-flow'))),
@@ -288,9 +303,10 @@ export function readAgyCodexProfile({ pluginsRoot, homeDir } = {}) {
 }
 
 function inspectEnvironment({ codexHome, homeDir, config, profile }) {
+  const modelsCache = inspectCodexModelsCache({ codexHome, config, profile });
   return {
-    modelsCache: inspectCodexModelsCache({ codexHome, config, profile }),
-    codexConfig: inspectCodexConfigToml({ codexHome }),
+    modelsCache,
+    codexConfig: inspectCodexConfigToml({ codexHome, modelsCache }),
     conflicts: scanAgyConflicts({ homeDir }),
   };
 }
@@ -406,7 +422,7 @@ export function installAgyCodex(opts = {}) {
   });
   const removed = opts.noBinLink ? unlinkCliShims({ binDir: opts.binDir }) : [];
   if (removed.length) shims.removed = removed;
-  const { config } = globalSettings();
+  const { config } = globalSettings(opts.codexHome);
   const diagnostics = inspectEnvironment({ ...opts, config, profile: state.profile });
   return {
     ...outcome,
@@ -438,7 +454,7 @@ export function switchAgyCodexProfile({
   if (!plugin.exists || !plugin.managed) {
     throw new Error('Antigravity plugin is missing or unmanaged. Run `agy-codex install` first.');
   }
-  const { config, permissions, disableNotify } = globalSettings();
+  const { config, permissions, disableNotify } = globalSettings(codexHome);
   const state = {
     ...saved,
     profile,
@@ -450,7 +466,7 @@ export function switchAgyCodexProfile({
   };
   validateGlobalCodexConfig();
   writeTextAtomic(plugin.rulePath, renderCollaborationRule({ ...state, platform, cospanBin }));
-  updateGlobalCodexSettings({ ...state, effort: PROFILE_DETAILS[profile].defaultEffort });
+  updateGlobalCodexEffort(PROFILE_DETAILS[profile].defaultEffort);
   writeInstallState(state);
   return {
     ...state,
@@ -546,6 +562,7 @@ export function upgradeAgyCodex({ repoRoot = PACKAGE_ROOT, ...opts } = {}) {
 export async function runAgyCodexDoctor({
   check = false,
   ping = false,
+  quota = false,
   offline = false,
   pluginsRoot,
   codexHome,
@@ -553,10 +570,10 @@ export async function runAgyCodexDoctor({
 } = {}) {
   const binary = resolveTargetBinary('codex', { ignorePinned: false });
   const version = probeTargetVersion(binary);
-  const plugin = readAgyCodexProfile({ pluginsRoot, homeDir });
-  const globalConfig = codexDispatchSettings(globalSettings().config);
-  const { config, sources } = loadEffectiveConfig({ workspaceRoot: repoRoot() });
-  const effectiveConfig = codexDispatchSettings(config);
+  const plugin = readAgyCodexProfile({ pluginsRoot, homeDir, codexHome });
+  const globalConfig = codexDispatchSettings(globalSettings(codexHome).config, codexHome);
+  const { config, sources } = loadEffectiveConfig({ workspaceRoot: repoRoot(), codexHome });
+  const effectiveConfig = codexDispatchSettings(config, codexHome);
   const workspaceConfigOverridden = sources.some(
     ({ scope, keys }) =>
       scope === 'workspace' &&
@@ -571,22 +588,34 @@ export async function runAgyCodexDoctor({
     globalConfig,
     effectiveConfig,
     workspaceConfigOverridden,
+    update: await inspectPluginUpdate({ config, offline, plugin }),
     ...inspectEnvironment({ codexHome, homeDir, config, profile }),
   };
   if (check) report.contractCheck = checkTargetCliContract('codex', binary);
+  if (quota) report.quota = await readCodexQuota({ offline, codexHome, codexBinary: binary });
   if (ping) {
     if (offline) report.ping = { skipped: true, reason: 'offline' };
     else if (!binary) report.ping = { ok: false, error: 'Codex CLI was not found.' };
     else {
       const routing = {
+        codexHome,
         model: 'sol',
         effort: 'low',
         permissions: 'restricted',
       };
-      report.ping = {
-        ...(await pingTarget('codex', binary, config, routing)),
-        effort: routing.effort,
-      };
+      try {
+        report.ping = {
+          ...(await pingTarget('codex', binary, config, routing)),
+          effort: routing.effort,
+        };
+      } catch (error) {
+        report.ping = {
+          ok: false,
+          model: config.mappings.codex[routing.model],
+          effort: routing.effort,
+          error: error.message,
+        };
+      }
     }
   }
   return report;

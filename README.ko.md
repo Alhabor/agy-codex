@@ -62,8 +62,12 @@ git clone https://github.com/Alhabor/agy-codex.git 후 로컬 docs/INSTALL_FOR_A
 설정 변경도 Antigravity에 자연어로 말하면 됩니다:
 
 - **「agy-codex를 eco 프로필로 바꿔줘」** — 할당량 절약(ChatGPT Plus 사용자 추천)
+- 「Codex 할당량이 얼마나 남았고 언제 초기화돼? 초기화 크레딧은 몇 개야?」— `agy-codex quota` 실행
 - **「최근 7일간 agy-codex 사용 통계 보여줘」** — Codex 호출 횟수와 모델/할당량 사용 현황 확인
+- **「agy-codex 업데이트해줘」** — `agy-codex upgrade`를 실행하고 저장된 설정을 유지
 - **「agy-codex 삭제해줘」** — 언제든 깔끔하게 제거
+
+자동 선택되는 GPT 모델과 사용 가능한 추론 수준은 설정을 직접 바꾸지 않아도 Codex의 로컬 `models_cache.json`에 맞춰 갱신됩니다. 직접 고정한 모델은 계속 적용됩니다.
 
 <details>
 <summary><strong>터미널에서 직접 설치하기 (macOS / Linux / Windows, 재실행 시 자동 업데이트)</strong></summary>
@@ -163,16 +167,21 @@ node "$HOME/.agy-codex/repo/bin/agy-codex.mjs" doctor --check --offline
 
 _(Windows PowerShell 또는 `~/.local/bin`이 `PATH`에 없는 환경에서는 `agy-codex` 대신 `node "$HOME/.agy-codex/repo/bin/agy-codex.mjs"`를 사용하세요.)_
 
-| 명령어                                          | 설명                                                                                                                                                                                                                                                                        |
-| ----------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `agy-codex install [옵션]`                      | 슬림 AGY 플러그인, 규칙, Codex 전용 샌드박스/무소음 기본값, 모델 매핑, POSIX 심링크 설치 (`--profile`, `--model-map`, `--with-flow`, `--no-flow`, `--unrestricted`, `--restricted`, `--keep-notify`, `--silent-notify`, `--force`, `--no-bin-link`, `--bin-link`, `--json`) |
-| `agy-codex profile [eco\|balanced\|thorough]`   | 프로필 조회 및 전환 (관리형 `rules/AGENTS.md`와 `defaults.codex.effort` 동기화)                                                                                                                                                                                             |
-| `agy-codex doctor [--check] [--ping]`           | Node, `codex` 계약, 플러그인/규칙 준비 상태(실패 시 비정상 종료 코드 반환), 로컬 `models_cache.json`, `config.toml`(`model_provider`·`OPENAI_API_KEY` 여부), 충돌 라우터 읽기 전용 점검                                                                                     |
-| `agy-codex stats [--days N] [--workspace 경로]` | `~/.cospan/trajectories/`에 보관된 Codex 백그라운드 작업(워크스페이스당 최근 50건) 오프라인 0토큰 집계                                                                                                                                                                      |
-| `agy-codex upgrade`                             | 깨끗한 Git 체크아웃을 `git pull --ff-only` 후 저장된 옵션으로 재설치                                                                                                                                                                                                        |
-| `agy-codex uninstall [--purge-config]`          | `agy-codex` 관리 플러그인과 심링크만 안전 삭제 (업스트림 설치·공유 설정·`trajectories/` 보호)                                                                                                                                                                               |
+| 명령어                                                               | 설명                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| -------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `agy-codex install [옵션]`                                           | 슬림 AGY 플러그인, 규칙, Codex 전용 샌드박스/무소음 기본값, 모델 매핑, POSIX 심링크 설치 (`--profile`, `--model-map`, `--with-flow`, `--no-flow`, `--unrestricted`, `--restricted`, `--keep-notify`, `--silent-notify`, `--force`, `--no-bin-link`, `--bin-link`, `--json`)                                                                                                                                              |
+| `agy-codex profile [eco\|balanced\|thorough]`                        | 프로필 조회 및 전환 (관리형 `rules/AGENTS.md`와 `defaults.codex.effort` 동기화)                                                                                                                                                                                                                                                                                                                                          |
+| `agy-codex doctor [--check] [--ping] [--quota] [--offline] [--json]` | Node, `codex` 호환성, 플러그인과 규칙 준비 상태, 로컬 `models_cache.json`, `config.toml`(`model_provider`·`OPENAI_API_KEY` 여부), 충돌 라우터를 확인하고 플러그인 업데이트 상태를 표시합니다. `--check`는 호환성 또는 준비 상태 확인에 실패하면 0이 아닌 종료 코드를 반환합니다. `--offline`으로 네트워크 확인과 ping을 건너뜁니다. `--quota`를 추가하면 할당량 요약이 표시되며 `--check` 결과에는 영향을 주지 않습니다. |
+| `agy-codex quota [--offline] [--json]`                               | 모델 토큰을 쓰지 않고 남은 할당량, 초기화 시각, 초기화 크레딧을 읽기 전용으로 조회합니다. 실시간 조회에 실패하거나 `--offline`을 지정하면 가장 최근의 유효한 세션 기록을 읽습니다. 초기화 크레딧은 실시간으로만 확인할 수 있습니다.                                                                                                                                                                                      |
+| `agy-codex stats [--days N] [--workspace 경로]`                      | `~/.cospan/trajectories/`에 보관된 Codex 백그라운드 작업(워크스페이스당 최근 50건) 오프라인 0토큰 집계                                                                                                                                                                                                                                                                                                                   |
+| `agy-codex upgrade`                                                  | “agy-codex 업데이트해줘”라고 요청하면 변경 사항이 없는 Git 작업 트리에서 `git pull --ff-only`를 실행하고 저장된 프로필과 설정으로 다시 설치합니다.                                                                                                                                                                                                                                                                       |
+| `agy-codex uninstall [--purge-config]`                               | `agy-codex` 관리 플러그인과 심링크만 안전 삭제 (업스트림 설치·공유 설정·`trajectories/` 보호)                                                                                                                                                                                                                                                                                                                            |
 
 런타임 명령(`send`, `ask`, `wait`, `continue`, `observe`, `result`, `cancel`, `restart`, `status`, `config`, `flow`)도 동일하게 사용할 수 있으며, `cospan-flow` 워크플로가 필요하면 설치 시 `--with-flow`를 추가하세요.
+
+`agy-codex stats --days 7 --include-codex-sessions`는 `$CODEX_HOME/sessions`도 검사합니다. 기본 경로는 `~/.codex/sessions`이며 `--codex-sessions-dir <경로>`로 변경할 수 있습니다. 일치하는 Cospan 스레드가 없는 `codex exec`는 직접 실행으로 의심되는 항목입니다. 작업 기록을 삭제한 경우에도 표시될 수 있습니다. 하위 에이전트는 기타 세션으로 각각 집계합니다. 이어서 실행한 작업은 세션 누적값과 대조하고 카운터가 초기화되기 전의 사용량도 합산합니다. 세션 기록이 없으면 이어서 실행할 때 감소하지 않은 카운터를 누적값으로 간주합니다. 기간은 시작 시각을 기준으로 정합니다. `--json`의 `codex_sessions`에서 건너뛴 압축 파일 수와 스레드 ID가 없는 사용량도 확인할 수 있습니다.
+
+`doctor`는 모델 지원 종료, 같은 등급의 새 모델, 하위 에이전트의 버전 차이, 패키지 업데이트와 설치된 플러그인의 버전 불일치를 알려 줍니다. `--offline`은 네트워크 확인을 건너뜁니다. 고정하지 않은 기본 모델은 `models_cache.json`에서 사용 가능한 최신 Sol을 따릅니다. 매핑이나 기본값을 `auto`로 지정하면 자동 선택으로 돌아갑니다. 고정 표시가 없는 이전 전역 기본값은 자동으로 이전됩니다. 이전 모델을 고정하려면 `agy-codex install --model-map astra=<slug>`를 실행하세요. 추론 수준도 캐시에 맞춰 갱신됩니다. 지원하는 모델에서 `--model astra --effort persistent`를 사용할 수 있습니다.
 
 ---
 

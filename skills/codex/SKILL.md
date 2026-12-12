@@ -7,6 +7,14 @@ description: Point-to-point headless delegation to OpenAI Codex (`codex`) via co
 
 `$cospan:codex` is a **persona-free** point-to-point delegation primitive. State the concrete task directly in `prompt`, and select `readonly: true` (research/review/verification) vs `readonly: false` (default writable workspace edits). Runs `unrestricted` by default unless `restricted: true` or `config.json` opts into OS sandboxing.
 
+**Never invoke raw `codex exec` directly** or through shell scripts, helper wrappers, heredocs, or subprocess calls, even if earlier messages did so. This bypasses Cospan’s sandbox settings, startup gate, job tracking, and default `agy-codex stats` reporting. Route every headless Codex invocation through `cospan` (`send`, `ask`, or `flow`).
+
+**Codex quota.** Run `node "<skill-dir>/../../bin/agy-codex.mjs" quota --json` (read-only, zero model tokens) when asked about remaining usage, reset times or reset credits (重置卡), and before heavy multi-job runs or `astra` bursts at `max` or `ultra`. Check `source` and `advisory`. Offline snapshots may be stale and cannot show reset credits.
+
+- `abundant`, a reset soon or a credit expiring within 48h allows profile defaults or higher effort for hard tasks while quota is available. Flag expiring credits.
+- `tight` calls for `sol` with `low` or `medium` effort. Reserve Codex for high-stakes audits and stuck loops.
+- `exhausted` always takes priority. Pause Codex dispatch and report the reset time and whether reset credits are available. **Never automatically consume or redeem a reset credit.**
+
 ## 1. Preferred Path: Bundled `cospan` MCP Tools
 
 Always prefer the bundled `cospan` MCP tools over raw shell command calls—they run outside host command sandboxing and block cleanly inside a single tool call without polling overhead:
@@ -19,7 +27,7 @@ Always prefer the bundled `cospan` MCP tools over raw shell command calls—they
    - `readonly`: `true` for read-only inspection/review, `false` (default) when file edits are allowed
    - `restricted` *(optional)*: `true` to opt into strict OS sandboxing (defaults to `unrestricted`)
    - `model` *(optional)* / `effort` *(optional)* / `raw` *(optional)* / `timeout` *(optional, e.g. `"60m"`)*
-   - **Models & effort (verbatim shortcut contract)**: pass user model shortcuts **verbatim** to `model` / `--model` (`sol`, `terra`, `astra`, `luna`), pass explicit full model IDs or `<provider>/<model>` verbatim when specified, or omit `model` / `--model` when unspecified so `cospan` uses effective target defaults (`~/.cospan/config.json` and `<workspace>/.cospan/config.json` defaults; pass `inherit` to defer to Codex CLI settings). **Never guess or expand version numbers (such as `gpt-6.0-*`) or append effort suffixes (such as `-medium`) on the host side**—always pass reasoning effort separately via `effort` / `--effort` (supported `--effort`: `none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`, `ultra`) and let `cospan` resolve shortcuts deterministically at runtime.
+   - **Models & effort (verbatim shortcut contract)**: pass user model shortcuts **verbatim** to `model` / `--model` (`sol`, `terra`, `astra`, `luna`), pass explicit full model IDs or `<provider>/<model>` verbatim when specified, or omit `model` / `--model` when unspecified so `cospan` uses effective target defaults (`~/.cospan/config.json` and `<workspace>/.cospan/config.json` defaults; pass `inherit` to defer to Codex CLI settings). **Never guess or expand version numbers (such as `gpt-6.0-*`) or append effort suffixes (such as `-medium`) on the host side**—always pass reasoning effort separately via `effort` / `--effort` (supported `--effort`: `none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`, `ultra`, `persistent` (use `persistent` only with a model that supports it, such as `astra`)) and let `cospan` resolve shortcuts deterministically at runtime. Unpinned GPT shortcuts and additional effort levels follow Codex’s local `models_cache.json`. Check `node "<skill-dir>/../../bin/cospan.mjs" --help` for the current effort list.
 
 2. **Collect (`cospan_wait`):**
    Call MCP tool `cospan_wait` with `{ "cwd": "<workspace>", "id": "<job_id>", "timeout": "20m" }` (or `{ "cwd": "<workspace>", "ids": ["<id1>", "<id2>"], "timeout": "20m" }` for batch WaitAll).

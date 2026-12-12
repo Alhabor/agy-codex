@@ -5,9 +5,10 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { listGlobalRepos, resolveSidebarRepo } from '../../src/hosts/sidebar/global-index.mjs';
+import { startSidecarServer } from '../../src/hosts/sidebar/sidecar-server.mjs';
 import { apply as applyDshPlugin } from '../../dsh/index.mjs';
 import { terminateVerifiedWorker } from '../../src/runtime/jobs/tree.mjs';
-import { pidAlive } from '../../src/runtime/jobs/store.mjs';
+import { lookupJob, pidAlive } from '../../src/runtime/jobs/store.mjs';
 import { processIdentity } from '../../src/runtime/jobs/process-tree.mjs';
 import {
   clearRepoFamilyCaches,
@@ -208,6 +209,88 @@ test('repo-family aggregates main + linked worktrees (even after worktree remova
     const afterRemove = listWorkspaceBoard(mainRepo, { callerSessionId: 'sess-shared' });
     assert.equal(afterRemove.jobs.length, 3);
     assert.ok(afterRemove.jobs.some((j) => j.id === wtDoneId));
+  });
+});
+
+test('a removed worktree is read-only history until its path is reused', async () => {
+  await withWorktreeFixture(async ({ home, mainRepo, wtDir }) => {
+    const historical = { id: 'old-job', status: 'done', cwd: wtDir };
+    registerRepoTrajectory(wtDir);
+    seedTrajectory(wtDir, [historical]);
+    // Warm both Git caches. Neither the old worktree list nor its common dir is authoritative.
+    assert.equal(lookupJob(historical.id, mainRepo)?.job.id, historical.id);
+    runGit(['worktree', 'remove', wtDir], mainRepo);
+    assert.equal(lookupJob(historical.id, mainRepo)?.job.id, historical.id);
+    const cancel = (id) => runCospanInHome(['cancel', id], { cwd: mainRepo, home });
+    assert.equal(cancel(historical.id).code, 1);
+
+    fs.mkdirSync(wtDir);
+    assert.equal(lookupJob(historical.id, mainRepo), null);
+    runGit(['init', '-q'], wtDir);
+    const other = {
+      id: 'foreign-job',
+      cwd: wtDir,
+      pid: process.pid,
+      status: 'running',
+      spec_file: path.join(home, 'foreign.spec.json'),
+    };
+    fs.writeFileSync(other.spec_file, '{}');
+    registerRepoTrajectory(wtDir);
+    const state = seedTrajectory(wtDir, [other]);
+    assert.equal(lookupJob(other.id, wtDir)?.job.id, other.id);
+    assert.equal(lookupJob(other.id, mainRepo), null);
+    assert.equal(lookupJob(historical.id, mainRepo), null);
+    const result = cancel(other.id);
+    assert.equal(result.code, 1);
+    assert.match(result.stderr, /no job "foreign-job"/);
+    assert.equal(fs.existsSync(other.spec_file + '.cancel'), false);
+    assert.deepEqual(JSON.parse(fs.readFileSync(state, 'utf8')).jobs, [other]);
+  });
+});
+
+test('sidebar isolates double-registered paths for detail, cancel and delete', async (t) => {
+  await withWorktreeFixture(async ({ home, mainRepo, wtDir }) => {
+    const stale = registerRepoTrajectory(wtDir);
+    seedTrajectory(wtDir, [{ id: 'old', cwd: wtDir, status: 'done' }]);
+    listGlobalRepos(mainRepo);
+    runGit(['worktree', 'remove', wtDir], mainRepo);
+    fs.mkdirSync(wtDir);
+    runGit(['init', '-q'], wtDir);
+    const fresh = registerRepoTrajectory(wtDir);
+    assert.notEqual(stale, fresh);
+    const job = { id: 'foreign', cwd: wtDir, target: 'agy', status: 'done' };
+    const file = seedTrajectory(wtDir, [job]);
+    const readDir = fs.readdirSync;
+    // Force the old index to be read last, independent of the two path hashes.
+    t.mock.method(fs, 'readdirSync', (dir, ...args) => {
+      const entries = readDir(dir, ...args);
+      if (dir !== path.join(home, 'repo-index')) return entries;
+      const old = path.basename(stale);
+      return entries.sort((a, b) => Number(a.name === old) - Number(b.name === old));
+    });
+    const sidecar = await startSidecarServer({ quiet: true, token: 'fixture' });
+    try {
+      const request = async (route, repo) => {
+        const q = new URLSearchParams({ workspace: mainRepo, repo, id: job.id });
+        const response = await fetch(`${sidecar.url}/api/${route}?${q}`, {
+          method: route === 'job' ? 'GET' : 'POST',
+          headers: { 'X-Sidecar-Token': 'fixture' },
+        });
+        await response.arrayBuffer();
+        return response.status;
+      };
+      const codes = [];
+      for (const action of ['job', 'cancel', 'delete']) codes.push(await request(action, mainRepo));
+      assert.deepEqual(codes, [404, 404, 404]);
+      assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')).jobs, [job]);
+      assert.equal(await request('job', wtDir), 200);
+      assert.deepEqual(listWorkspaceBoard(mainRepo, { repo: mainRepo }).jobs, []);
+      const repos = listGlobalRepos(mainRepo).repos;
+      assert.equal(repos.find((r) => r.pinned).total, 0);
+      assert.equal(repos.find((r) => r.workspace_root === fs.realpathSync.native(wtDir)).total, 1);
+    } finally {
+      await sidecar.close();
+    }
   });
 });
 

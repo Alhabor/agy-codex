@@ -23,7 +23,7 @@ import {
 import { wireWorkerCancelSignal } from '../../src/runtime/jobs/worker-shared.mjs';
 import { rmTree } from '../helpers/windows.mjs';
 
-const owner = { pid: 42, parent: 1, group: 42, born: 'ticks:123' };
+const owner = { state: 'S', pid: 42, parent: 1, group: 42, born: 'ticks:123' };
 const wallClock = 'Thu Jan  1 00:00:01 1970';
 
 function statLine({ pid = 42, comm = 'node', parent = 1, group = 42, start = '123' } = {}) {
@@ -87,7 +87,7 @@ test('Linux processTable skips transient errors and invalid rows without calling
   const runner = t.mock.fn();
   assert.deepEqual(processTable({ platform: 'linux', procFs, runner }), [
     owner,
-    { pid: 49, parent: 42, group: 42, born: 'ticks:124' },
+    { state: 'S', pid: 49, parent: 42, group: 42, born: 'ticks:124' },
   ]);
   assert.deepEqual(callArgs(procFs.readdirSync), [['/proc']]);
   assert.deepEqual(
@@ -149,7 +149,7 @@ test('Linux process table and identity fall back to ps when procfs is unavailabl
       readFileSync: fail,
       accessSync: fail,
     };
-    const runner = t.mock.fn(() => ({ status: 0, stdout: ` 42 1 42 ${wallClock}\n` }));
+    const runner = t.mock.fn(() => ({ status: 0, stdout: ` 42 1 42 S ${wallClock}\n` }));
     const options = { platform: 'linux', procFs, runner };
     const identity = { ...owner, born: wallClock };
     assert.deepEqual(processTable(options), [identity]);
@@ -160,7 +160,7 @@ test('Linux process table and identity fall back to ps when procfs is unavailabl
     assert.equal(runner.mock.callCount(), 2);
     for (const [command, args, spawnOptions] of callArgs(runner)) {
       assert.equal(command, 'ps');
-      assert.deepEqual(args, ['-axo', 'pid=,ppid=,pgid=,lstart=']);
+      assert.deepEqual(args, ['-axo', 'pid=,ppid=,pgid=,stat=,lstart=']);
       assert.equal(spawnOptions.windowsHide, true);
     }
     assert.equal(isInspectionUnavailable(), false);
@@ -259,7 +259,13 @@ test('fallback snapshots retain tracked descendants until procfs can verify them
 
 test('a root captured by ps keeps tracking and cleaning up after procfs recovers', async (t) => {
   const root = { ...owner, born: wallClock };
-  const child = { pid: 43, parent: root.pid, group: 43, born: 'Thu Jan  1 00:00:02 1970' };
+  const child = {
+    state: 'S',
+    pid: 43,
+    parent: root.pid,
+    group: 43,
+    born: 'Thu Jan  1 00:00:02 1970',
+  };
   let procAvailable = false;
   let psRows = [root];
   const procFs = {
@@ -276,7 +282,7 @@ test('a root captured by ps keeps tracking and cleaning up after procfs recovers
   const runner = t.mock.fn(() => ({
     status: 0,
     stdout: psRows
-      .map(({ pid, parent, group, born }) => `${pid} ${parent} ${group} ${born}`)
+      .map(({ pid, parent, group, born }) => `${pid} ${parent} ${group} S ${born}`)
       .join('\n'),
   }));
   const table = (options) => processTable({ platform: 'linux', procFs, runner, ...options });
@@ -331,18 +337,20 @@ test('job cancellation verifies a saved Linux ps identity against ps', (t) => {
     else process.env.COSPAN_HOME = prevHome;
     rmTree(dir);
   });
+  // Store liveness now checks the real worker before the injected cancellation probe.
+  const savedBorn = processIdentity(process.pid, { expectedBorn: wallClock })?.born || wallClock;
   const job = {
     id: 'legacy',
     status: 'running',
     pid: process.pid,
-    worker_identity: { pid: process.pid, born: wallClock },
+    worker_identity: { pid: process.pid, born: savedBorn },
     worker_started_at: wallClock,
     spec_file: path.join(dir, 'legacy.spec.json'),
   };
   updateState((state) => state.jobs.push(job), dir);
   const procFs = { readFileSync: t.mock.fn(() => statLine({ pid: job.pid })) };
   let psBorn = 'Thu Jan  1 00:00:02 1970';
-  const runner = t.mock.fn(() => ({ status: 0, stdout: `${job.pid} 1 ${job.pid} ${psBorn}\n` }));
+  const runner = t.mock.fn(() => ({ status: 0, stdout: `${job.pid} 1 ${job.pid} S ${psBorn}\n` }));
   const opts = {
     getProcessIdentity: (pid, lookup) =>
       processIdentity(pid, { platform: 'linux', procFs, runner, ...lookup }),
@@ -350,7 +358,7 @@ test('job cancellation verifies a saved Linux ps identity against ps', (t) => {
   assert.match(requestSafeJobCancellation(job.id, dir, opts).error, /reused PID/i);
   assert.equal(fs.existsSync(`${job.spec_file}.cancel`), false);
 
-  psBorn = wallClock;
+  psBorn = savedBorn;
   const accepted = requestSafeJobCancellation(job.id, dir, opts);
   assert.equal(accepted.ok, true);
   assert.equal(accepted.changed, true);
@@ -459,7 +467,7 @@ test('worker warns when the required ps snapshot times out after root capture', 
   const runner = () =>
     procAvailable
       ? { status: null, error: fsError('ETIMEDOUT') }
-      : { status: 0, stdout: `${pid} 1 ${pid} ${wallClock}\n` };
+      : { status: 0, stdout: `${pid} 1 ${pid} S ${wallClock}\n` };
   const table = (options) =>
     inspection.processTable({ platform: 'linux', procFs, runner, ...options });
   const tracker = createDescendantTracker(() => pid, table);
@@ -476,13 +484,14 @@ test('worker warns when the required ps snapshot times out after root capture', 
 
   const killPid = t.mock.method(process, 'kill', () => {});
   const killGroup = t.mock.fn();
-  await stopExecution(tracker.getRoot(), tracker.getKnown(), table, 0, killGroup);
+  await inspection.stopExecution(tracker.getRoot(), tracker.getKnown(), table, 0, killGroup);
   assert.equal(killPid.mock.callCount(), 0);
   assert.equal(killGroup.mock.callCount(), 0);
   assert.equal(warn.mock.callCount(), 1);
 });
 
-test('inspection is marked unavailable only when procfs and ps both fail', (t) => {
+test('inspection is marked unavailable only when procfs and ps both fail', async (t) => {
+  const inspection = await import('../../src/runtime/jobs/process-tree.mjs?both-unavailable');
   const procFs = {
     readdirSync: () => ['42', 'self'],
     readFileSync() {
@@ -490,9 +499,12 @@ test('inspection is marked unavailable only when procfs and ps both fail', (t) =
     },
   };
   const warn = t.mock.method(process.stderr, 'write', () => true);
-  assert.equal(isInspectionUnavailable(), false);
-  assert.equal(processTable({ platform: 'linux', procFs, runner: () => ({ status: 1 }) }), null);
-  assert.equal(isInspectionUnavailable(), true);
+  assert.equal(inspection.isInspectionUnavailable(), false);
+  assert.equal(
+    inspection.processTable({ platform: 'linux', procFs, runner: () => ({ status: 1 }) }),
+    null
+  );
+  assert.equal(inspection.isInspectionUnavailable(), true);
   assert.equal(warn.mock.callCount(), 1);
 });
 
@@ -517,7 +529,7 @@ test(
         "const n = (fs.existsSync(c) ? Number(fs.readFileSync(c, 'utf8')) : 0) + 1;",
         'fs.writeFileSync(c, String(n));',
         `const stamp = n === 1 ? 'Thu Jan  1 00:00:01 1970' : 'Thu Jan  1 00:00:02 1970';`,
-        `process.stdout.write(\`${process.pid} ${process.ppid} ${process.pid} \${stamp}\\n\`);`,
+        `process.stdout.write(\`${process.pid} ${process.ppid} ${process.pid} S \${stamp}\\n\`);`,
       ].join('\n'),
       { mode: 0o755 }
     );

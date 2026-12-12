@@ -125,8 +125,11 @@ export function hasRunningDescendants(parentOrFlowId, root = repoRoot()) {
 }
 
 export function cancelFlowDescendants(parentOrFlowId, root = repoRoot(), opts) {
-  if (!parentOrFlowId) return { canceled: [], failed: [] };
-  const { running, readErrors } = listRunningDescendants(parentOrFlowId, root, { strict: true });
+  const scan = listRunningDescendants(parentOrFlowId, root, { strict: true });
+  return cancelScannedDescendants(scan, opts);
+}
+
+function cancelScannedDescendants({ running, readErrors }, opts) {
   const canceled = [];
   const failed = [...readErrors];
   for (const { job, wsRoot } of running) {
@@ -142,7 +145,7 @@ export function cancelFlowDescendants(parentOrFlowId, root = repoRoot(), opts) {
       failed.push({ id: job.id, error: err?.message || 'Failed to request cancellation.' });
     }
   }
-  return { canceled, failed };
+  return { ok: failed.length === 0, canceled, failed };
 }
 
 export async function settleFlowDescendants(
@@ -153,24 +156,21 @@ export async function settleFlowDescendants(
 ) {
   const canceledIds = new Set();
   const failedMap = new Map();
-  const scan = () => {
-    const res = cancelFlowDescendants(parentOrFlowId, root, opts);
+  const deadline =
+    Date.now() + (Number.isFinite(graceMs) ? Math.max(0, graceMs) : DEFAULT_CANCEL_GRACE_MS);
+  const scan = () => listRunningDescendants(parentOrFlowId, root, { strict: true });
+  let current = scan();
+  while (current.running.length) {
+    const res = cancelScannedDescendants(current, opts);
     for (const cid of res.canceled) canceledIds.add(cid);
     for (const err of res.failed) failedMap.set(err.id, err.error);
-  };
-  const initial = listRunningDescendants(parentOrFlowId, root, { strict: true });
-  if (initial.running.length === 0 && initial.readErrors.length === 0) {
-    return { ok: true, canceled: [], remaining: [], failed: [] };
+    const waitMs = Math.min(80, deadline - Date.now());
+    if (waitMs > 0) await new Promise((r) => setTimeout(r, waitMs));
+    current = scan();
+    if (Date.now() >= deadline) break;
   }
-  const deadline = Date.now() + Math.max(0, graceMs);
-  scan();
-  while (Date.now() < deadline && hasRunningDescendants(parentOrFlowId, root)) {
-    await new Promise((r) => setTimeout(r, 80));
-    scan();
-  }
-  const finalScan = listRunningDescendants(parentOrFlowId, root, { strict: true });
-  for (const err of finalScan.readErrors) failedMap.set(err.id, err.error);
-  const remaining = finalScan.running.map(({ job }) => job.id);
+  for (const err of current.readErrors) failedMap.set(err.id, err.error);
+  const remaining = current.running.map(({ job }) => job.id);
   const failed = [...failedMap.entries()].map(([id, error]) => ({ id, error }));
   return {
     ok: remaining.length === 0 && failed.length === 0,

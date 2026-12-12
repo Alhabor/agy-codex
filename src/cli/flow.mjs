@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { parentPort, workerData } from 'node:worker_threads';
 import { DEFAULT_FLOW_TIMEOUT, die, durationToMs } from '../runtime/jobs/contract.mjs';
 import {
   pickExplicitPermission,
@@ -9,7 +10,7 @@ import {
 } from './args.mjs';
 import { formatStandingInstructions } from '../runtime/jobs/envelope.mjs';
 import { listFlows, loadFlowRunner, resolveFlowFile } from '../runtime/flow/loader.mjs';
-import { publishFlowStage, runWithFlowContext } from '../runtime/flow/runtime.mjs';
+import { publishFlowStage, runFlowThread, runWithFlowContext } from '../runtime/flow/runtime.mjs';
 import {
   createFlowTrace,
   runFlowTraceCommand,
@@ -28,6 +29,7 @@ import {
 } from '../runtime/jobs/store.mjs';
 import { launchDetachedJob } from '../runtime/jobs/worker.mjs';
 import { createActivityTracker } from '../runtime/observation.mjs';
+import { loadEffectiveConfig, resolveEffectivePermissions } from '../runtime/targets/config.mjs';
 import { isProcessIdentityAlive, processIdentity } from '../runtime/jobs/process-tree.mjs';
 import { isInSameRepoFamily } from '../runtime/jobs/repo-family.mjs';
 import {
@@ -37,7 +39,7 @@ import {
   runWorkerLifecycle,
   spawnDetachedWorkerProcess,
 } from '../runtime/jobs/worker-shared.mjs';
-import { cancelFlowDescendants, settleFlowDescendants } from '../runtime/jobs/tree.mjs';
+import { settleFlowDescendants } from '../runtime/jobs/tree.mjs';
 import { waitForSingleJob } from './lifecycle.mjs';
 
 const WAIT_TEARDOWN_GRACE_MS = 30_000;
@@ -63,13 +65,7 @@ function formatFlowOutput(output) {
   return String(output) + '\n';
 }
 
-function cleanupFlowRosterFiles(rosterFiles, jobsDir, flowId) {
-  for (const file of rosterFiles) {
-    try {
-      fs.unlinkSync(file);
-    } catch {}
-  }
-  rosterFiles.clear();
+function cleanupFlowRosterFiles(jobsDir, flowId) {
   if (!jobsDir || !flowId) return;
   const prefix = `${flowId}-`;
   try {
@@ -130,6 +126,8 @@ function createFlowJobRecord({
     id,
     target: 'flow',
     flow_specifier: flowSpecifier,
+    explicit_config_path: spec.explicit_config_path,
+    explicit_permissions: spec.permissions,
     readonly: false,
     permissions: permissions || 'unrestricted',
     model: resolved.name,
@@ -147,10 +145,36 @@ function createFlowJobRecord({
   return { id, paths, spec, record };
 }
 
-// Deliberate simplicity: user .mjs flows run in-process inside _flow_worker (3-process model)
-// using AbortController + hard timeout race; revisit only if untrusted scripts need OS isolation.
-async function executeFlowInProcess({ flowJobId, job, spec, root, signal, trace, rosterFiles }) {
+function createFlowGuard(signal, timeout, deadlineAt = Date.now() + durationToMs(timeout)) {
   const flowAbort = new AbortController();
+  const cancel = () =>
+    flowAbort.abort(Object.assign(new Error('Execution canceled.'), { reason: 'canceled' }));
+  const expire = () =>
+    flowAbort.abort(
+      Object.assign(new Error(`Flow timed out after ${timeout}.`), { reason: 'hard_timeout' })
+    );
+  signal.addEventListener('abort', cancel, { once: true });
+  const timer = setTimeout(expire, Math.max(0, deadlineAt - Date.now()));
+  timer.unref();
+  return {
+    signal: flowAbort.signal,
+    deadlineAt,
+    check() {
+      // Synchronous imports, steps and output formatting can starve the timeout callback.
+      if (signal.aborted) cancel();
+      if (Date.now() >= deadlineAt) expire();
+      flowAbort.signal.throwIfAborted();
+    },
+    dispose() {
+      clearTimeout(timer);
+      signal.removeEventListener('abort', cancel);
+      flowAbort.abort();
+    },
+  };
+}
+
+async function executeFlowInProcess({ flowJobId, job, spec, root, guard, trace }) {
+  const { signal, check } = guard;
   const ctx = {
     flowId: flowJobId,
     flowName: spec.flow_name,
@@ -159,105 +183,136 @@ async function executeFlowInProcess({ flowJobId, job, spec, root, signal, trace,
     configPath: spec.explicit_config_path || null,
     permissions: spec.permissions || null,
     progressFile: job.progress_file,
-    signal: flowAbort.signal,
+    signal,
+    checkDeadline: check,
     closed: false,
     ownerPid: process.pid,
     ownerIdentity: processIdentity(process.pid),
     tracker: createActivityTracker(),
-    rosterFiles,
+    rosterFiles: new Set(),
     trace,
   };
 
-  let rejectAbort;
-  const abortPromise = new Promise((_, reject) => {
-    rejectAbort = reject;
-  });
-  const triggerAbort = (err) => {
-    if (ctx.closed) return;
-    ctx.closed = true;
-    flowAbort.abort();
-    cancelFlowDescendants(flowJobId, root);
-    rejectAbort(err);
-  };
-  const onSignalAbort = () =>
-    triggerAbort(Object.assign(new Error('Execution canceled.'), { reason: 'canceled' }));
-  if (signal.aborted) onSignalAbort();
-  else signal.addEventListener('abort', onSignalAbort, { once: true });
-
-  const budgetMs = durationToMs(spec.timeout);
-  const timer = setTimeout(() => {
-    triggerAbort(
-      Object.assign(new Error(`Flow timed out after ${spec.timeout}.`), { reason: 'hard_timeout' })
-    );
-  }, budgetMs);
-  timer.unref();
-
   try {
-    if (ctx.closed) {
-      throw Object.assign(new Error('Execution canceled.'), { reason: 'canceled' });
-    }
+    check();
+    const abortPromise = new Promise((_, reject) => {
+      signal.addEventListener(
+        'abort',
+        () => {
+          ctx.closed = true;
+          trace.close();
+          reject(signal.reason);
+        },
+        { once: true }
+      );
+    });
     publishFlowStage(ctx, { phase: `flow:${spec.flow_name}`, status: 'running' });
     const execPromise = runWithFlowContext(ctx, async () => {
       const runner = await loadFlowRunner(spec.flow_file);
-      return await runner({ prompt: spec.prompt, cwd: spec.cwd, root, flowId: flowJobId, trace });
+      check();
+      return runner({ prompt: spec.prompt, cwd: spec.cwd, root, flowId: flowJobId, trace, signal });
     });
-    execPromise.catch(() => {});
     return await Promise.race([execPromise, abortPromise]);
   } finally {
-    clearTimeout(timer);
-    signal.removeEventListener('abort', onSignalAbort);
     ctx.closed = true;
-    flowAbort.abort();
+    trace.close();
+    check();
   }
+}
+
+async function runScriptThread(data) {
+  const controller = new AbortController();
+  parentPort.once('message', () => controller.abort());
+  const guard = createFlowGuard(controller.signal, data.spec.timeout, data.deadlineAt);
+  const trace = createFlowTrace(data.traceOptions);
+  try {
+    const output = await executeFlowInProcess({ ...data, guard, trace });
+    // Session results can have methods and lazy getters. Only send their rendered form.
+    const isBlocked = output?.blocked === true;
+    const text = formatFlowOutput(output);
+    guard.check();
+    parentPort.postMessage({ isBlocked, text, steps: trace.steps });
+  } catch (err) {
+    const error = {
+      message: err?.message || String(err),
+      reason: err?.reason,
+      native: err?.native,
+    };
+    parentPort.postMessage({ error, steps: trace.steps });
+  } finally {
+    guard.dispose();
+  }
+}
+
+if (parentPort && workerData?.cospanFlowRunner) {
+  await runScriptThread(workerData);
+  // Only exit this dedicated thread. The hosting CLI still settles jobs and flushes output.
+  process.exit(0);
 }
 
 export async function cmdFlowWorker(flowJobId) {
   let trace = null;
   let jobsDir = null;
-  const rosterFiles = new Set();
+  let guard;
+  let settlement;
+  const settle = (root) => {
+    cleanupFlowRosterFiles(jobsDir, flowJobId);
+    settlement ??= settleFlowDescendants(flowJobId, root, DEFAULT_CANCEL_GRACE_MS);
+    return settlement;
+  };
   await runWorkerLifecycle(flowJobId, {
-    onAbort: ({ root }) => cancelFlowDescendants(flowJobId, root),
     async run({ job, spec, root, signal }) {
+      guard = createFlowGuard(signal, spec.timeout);
       jobsDir = path.dirname(job.spec_file);
       const savedTraceFile = traceFilePath(flowJobId, root);
-      trace = createFlowTrace({
+      const traceOptions = {
         flowId: flowJobId,
         flowName: spec.flow_name,
         startedAt: job.started_at || new Date().toISOString(),
         traceFile: savedTraceFile,
         root,
-      });
-      const output = await executeFlowInProcess({
-        flowJobId,
-        job,
-        spec,
-        root,
-        signal,
-        trace,
-        rosterFiles,
-      });
-      cleanupFlowRosterFiles(rosterFiles, jobsDir, flowJobId);
-      const settled = await settleFlowDescendants(flowJobId, root, DEFAULT_CANCEL_GRACE_MS);
+      };
+      trace = createFlowTrace(traceOptions);
+      const result = await runFlowThread(
+        new URL(import.meta.url),
+        {
+          cospanFlowRunner: true,
+          flowJobId,
+          job,
+          spec,
+          root,
+          traceOptions,
+          deadlineAt: guard.deadlineAt,
+        },
+        guard.signal
+      );
+      trace.steps.push(...result.steps);
+      guard.check();
+      if (result.error) throw Object.assign(new Error(result.error.message), result.error);
+      const settled = await settle(root);
+      guard.check();
       if (!settled.ok) {
-        const detail = formatIncompleteTeardown(settled);
-        throw Object.assign(
-          new Error(`Flow finished with incomplete descendant teardown (${detail}).`),
-          {
-            reason: 'incomplete_teardown',
-          }
-        );
-      }
-      if (signal.aborted) {
-        throw Object.assign(new Error('Execution canceled.'), { reason: 'canceled' });
+        throw new Error('Flow finished with incomplete descendant teardown.');
       }
       saveFlowTrace(trace, root);
       const footer = trace.toFooter();
-      const isBlocked = Boolean(output && typeof output === 'object' && output.blocked === true);
-      const body = formatFlowOutput(output) + (footer ? `\n${footer}\n` : '');
+      const { isBlocked, text } = result;
+      const body = text + (footer ? `\n${footer}\n` : '');
       const finishMeta = isBlocked
         ? { status: 'attention', reason: 'blocked', warnings: true }
         : { status: 'done', warnings: false };
-      finishJob(flowJobId, body, finishMeta, root);
+      finishJob(
+        flowJobId,
+        body,
+        (current) => {
+          guard.check();
+          if (current.cancel_requested_at) {
+            throw Object.assign(new Error('Execution canceled.'), { reason: 'canceled' });
+          }
+          return finishMeta;
+        },
+        root
+      );
       if (!isBlocked && job.progress_file) {
         try {
           fs.unlinkSync(job.progress_file);
@@ -265,18 +320,24 @@ export async function cmdFlowWorker(flowJobId) {
       }
     },
     async onError({ error, root }) {
-      cleanupFlowRosterFiles(rosterFiles, jobsDir, flowJobId);
-      const settled = await settleFlowDescendants(flowJobId, root, DEFAULT_CANCEL_GRACE_MS);
+      guard?.dispose();
+      guard = null;
+      const settled = await settle(root);
       if (!settled.ok && error && typeof error === 'object') {
         const extra = formatIncompleteTeardown(settled);
-        error.reason = 'incomplete_teardown';
-        error.message = `${error.message || 'Flow execution failed.'} (${extra})`;
+        if (error.reason !== 'hard_timeout') error.reason = 'incomplete_teardown';
+        const message = error.message || 'Flow execution failed.';
+        error.message = `${message} (incomplete teardown: ${extra})`;
       }
       try {
+        if (trace && !trace.steps.length && fs.existsSync(trace.traceFile)) {
+          const saved = JSON.parse(fs.readFileSync(trace.traceFile, 'utf8'));
+          trace.steps.push(...saved.steps);
+        }
         if (trace) saveFlowTrace(trace, root);
       } catch {}
     },
-    onFinally: () => cleanupFlowRosterFiles(rosterFiles, jobsDir, flowJobId),
+    onFinally: () => guard?.dispose(),
   });
 }
 
@@ -367,7 +428,35 @@ function loadValidatedRosterWorker(workerName, cwd, currentRoot) {
   return { roster, worker };
 }
 
+function configuredPermissions(target, workspaceRoot, explicitConfigPath) {
+  const { config } = loadEffectiveConfig({ workspaceRoot, explicitConfigPath });
+  return resolveEffectivePermissions(config, target);
+}
+
+function resolveSpawnAccess(opts, roster, worker, workspaceRoot) {
+  // Resolve the parent before a child --config can shadow COSPAN_CONFIG or workspace defaults.
+  const parentRoot = roster.repo_root || workspaceRoot;
+  const parentConfig = roster.explicit_config_path || null;
+  const inherited =
+    roster.permissions || configuredPermissions(worker.target, parentRoot, parentConfig);
+  const explicitConfigPath = parentConfig || (opts.config ? path.resolve(opts.config) : null);
+  const child =
+    explicitConfigPath !== parentConfig || workspaceRoot !== parentRoot
+      ? configuredPermissions(worker.target, workspaceRoot, explicitConfigPath)
+      : inherited;
+  const restricted = inherited === 'restricted' || child === 'restricted';
+  if (opts.unrestricted && restricted) {
+    die('cannot use `--unrestricted` with restricted flow permissions');
+  }
+  return {
+    readonly: Boolean(worker.readonly || opts.readonly),
+    permissions: restricted || opts.restricted ? 'restricted' : 'unrestricted',
+    explicitConfigPath,
+  };
+}
+
 function cmdFlowSpawn(opts, workerName) {
+  validatePermissionsFlags(opts);
   if (!workerName) die('`cospan flow spawn` requires `<worker-name>`');
   const cwd = process.cwd();
   const currentRoot = repoRoot(cwd);
@@ -383,13 +472,10 @@ function cmdFlowSpawn(opts, workerName) {
   const roleDesc = worker.description ? ` — ${worker.description}` : '';
   parts.push(`[Assigned Worker: ${worker.name}${roleDesc}]`, task);
 
-  const fallbackConfig = opts.config ? path.resolve(cwd, opts.config) : null;
   const record = launchDetachedJob({
     target: worker.target,
     prompt: parts.join('\n\n'),
-    readonly: Boolean(worker.readonly),
-    permissions: roster.permissions || null,
-    explicitConfigPath: roster.explicit_config_path || fallbackConfig,
+    ...resolveSpawnAccess(opts, roster, worker, currentRoot),
     model: worker.model || undefined,
     effort: worker.effort || undefined,
     timeout,

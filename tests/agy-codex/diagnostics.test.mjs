@@ -122,6 +122,157 @@ test('escaped multiline quotes cannot hide later top-level values or fake an age
   assert.equal(report.deprecatedDisableResponseStorage, false);
 });
 
+function writeSubagentModels(codexHome, model, subagent, { top = '', agents = '' } = {}) {
+  write(
+    path.join(codexHome, 'config.toml'),
+    `model = "${model}"\n${top}\n[agents]\ndefault_subagent_model = "${subagent}"\n${agents}\n`
+  );
+}
+
+function writeModelCache(codexHome, entries) {
+  write(
+    path.join(codexHome, 'models_cache.json'),
+    JSON.stringify({
+      models: entries.map((entry) => (typeof entry === 'string' ? { slug: entry } : entry)),
+    })
+  );
+}
+
+test('subagent model drift lists cached alternatives when the newer tier is missing', (t) => {
+  const codexHome = tempDir(t);
+  writeSubagentModels(codexHome, 'gpt-6.3-astra', 'gpt-6.2-sol');
+  writeModelCache(codexHome, [
+    'gpt-6.3-astra',
+    'gpt-6.3-terra',
+    'gpt-6.2-sol',
+    'corp/gpt-6.3-sol',
+    { slug: 'gpt-6.3-sol', visibility: 'hide' },
+  ]);
+  const { subagentModelDrift: drift, warnings } = inspectCodexConfigToml({ codexHome });
+  assert.equal(drift.code, 'subagent-model-version-drift');
+  assert.equal(drift.model, 'gpt-6.3-astra');
+  assert.equal(drift.default_subagent_model, 'gpt-6.2-sol');
+  assert.equal(drift.same_tier_target, 'gpt-6.3-sol');
+  assert.equal(drift.same_tier_available, false);
+  assert.deepEqual(drift.available_models, ['gpt-6.3-astra', 'gpt-6.3-terra']);
+  assert.deepEqual(warnings, [drift.message]);
+  assert.match(drift.message, /gpt-6\.3-sol is not yet available in models_cache\.json/u);
+  assert.match(drift.message, /gpt-6\.3-astra, gpt-6\.3-terra\) at low or medium effort/u);
+  assert.match(drift.message, /keep gpt-6\.2-sol until gpt-6\.3-sol is available/u);
+});
+
+test('subagent model drift recommends a cached same-tier upgrade', (t) => {
+  const codexHome = tempDir(t);
+  writeSubagentModels(codexHome, 'gpt-6.3-astra', 'gpt-6.2-sol');
+  writeModelCache(codexHome, ['gpt-6.3-astra', 'gpt-6.3-sol', 'gpt-6.2-sol']);
+  const {
+    subagentModelDrift: drift,
+    modelAdvisories,
+    warnings,
+  } = inspectCodexConfigToml({ codexHome });
+  assert.equal(drift.same_tier_target, 'gpt-6.3-sol');
+  assert.equal(drift.same_tier_available, true);
+  assert.deepEqual(warnings, [drift.message]);
+  assert.match(drift.message, /Set \[agents\]\.default_subagent_model to "gpt-6\.3-sol"/u);
+  assert.equal(modelAdvisories.length, 1);
+  assert.equal(modelAdvisories[0].code, 'codex-model-newer-version');
+  assert.equal(modelAdvisories[0].message, drift.message);
+});
+
+test('model advisories identify newer active same-tier models without subagent drift', (t) => {
+  const codexHome = tempDir(t);
+  writeSubagentModels(codexHome, 'gpt-6.4-astra', 'gpt-6.4-sol');
+  writeModelCache(codexHome, [
+    'gpt-6.4.1-astra',
+    'gpt-7-sol',
+    { slug: 'gpt-9-astra', supported_in_api: false },
+    { slug: 'gpt-10-astra', visibility: 'hide' },
+    { slug: 'gpt-11-sol', upgrade: { model: 'gpt-7-sol' } },
+  ]);
+
+  const cache = inspectCodexModelsCache({ codexHome });
+  assert.equal(cache.mappings.astra.slug, 'gpt-6.4.1-astra');
+  assert.equal(cache.mappings.sol.slug, 'gpt-7-sol');
+  const report = inspectCodexConfigToml({ codexHome, modelsCache: cache });
+  assert.equal(report.subagentModelDrift, undefined);
+  assert.deepEqual(
+    report.modelAdvisories.map(({ code, field, target }) => [code, field, target]),
+    [
+      ['codex-model-newer-version', 'model', 'gpt-6.4.1-astra'],
+      ['codex-model-newer-version', '[agents].default_subagent_model', 'gpt-7-sol'],
+    ]
+  );
+  assert.deepEqual(
+    report.warnings,
+    report.modelAdvisories.map(({ message }) => message)
+  );
+});
+
+test('official retirement advice takes precedence over newer model advice for each field', (t) => {
+  const codexHome = tempDir(t);
+  const retirement = '2027-01-31T00:00:00Z';
+  writeSubagentModels(codexHome, 'gpt-7-astra', 'gpt-6.4-sol');
+  writeModelCache(codexHome, [
+    { slug: 'gpt-7-astra', upgrade: { model: 'gpt-7.1-astra', retirement_at: retirement } },
+    { slug: 'gpt-6.4-sol', upgrade: { model: 'gpt-6.5-sol' } },
+    'gpt-7.1-astra',
+    'gpt-7-sol',
+    'gpt-6.5-sol',
+    'gpt-8-astra',
+  ]);
+
+  const report = inspectCodexConfigToml({ codexHome });
+  assert.deepEqual(
+    report.modelAdvisories.map(({ code, field, target }) => [code, field, target]),
+    [
+      ['codex-model-retirement', 'model', 'gpt-7.1-astra'],
+      ['codex-model-retirement', '[agents].default_subagent_model', 'gpt-6.5-sol'],
+    ]
+  );
+  assert.equal(report.modelAdvisories[0].retirement_at, retirement);
+  assert.ok(report.warnings[0].includes(retirement));
+  assert.match(report.warnings[1], /version drift.*is retiring.*"gpt-6\.5-sol"/u);
+  assert.equal(report.subagentModelDrift.same_tier_target, 'gpt-7-sol');
+  assert.deepEqual(
+    report.warnings,
+    report.modelAdvisories.map(({ message }) => message)
+  );
+});
+
+test('subagent model drift distinguishes an unavailable cache from an absent model', (t) => {
+  const codexHome = tempDir(t);
+  writeSubagentModels(codexHome, 'gpt-6.10-astra', 'gpt-6.9-sol');
+  const { subagentModelDrift: drift } = inspectCodexConfigToml({ codexHome });
+  assert.equal(drift.same_tier_target, 'gpt-6.10-sol');
+  assert.equal(drift.same_tier_available, null);
+  assert.match(drift.message, /Could not verify.*models_cache\.json is unavailable/u);
+});
+
+test('subagent drift skips equal or newer generations, custom slugs and disabled agents', (t) => {
+  const codexHome = tempDir(t);
+  const cases = [
+    ['gpt-6.3-astra', 'gpt-6.3-astra'],
+    ['gpt-6.2-astra', 'gpt-6.2-sol'],
+    ['gpt-6-astra', 'gpt-6.0-sol'],
+    ['gpt-6.2-astra', 'gpt-6.3-sol'],
+    ['corp-astra', 'gpt-6.2-sol'],
+    ['gpt-6.3-astra', 'corp-sol'],
+    ['openai/gpt-6.3-astra', 'gpt-6.2-sol'],
+    ['gpt-6.3-astra', 'corp/gpt-6.2-sol'],
+    ['gpt-6.3-astra', 'gpt-6.2-sol', { top: 'model_provider = "corp"' }],
+    ['gpt-6.3-astra', 'gpt-6.2-sol', { agents: 'enabled = false # disabled' }],
+  ];
+  for (const [model, subagent, options] of cases) {
+    writeSubagentModels(codexHome, model, subagent, options);
+    const report = inspectCodexConfigToml({ codexHome });
+    assert.equal(report.subagentModelDrift, undefined, `${model} vs ${subagent}`);
+    assert.equal(
+      report.warnings.some((warning) => warning.includes('version drift')),
+      false
+    );
+  }
+});
+
 test('Antigravity conflict detection leaves router files untouched', (t) => {
   const homeDir = tempDir(t);
   const gemini = path.join(homeDir, '.gemini', 'config');
@@ -145,4 +296,59 @@ test('Antigravity conflict detection leaves router files untouched', (t) => {
     ]
   );
   for (const [file, original] of fixtures) assert.equal(fs.readFileSync(file, 'utf8'), original);
+});
+
+test('doctor and routing agree on terminal upgrade targets and reject cyclic advice', (t) => {
+  const codexHome = tempDir(t);
+  writeSubagentModels(codexHome, 'gpt-7-luna', 'gpt-7-sol');
+  writeModelCache(codexHome, [
+    { slug: 'gpt-7-luna', upgrade: 'gpt-8-moon' },
+    { slug: 'gpt-8-moon', upgrade: { model: 'gpt-9-moon' } },
+    'gpt-9-moon',
+    { slug: 'gpt-7-sol', upgrade: { model: 'gpt-8-sol' } },
+    { slug: 'gpt-8-sol', upgrade: 'gpt-7-sol' },
+    { slug: 'gpt-99-luna', upgrade: { unknown: 'not-a-destination' } },
+  ]);
+  const modelsCache = inspectCodexModelsCache({ codexHome });
+  assert.equal(modelsCache.mappings.luna.slug, 'gpt-9-moon');
+  const report = inspectCodexConfigToml({ modelsCache });
+  const [main, subagent] = report.modelAdvisories;
+  assert.equal(main.target, 'gpt-9-moon');
+  assert.match(main.message, /Set model to "gpt-9-moon"/u);
+  assert.equal(subagent.target, null);
+  assert.match(subagent.message, /no active destination/u);
+  assert.doesNotMatch(subagent.message, /Set \[agents\]/u);
+  assert.equal(report.warnings.length, 2);
+});
+
+test('doctor limits same-tier and subagent advice to models eligible for current auth', (t) => {
+  const codexHome = tempDir(t);
+  writeSubagentModels(codexHome, 'gpt-7-astra', 'gpt-6-sol');
+  writeModelCache(codexHome, [
+    'gpt-7-astra',
+    'gpt-6-sol',
+    { slug: 'gpt-7-sol', visibility: 'list', supported_in_api: false },
+    { slug: 'gpt-8-astra', visibility: 'list', supported_in_api: false },
+    { slug: 'gpt-9-astra', visibility: 'none' },
+  ]);
+  const auth = path.join(codexHome, 'auth.json');
+  write(auth, JSON.stringify({ auth_mode: 'apikey' }));
+  const api = inspectCodexConfigToml({ codexHome });
+  assert.equal(api.modelAdvisories, undefined);
+  assert.equal(api.subagentModelDrift.same_tier_available, false);
+  write(auth, JSON.stringify({ tokens: { access_token: 'test-subscription' } }));
+  const subscription = inspectCodexConfigToml({ codexHome });
+  assert.equal(subscription.subagentModelDrift.same_tier_available, true);
+  assert.deepEqual(
+    subscription.modelAdvisories.map((item) => item.target),
+    ['gpt-8-astra', 'gpt-7-sol']
+  );
+  assert.ok(!JSON.stringify(subscription).includes('test-subscription'));
+  const env = { CODEX_HOME: codexHome, CODEX_API_KEY: 'test-override' };
+  const modelsCache = inspectCodexModelsCache({ env });
+  const override = inspectCodexConfigToml({ modelsCache });
+  assert.equal(override.modelAdvisories, undefined);
+  assert.equal(override.subagentModelDrift.same_tier_available, false);
+  assert.equal(modelsCache.mappings.sol.slug, 'gpt-6-sol');
+  assert.doesNotMatch(JSON.stringify([modelsCache, override]), /test-override/u);
 });

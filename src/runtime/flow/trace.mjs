@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { die } from '../jobs/contract.mjs';
+import { readTerminalMetadata } from '../jobs/diagnostics.mjs';
 import { collectTransitiveDescendants } from '../jobs/tree.mjs';
 import {
   liveJobStatus,
@@ -28,6 +29,22 @@ export function createStageGroupId(stage) {
   return `${stage}#${nextStageGroupSeq}`;
 }
 
+function stepFromJob(job, status, direct, parent) {
+  const role = job.flow_role || job.target || 'worker';
+  return normalizeStep({
+    stage: direct ? job.flow_stage || 'agent' : `${job.flow_stage || 'orchestrate'}:${role}`,
+    groupId: parent?.groupId,
+    role,
+    target: job.target,
+    model: job.model,
+    effort: job.effort,
+    jobId: job.id,
+    status,
+    startedAt: job.started_at,
+    finishedAt: job.finished_at,
+  });
+}
+
 export function mergeSpawnedFlowJobs(flowId, steps, root) {
   if (!flowId || !root) return steps;
   let descendants;
@@ -36,34 +53,40 @@ export function mergeSpawnedFlowJobs(flowId, steps, root) {
   } catch {
     return steps;
   }
-  const recordedIds = new Set(steps.map((s) => s.jobId).filter(Boolean));
-  const groupByJobId = new Map(
-    steps.filter((s) => s.jobId && s.groupId).map((s) => [s.jobId, s.groupId])
-  );
+  const recorded = new Map(steps.filter((s) => s.jobId).map((s) => [s.jobId, s]));
+  const updates = new Map();
   const spawned = [];
-  for (const { job } of descendants) {
-    if (job.flow_id !== flowId || !job.parent_job_id || job.parent_job_id === flowId) continue;
-    if (recordedIds.has(job.id)) continue;
-    const status = liveJobStatus(job);
-    const stageBase = job.flow_stage || 'orchestrate';
-    const role = job.flow_role || job.target || 'worker';
-    spawned.push(
-      normalizeStep({
-        stage: `${stageBase}:${role}`,
-        groupId: groupByJobId.get(job.parent_job_id) || null,
-        role,
-        target: job.target,
-        model: job.model || null,
-        effort: job.effort || null,
-        jobId: job.id,
-        status,
-        startedAt: job.started_at || null,
-        finishedAt: job.finished_at || null,
-      })
-    );
+  for (const { job: entry } of descendants) {
+    if (entry.flow_id !== flowId) continue;
+    const prior = recorded.get(entry.id);
+    if (prior && prior.status !== 'running') continue;
+    const status = liveJobStatus(entry);
+    const job =
+      entry.status === 'running' && status !== 'running'
+        ? { ...entry, ...readTerminalMetadata(entry) }
+        : entry;
+    if (prior) {
+      if (status !== 'running') {
+        updates.set(
+          job.id,
+          normalizeStep({
+            ...prior,
+            status,
+            finishedAt: job.finished_at,
+            durationMs: undefined,
+          })
+        );
+      }
+      continue;
+    }
+    const direct = !job.parent_job_id || job.parent_job_id === flowId;
+    // Successful schema repairs already have a single logical turn in the trace.
+    if (direct && status === 'done') continue;
+    spawned.push(stepFromJob(job, status, direct, recorded.get(job.parent_job_id)));
   }
-  if (!spawned.length) return steps;
-  const combined = [...steps, ...spawned].map((step, idx) => ({ step, idx }));
+  const reconciled = updates.size ? steps.map((s) => updates.get(s.jobId) || s) : steps;
+  if (!spawned.length) return reconciled;
+  const combined = [...reconciled, ...spawned].map((step, idx) => ({ step, idx }));
   combined.sort((a, b) => {
     const am = parseIsoMs(a.step.startedAt);
     const bm = parseIsoMs(b.step.startedAt);
@@ -81,6 +104,7 @@ export function createFlowTrace({
   root = null,
 }) {
   const steps = [];
+  let closed = false;
   let finishedAt = null;
   const rawPayload = () => ({
     version: 1,
@@ -93,7 +117,9 @@ export function createFlowTrace({
   const flush = () => {
     if (!traceFile) return;
     try {
-      atomicJSON(traceFile, rawPayload());
+      const payload = rawPayload();
+      if (finishedAt) payload.steps = mergeSpawnedFlowJobs(flowId, payload.steps, root);
+      atomicJSON(traceFile, payload);
     } catch {}
   };
   const api = {
@@ -104,9 +130,18 @@ export function createFlowTrace({
     get steps() {
       return steps;
     },
-    record(step) {
-      const normalized = normalizeStep(step);
-      steps.push(normalized);
+    close() {
+      closed = true;
+    },
+    record(step, { updateOnly = false, previousId = step.jobId } = {}) {
+      const prior = previousId && steps.find((s) => s.jobId === previousId);
+      if (closed || updateOnly) {
+        if (!prior || previousId !== step.jobId || !step.status || step.status === 'running')
+          return;
+      }
+      const normalized = normalizeStep({ ...prior, ...step, durationMs: step.durationMs });
+      if (prior) Object.assign(prior, normalized);
+      else steps.push(normalized);
       flush();
       return normalized;
     },
@@ -135,10 +170,9 @@ export function createFlowTrace({
   return api;
 }
 
-export function recordTraceStep(ctx, step) {
-  if (ctx?.closed) return;
+export function recordTraceStep(ctx, step, previousId = step.jobId) {
   if (ctx?.trace && typeof ctx.trace.record === 'function') {
-    ctx.trace.record(step);
+    ctx.trace.record(step, { updateOnly: ctx.closed || ctx.signal?.aborted, previousId });
   }
 }
 

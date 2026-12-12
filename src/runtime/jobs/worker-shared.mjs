@@ -4,7 +4,7 @@ import { spawn } from 'node:child_process';
 import { JOB_EXIT_CODES } from './contract.mjs';
 import { resolveCospanBinPath } from '../targets/package-bin.mjs';
 import { diagnosticPacket, isTimeoutReason, readObservation } from './diagnostics.mjs';
-import { finishJob, loadState, pidAlive, repoRoot, updateJob } from './store.mjs';
+import { finishJob, liveJobStatus, loadState, pidAlive, repoRoot, updateJob } from './store.mjs';
 import { isProcessIdentityAlive, processIdentity } from './process-tree.mjs';
 
 export const DEFAULT_CANCEL_GRACE_MS = process.platform === 'win32' ? 10000 : 3000;
@@ -64,37 +64,59 @@ function classifyFailedStatus(job, reason) {
   return 'error';
 }
 
+function cancelRequested(job) {
+  return job.cancel_requested_at || (job.spec_file && fs.existsSync(`${job.spec_file}.cancel`));
+}
+
+export function throwIfWorkerCanceled(signal, job, native) {
+  if (signal.aborted || cancelRequested(job)) {
+    throw Object.assign(new Error('Execution canceled.'), { reason: 'canceled', native });
+  }
+}
+
+function preserveCommittedResult(job) {
+  const committed = liveJobStatus(job);
+  if (!['done', 'attention', 'canceled', 'error'].includes(committed)) return false;
+  process.exitCode = JOB_EXIT_CODES[committed];
+  process.stderr.write(`cospan warning: preserving committed ${committed} result for ${job.id}.\n`);
+  return true;
+}
+
 export function recordWorkerFailure(jobId, error, root) {
   const existing = loadState(root).jobs?.find((j) => j.id === jobId);
   if (!existing) throw error;
+  if (preserveCommittedResult(existing)) return;
   const keepExplicitError = error?.reason === 'incomplete_teardown';
   const reason =
-    !keepExplicitError && existing.cancel_requested_at
-      ? 'canceled'
-      : error.reason || 'target_error';
+    !keepExplicitError && cancelRequested(existing) ? 'canceled' : error.reason || 'target_error';
   const status = keepExplicitError ? 'error' : classifyFailedStatus(existing, reason);
-  const job = finishJob(
-    jobId,
-    (completed) => {
-      const report = {
-        ...diagnosticPacket(completed),
-        result_exists: true,
-        reason: completed.reason,
-        last_snapshot: readObservation(completed),
-      };
-      const heading = completed.status === 'attention' ? 'Job needs attention' : 'Job failed';
-      const detail = completed.reason === 'canceled' ? 'Execution canceled.' : error.message;
-      return `${heading}:\n${detail}\n\n${JSON.stringify(report, null, 2)}\n`;
-    },
-    (current) => ({
-      ...(!keepExplicitError && current.cancel_requested_at
-        ? { status: 'canceled', reason: 'canceled' }
-        : { status, reason }),
-      ...(error.native ? { native: error.native } : {}),
-    }),
-    root
-  );
-  process.exitCode = JOB_EXIT_CODES[job.status] ?? 1;
+  try {
+    const job = finishJob(
+      jobId,
+      (completed) => {
+        const report = {
+          ...diagnosticPacket(completed),
+          result_exists: true,
+          reason: completed.reason,
+          last_snapshot: readObservation(completed),
+        };
+        const heading = completed.status === 'attention' ? 'Job needs attention' : 'Job failed';
+        const detail = completed.reason === 'canceled' ? 'Execution canceled.' : error.message;
+        return `${heading}:\n${detail}\n\n${JSON.stringify(report, null, 2)}\n`;
+      },
+      (current) => ({
+        ...(!keepExplicitError && cancelRequested(current)
+          ? { status: 'canceled', reason: 'canceled' }
+          : { status, reason }),
+        ...(error.native ? { native: error.native } : {}),
+      }),
+      root
+    );
+    process.exitCode = JOB_EXIT_CODES[job.status] ?? 1;
+  } catch (publishError) {
+    // finishJob publishes the marker before indexing. Re-read it even if state.json is stale.
+    if (!preserveCommittedResult(existing)) throw publishError;
+  }
 }
 
 export async function waitForJobRecord(jobId, root, timeoutMs = 10000) {
@@ -177,19 +199,16 @@ export async function runWorkerLifecycle(
     onAbort ? () => onAbort({ job, spec, root }) : null,
     { ownerPid: spec.owner_pid || null, ownerIdentity: spec.owner_identity || null }
   );
-  publishWorkerStartup(jobId, root);
-
   try {
+    publishWorkerStartup(jobId, root);
     cancelGuard.checkCancel();
-    if (cancelGuard.controller.signal.aborted) {
-      throw Object.assign(new Error('Execution canceled.'), { reason: 'canceled' });
-    }
+    throwIfWorkerCanceled(cancelGuard.controller.signal, job);
     await run({ job, spec, root, signal: cancelGuard.controller.signal });
   } catch (error) {
     if (onError) await onError({ error, job, spec, root });
     recordWorkerFailure(jobId, error, root);
   } finally {
-    if (onFinally) await onFinally({ job, spec, root });
     cancelGuard.dispose();
+    if (onFinally) await onFinally({ job, spec, root });
   }
 }

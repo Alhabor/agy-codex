@@ -11,7 +11,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { callTool, TOOLS } from './tools.mjs';
+import { callTool, listTools } from './tools.mjs';
 
 const SELF_DIR = path.dirname(fileURLToPath(import.meta.url));
 
@@ -33,7 +33,7 @@ function resolvePackageVersion() {
     const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8'));
     if (typeof pkg?.version === 'string' && pkg.version.trim()) return pkg.version.trim();
   } catch {}
-  return '0.2.2';
+  return '0.2.3';
 }
 
 const COSPAN_BIN = resolveCospanBin();
@@ -91,8 +91,8 @@ const RPC_METHODS = {
   ping() {
     return {};
   },
-  'tools/list'() {
-    return { tools: TOOLS };
+  async 'tools/list'() {
+    return { tools: await listTools(COSPAN_BIN) };
   },
   'tools/call'(params) {
     const env =

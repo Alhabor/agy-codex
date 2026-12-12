@@ -62,8 +62,12 @@
 想切換設定也可以直接用口語告訴 Antigravity：
 
 - **「幫我把 agy-codex 切換到 eco 省額度模式」** — 推薦 ChatGPT Plus 用戶，省額度且不依賴 `astra`
+- 「Codex 還剩多少額度，什麼時候重設？我有幾張重置卡？」— 執行 `agy-codex quota`
 - **「幫我看看最近 7 天 agy-codex 的呼叫統計」** — 查看 Codex 幫了多少次、額度使用是否合理
+- **「幫我更新一下 agy-codex」** — 執行 `agy-codex upgrade`，保留已儲存的設定
 - **「幫我移除 agy-codex」** — 隨時乾淨移除
+
+自動選擇的 GPT 模型與可用的推理等級會跟著 Codex 的本機 `models_cache.json` 更新，無須手動改設定。手動指定的模型繼續生效。
 
 <details>
 <summary><strong>習慣手動執行終端機指令？展開檢視（macOS / Linux / Windows，可重複執行更新）</strong></summary>
@@ -163,16 +167,21 @@ node "$HOME/.agy-codex/repo/bin/agy-codex.mjs" doctor --check --offline
 
 _(Windows PowerShell 或未將 `~/.local/bin` 加入 `PATH` 時，請以 `node "$HOME/.agy-codex/repo/bin/agy-codex.mjs" <指令>` 取代 `agy-codex`。)_
 
-| 指令                                            | 說明                                                                                                                                                                                                                                                    |
-| ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `agy-codex install [選項]`                      | 安裝精簡外掛、規則、Codex 專屬沙盒與靜默預設、模型映射與 POSIX 連結（`--profile`、`--model-map`、`--with-flow`、`--no-flow`、`--unrestricted`、`--restricted`、`--keep-notify`、`--silent-notify`、`--force`、`--no-bin-link`、`--bin-link`、`--json`） |
-| `agy-codex profile [eco\|balanced\|thorough]`   | 查看或切換模式（同步更新 `rules/AGENTS.md` 與 `defaults.codex.effort`）                                                                                                                                                                                 |
-| `agy-codex doctor [--check] [--ping]`           | 唯讀檢查 Node、`codex` 契約、外掛/規則就緒狀態（失敗回傳非零退出碼）、本機 `models_cache.json`、`config.toml`（含 `model_provider` 與 `OPENAI_API_KEY` 狀態）與衝突路由                                                                                 |
-| `agy-codex stats [--days N] [--workspace 路徑]` | 零 Token 離線統計 `~/.cospan/trajectories/` 保留之 Codex 背景任務（每工作區最多保留 50 筆已結束紀錄）                                                                                                                                                   |
-| `agy-codex upgrade`                             | 在乾淨 Git 目錄拉取更新（`git pull --ff-only`）並保留原選項重裝                                                                                                                                                                                         |
-| `agy-codex uninstall [--purge-config]`          | 安全移除受管外掛與連結，保護上游安裝/共享設定與 `~/.cospan/trajectories/`                                                                                                                                                                               |
+| 指令                                                                 | 說明                                                                                                                                                                                                                                                                                            |
+| -------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `agy-codex install [選項]`                                           | 安裝精簡外掛、規則、Codex 專屬沙盒與靜默預設、模型映射與 POSIX 連結（`--profile`、`--model-map`、`--with-flow`、`--no-flow`、`--unrestricted`、`--restricted`、`--keep-notify`、`--silent-notify`、`--force`、`--no-bin-link`、`--bin-link`、`--json`）                                         |
+| `agy-codex profile [eco\|balanced\|thorough]`                        | 查看或切換模式（同步更新 `rules/AGENTS.md` 與 `defaults.codex.effort`）                                                                                                                                                                                                                         |
+| `agy-codex doctor [--check] [--ping] [--quota] [--offline] [--json]` | 檢查 Node、`codex` 契約、外掛及規則就緒狀態、本機 `models_cache.json`、`config.toml`（含 `model_provider` 與 `OPENAI_API_KEY` 狀態）與衝突路由。顯示外掛更新狀態。`--check` 檢查失敗時回傳非零退出碼。`--offline` 略過網路檢查與探測。 加上 `--quota` 可查看額度摘要，不影響 `--check` 的結果。 |
+| `agy-codex quota [--offline] [--json]`                               | 唯讀查詢剩餘額度、重設時間和重置卡，不消耗模型 Token。即時查詢失敗或指定 `--offline` 時，讀取最近可用的工作階段快照。只有即時查詢能顯示重置卡。                                                                                                                                                 |
+| `agy-codex stats [--days N] [--workspace 路徑]`                      | 零 Token 離線統計 `~/.cospan/trajectories/` 保留之 Codex 背景任務（每工作區最多保留 50 筆已結束紀錄）                                                                                                                                                                                           |
+| `agy-codex upgrade`                                                  | 說「幫我更新一下 agy-codex」，即可在乾淨的 Git 目錄執行 `git pull --ff-only`，並沿用已儲存的模式與設定重新安裝。                                                                                                                                                                                |
+| `agy-codex uninstall [--purge-config]`                               | 安全移除受管外掛與連結，保護上游安裝/共享設定與 `~/.cospan/trajectories/`                                                                                                                                                                                                                       |
 
 底層調度指令（`send`、`ask`、`wait`、`continue`、`observe`、`result`、`cancel`、`restart`、`status`、`config`、`flow`）於 `cospan` 與 `agy-codex` 皆可使用；需要可編程工作流可於安裝時加 `--with-flow`。
+
+`agy-codex stats --days 7 --include-codex-sessions` 會額外掃描 `$CODEX_HOME/sessions`（預設為 `~/.codex/sessions`，可用 `--codex-sessions-dir <路徑>` 指定）。找不到對應 Cospan 執行緒的 `codex exec` 會標示為可能繞過 Cospan，刪除過工作紀錄也可能造成誤判。子代理依獨立執行緒計入其他工作階段。合計時會用工作階段的累計值核對續跑用量，並計入計數器重設前的用量。缺少工作階段紀錄時，連續未下降的續跑計數視為累計值。工作階段依開始時間篩選。加上 `--json` 可在 `codex_sessions` 查看略過的壓縮檔數量及缺少執行緒 ID 的用量。
+
+`doctor` 會提示模型退役、同級新版、子代理版本落後、套件更新及已安裝的外掛版本不符。使用 `--offline` 可略過網路檢查。未固定的預設模型會跟隨 `models_cache.json` 中最新可用的 Sol。將對應或預設值設為 `auto` 即可恢復自動選擇。未標記的舊版全域預設值會自動移轉，若要固定舊值，可執行 `agy-codex install --model-map astra=<slug>`。推理層級隨快取更新，模型支援時可使用 `--model astra --effort persistent`。
 
 ---
 

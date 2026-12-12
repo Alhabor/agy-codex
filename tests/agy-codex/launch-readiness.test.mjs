@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { pathToFileURL } from 'node:url';
+import { cliCommandPrefix, PACKAGE_VERSION } from '../../src/runtime/targets/package-bin.mjs';
 import { renderAgyHostTargetSkill } from '../../src/hosts/install/templates.mjs';
 import {
   buildChildEnv,
@@ -113,6 +114,170 @@ test('doctor --check requires the plugin, rule and Codex skill even with a compa
   checkMissing('Plugin ready no (missing rule, missing cospan-codex skill)');
 });
 
+test('doctor quota is opt-in and never changes the readiness check', (t) => {
+  const f = fixture(t);
+  resultJson(f.cli('install', '--no-bin-link', '--json'));
+  const args = ['doctor', '--check', '--offline'];
+  assert.equal(Object.hasOwn(resultJson(f.cli(...args, '--json')), 'quota'), false);
+  const missing = resultJson(f.cli(...args, '--quota', '--json'));
+  assert.equal(missing.quota.source, 'unavailable');
+  assert.equal(missing.quota.live_error, null);
+  const dir = path.join(f.env.CODEX_HOME, 'sessions');
+  fs.mkdirSync(dir, { recursive: true });
+  const limits = { plan_type: 'plus', primary: { window_minutes: 300, used_percent: 100 } };
+  fs.writeFileSync(
+    path.join(dir, 'rollout-1.jsonl'),
+    JSON.stringify({ type: 'event_msg', payload: { type: 'token_count', rate_limits: limits } })
+  );
+  const report = resultJson(f.cli(...args, '--quota', '--json'));
+  assert.equal(report.quota.source, 'offline_cache');
+  assert.equal(report.quota.advisory.tier, 'exhausted');
+  assert.equal(report.quota.reset_credits, null);
+  const text = f.cli(...args, '--quota');
+  assert.equal(text.status, 0, text.stderr);
+  assert.match(text.stdout, /Codex quota \(offline cache\).*plan: plus/u);
+  assert.match(text.stdout, /Advisory: exhausted/u);
+});
+
+test('doctor distinguishes cached remote updates from a stale installed plugin offline', (t) => {
+  const f = fixture(t);
+  assert.equal(f.cli('install', '--no-bin-link').status, 0);
+  delete f.env.COSPAN_NO_UPDATE_CHECK;
+  f.env.COSPAN_UPDATE_URL = 'https://example.invalid/package.json';
+  const noFetch = encodeURIComponent('globalThis.fetch = () => process.exit(97);');
+  const doctor = (...args) =>
+    f.node(['--import', `data:text/javascript,${noFetch}`, BIN, 'doctor', ...args]);
+
+  const offline = resultJson(doctor('--offline', '--json')).update;
+  assert.equal(offline.reason, 'offline');
+  assert.equal(offline.current_version, PACKAGE_VERSION);
+  assert.equal(offline.update_available, false);
+  assert.equal(offline.installed_version, PACKAGE_VERSION);
+  assert.equal(offline.reinstall_needed, false);
+
+  f.env.CI = '1';
+  assert.equal(resultJson(doctor('--json')).update.skipped, true);
+  const manifestPath = path.join(f.plugin, 'plugin.json');
+  fs.writeFileSync(manifestPath, JSON.stringify({ ...readJson(manifestPath), version: '0.0.1' }));
+  const stale = resultJson(doctor('--offline', '--check', '--json'));
+  assert.equal(stale.plugin.version, '0.0.1');
+  assert.equal(stale.plugin.ready, true);
+  assert.equal(stale.update.update_available, false);
+  assert.equal(stale.update.reinstall_needed, true);
+  assert.equal(stale.update.reinstall_command, `${cliCommandPrefix(BIN)} install`);
+  assert.match(
+    doctor('--offline').stdout,
+    /Installed Antigravity plugin 0\.0\.1 .*Reinstall needed/u
+  );
+  const file = path.join(f.cospanHome, 'update-check.json');
+  const cache = JSON.stringify({
+    url: f.env.COSPAN_UPDATE_URL,
+    checkedAt: '2000-01-01T00:00:00Z',
+    latestVersion: '99.0.0',
+  });
+  fs.writeFileSync(file, cache);
+  const available = resultJson(doctor('--offline', '--json')).update;
+  assert.equal(available.cached, true);
+  assert.equal(available.latest_version, '99.0.0');
+  assert.equal(available.reinstall_needed, true);
+  const expected = fs.existsSync(path.join(ROOT_DIR, '.git'))
+    ? `${cliCommandPrefix(BIN)} upgrade`
+    : 'npm update -g @alhabor/agy-codex';
+  assert.equal(available.upgrade_command, expected);
+  const output = doctor('--offline');
+  assert.equal(output.status, 0, output.stderr);
+  assert.match(output.stdout, /Package update — AVAILABLE .* -> 99\.0\.0 \(cached\)/u);
+  assert.ok(output.stdout.includes(expected));
+  assert.match(output.stdout, /reinstall with your saved settings/u);
+  assert.equal(fs.readFileSync(file, 'utf8'), cache);
+});
+
+test(
+  'doctor recommends a bare Git upgrade only when the checkout shim is on PATH',
+  {
+    skip: windows || !fs.existsSync(path.join(ROOT_DIR, '.git')),
+  },
+  (t) => {
+    const f = fixture(t);
+    const binDir = f.env.AGY_CODEX_BIN_DIR;
+    f.env.PATH = binDir + path.delimiter + f.env.PATH;
+    const install = resultJson(f.cli('install', '--bin-link', '--json'));
+    assert.ok(install.shims.links.includes(path.join(binDir, 'agy-codex')));
+    const update = () => resultJson(f.cli('doctor', '--offline', '--json')).update;
+    seedRemoteUpdate(f);
+    assert.equal(update().upgrade_method, 'git');
+    assert.equal(update().upgrade_command, 'agy-codex upgrade');
+
+    const shadow = path.join(f.dir, 'shadow');
+    fs.mkdirSync(shadow);
+    fs.writeFileSync(path.join(shadow, 'agy-codex'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+    f.env.PATH = shadow + path.delimiter + f.env.PATH;
+    assert.equal(update().upgrade_command, `${cliCommandPrefix(BIN)} upgrade`);
+  }
+);
+
+function seedRemoteUpdate(f) {
+  delete f.env.COSPAN_NO_UPDATE_CHECK;
+  f.env.COSPAN_UPDATE_URL = 'https://example.invalid/package.json';
+  fs.writeFileSync(
+    path.join(f.cospanHome, 'update-check.json'),
+    JSON.stringify({
+      url: f.env.COSPAN_UPDATE_URL,
+      checkedAt: '2000-01-01T00:00:00Z',
+      latestVersion: '99.0.0',
+    })
+  );
+}
+
+test('doctor recommends package manager updates and reinstalling a non-Git install', (t) => {
+  const f = fixture(t);
+  assert.equal(f.cli('install', '--no-bin-link').status, 0);
+  seedRemoteUpdate(f);
+  const packed = path.join(f.dir, 'installed package');
+  fs.mkdirSync(packed);
+  for (const item of ['bin', 'src', 'package.json']) {
+    fs.cpSync(path.join(ROOT_DIR, item), path.join(packed, item), { recursive: true });
+  }
+  const packedBin = path.join(packed, 'bin', 'agy-codex.mjs');
+  const doctor = (...args) => f.node([packedBin, 'doctor', '--offline', ...args]);
+  const { update } = resultJson(doctor('--json'));
+  const installBin = path.join(fs.realpathSync(packed), 'bin', 'agy-codex.mjs');
+  const install = `${cliCommandPrefix(installBin)} install`;
+  assert.equal(update.upgrade_method, 'package-manager');
+  assert.equal(update.upgrade_command, 'npm update -g @alhabor/agy-codex');
+  assert.equal(update.reinstall_command, install);
+  const output = doctor();
+  assert.equal(output.status, 0, output.stderr);
+  assert.match(output.stdout, /Update with your package manager/u);
+  assert.ok(output.stdout.includes(`Then run \`${install}\``));
+});
+
+test('doctor shows subagent model drift in text and JSON without failing --check', (t) => {
+  const f = fixture(t);
+  assert.equal(f.cli('install', '--no-bin-link').status, 0);
+  const codexHome = f.env.CODEX_HOME;
+  fs.mkdirSync(codexHome, { recursive: true });
+  fs.writeFileSync(
+    path.join(codexHome, 'config.toml'),
+    'model = "gpt-6.3-astra"\n[agents]\ndefault_subagent_model = "gpt-6.2-sol"\n'
+  );
+  fs.writeFileSync(
+    path.join(codexHome, 'models_cache.json'),
+    JSON.stringify({ models: [{ slug: 'gpt-6.3-astra' }, { slug: 'gpt-6.2-sol' }] })
+  );
+  const args = ['doctor', '--check', '--offline'];
+  const report = resultJson(f.cli(...args, '--json'));
+  assert.equal(report.plugin.ready, true);
+  assert.equal(report.contractCheck.ok, true);
+  const { subagentModelDrift: drift, warnings } = report.codexConfig;
+  assert.equal(drift.code, 'subagent-model-version-drift');
+  assert.equal(drift.same_tier_available, false);
+  assert.ok(warnings.includes(drift.message));
+  const output = f.cli(...args);
+  assert.equal(output.status, 0, output.stderr);
+  assert.ok(output.stdout.includes(`Warning — ${drift.message}`));
+});
+
 test('doctor reports effective workspace settings from a nested repository directory', (t) => {
   const f = fixture(t);
   assert.equal(f.cli('install', '--no-bin-link', '--model-map', 'sol=corp-model').status, 0);
@@ -136,6 +301,49 @@ test('doctor reports effective workspace settings from a nested repository direc
   assert.equal(report.globalConfig.model, 'corp-model');
   assert.equal(report.effectiveConfig.permissions, 'unrestricted');
   assert.equal(report.effectiveConfig.model, 'workspace-model');
+});
+
+test('install upgrades the old Astra shortcut and keeps a later --model-map override', (t) => {
+  const f = fixture(t);
+  const file = path.join(f.cospanHome, 'config.json');
+  fs.mkdirSync(f.cospanHome, { recursive: true });
+  fs.writeFileSync(file, JSON.stringify({ mappings: { codex: { astra: 'gpt-6.2-astra' } } }));
+  const install = (...args) => resultJson(f.cli('install', '--no-bin-link', '--json', ...args));
+  assert.equal(install().diagnostics.modelsCache.mappings.astra.slug, 'gpt-6.3-astra');
+  fs.mkdirSync(f.env.CODEX_HOME, { recursive: true });
+  fs.writeFileSync(
+    path.join(f.env.CODEX_HOME, 'models_cache.json'),
+    JSON.stringify({ models: [{ slug: 'gpt-6.4-astra' }, { slug: 'gpt-6.3-sol' }] })
+  );
+  install('--model-map', 'astra=corp/deep');
+  assert.equal(install().diagnostics.modelsCache.mappings.astra.slug, 'corp/deep');
+  assert.equal(readJson(file).mappings.codex.astra, 'corp/deep');
+  const automatic = install('--model-map', 'astra=auto,sol=auto');
+  assert.equal(automatic.diagnostics.modelsCache.mappings.astra.slug, 'gpt-6.4-astra');
+  assert.equal(automatic.diagnostics.modelsCache.mappings.sol.slug, 'gpt-6.3-sol');
+  assert.equal(readJson(file).defaults.codex.model, 'auto');
+  const report = resultJson(f.cli('doctor', '--offline', '--json'));
+  assert.equal(report.effectiveConfig.model, 'gpt-6.3-sol');
+});
+
+test('install --model-map pins the former Astra default with and without a new cache', (t) => {
+  const f = fixture(t);
+  const slug = 'gpt-6.2-astra';
+  const pin = () =>
+    resultJson(f.cli('install', '--no-bin-link', '--json', '--model-map', `astra=${slug}`));
+  const reload = () => resultJson(f.cli('config', '--json'));
+  assert.equal(pin().diagnostics.modelsCache.mappings.astra.slug, slug);
+  assert.equal(reload().effective_config.mappings.codex.astra, slug);
+  fs.mkdirSync(f.env.CODEX_HOME, { recursive: true });
+  const models = [{ slug }, { slug: 'gpt-7-astra' }];
+  fs.writeFileSync(path.join(f.env.CODEX_HOME, 'models_cache.json'), JSON.stringify({ models }));
+  assert.equal(reload().effective_config.mappings.codex.astra, slug);
+  assert.equal(pin().diagnostics.modelsCache.mappings.astra.slug, slug);
+  const config = reload();
+  assert.equal(config.overrides['mappings.codex.astra'].pinned, true);
+  assert.deepEqual(config.stale_overrides, []);
+  resultJson(f.cli('install', '--no-bin-link', '--json', '--model-map', 'astra=auto'));
+  assert.equal(reload().effective_config.mappings.codex.astra, 'gpt-7-astra');
 });
 
 test('install sets restricted guidance and routes unqualified Codex work to mapped Sol', (t) => {
@@ -174,6 +382,9 @@ test('generated Windows skill has a runnable one-line PowerShell launch example'
     /```powershell\n {2}node 'C:\/Program Files\/AGY''s Tools\/cospan\.mjs' send --to codex --wait --readonly --restricted --prompt "Review this diff"\n {2}```/u
   );
   assert.match(skill, /In PowerShell, write prompt files with `-Encoding utf8`/u);
+  assert.ok(skill.includes("node 'C:/Program Files/AGY''s Tools/cospan.mjs' --help"));
+  assert.ok(skill.includes("node 'C:/Program Files/AGY''s Tools/agy-codex.mjs' quota --json"));
+  assert.doesNotMatch(skill, /`cospan --help`/u);
 });
 
 test('ask reads Chinese prompt files with UTF-16LE and UTF-8 byte order marks', (t) => {
@@ -220,6 +431,25 @@ test('doctor ping fails when Codex completes with an empty reply', (t) => {
   assert.equal(report.ping.error, 'empty response from target');
   assert.equal(report.ping.model, 'gpt-6.2-sol');
   assert.ok(Number.isFinite(report.ping.latency_ms));
+});
+
+test('doctor returns a full JSON report if Sol does not support the ping effort', (t) => {
+  const f = fixture(t);
+  assert.equal(f.cli('install', '--no-bin-link').status, 0);
+  const slug = 'gpt-6.2-sol';
+  fs.mkdirSync(f.env.CODEX_HOME, { recursive: true });
+  fs.writeFileSync(
+    path.join(f.env.CODEX_HOME, 'models_cache.json'),
+    JSON.stringify({ models: [{ slug, supported_reasoning_levels: ['medium', 'high'] }] })
+  );
+  const report = resultJson(f.cli('doctor', '--check', '--ping', '--json'), 1);
+  assert.equal(report.plugin.ready, true);
+  assert.equal(report.contractCheck.ok, true);
+  assert.equal(report.modelsCache.mappings.sol.slug, slug);
+  assert.equal(report.ping.ok, false);
+  assert.equal(report.ping.model, slug);
+  assert.equal(report.ping.effort, 'low');
+  assert.match(report.ping.error, /invalid --effort "low".*expected medium\|high/u);
 });
 
 test('doctor fails when the configured Codex binary cannot launch', (t) => {

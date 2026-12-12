@@ -86,7 +86,7 @@ function assertVerbatimSkillContract(skillText, targetId) {
   assert.match(skillText, /append effort suffixes/i);
   assert.doesNotMatch(
     skillText,
-    /gpt-6\.2-|gpt-6\.1-|gpt-6-|gpt-5\.3-codex-spark|gemini-3\.8-|gemini-4-|claude-opus-5-5|claude-sonnet-5-5|Opus 5\.5|Sonnet 5\.5|deepseek-flash|deepseek-v4-pro|deepseek-chat|deepseek-reasoner|grok-4\./
+    /gpt-6(?:\.[123])?-|gpt-5\.3-codex-spark|gemini-3\.8-|gemini-4-|claude-opus-5-5|claude-sonnet-5-5|Opus 5\.5|Sonnet 5\.5|deepseek-flash|deepseek-v4-pro|deepseek-chat|deepseek-reasoner|grok-4\./
   );
 }
 
@@ -504,6 +504,7 @@ test('stdio MCP server handles initialize, tools/list, cospan_send, and cospan_w
     ...process.env,
     AGY_BIN: FAKE_AGY,
     CODEX_BIN: FAKE_CODEX,
+    CODEX_HOME: repo,
     COSPAN_HOME: `${repo}-cfg`,
     COSPAN_CONFIG_DIR: `${repo}-cfg`,
     COSPAN_CALLER_HOST: '',
@@ -550,21 +551,28 @@ test('stdio MCP server handles initialize, tools/list, cospan_send, and cospan_w
 
     const waitCall = await rpc('tools/call', {
       name: 'cospan_wait',
-      arguments: {
-        cwd: repo,
-        id: sendInfo.job_id,
-        timeout: '10s',
-      },
+      arguments: { cwd: repo, id: sendInfo.job_id, timeout: '10s' },
     });
     assert.equal(waitCall.result.isError, false);
     assert.match(waitCall.result.content[0].text, /exit_code=0 status=done/);
     assert.match(waitCall.result.content[0].text, /Verify MCP delegation path/);
 
+    const model = { slug: 'gpt-7-sol', supported_reasoning_levels: ['superdeep'] };
+    fs.writeFileSync(path.join(repo, 'models_cache.json'), JSON.stringify({ models: [model] }));
+    const refreshed = (await rpc('tools/list', {})).result.tools;
+    for (const name of ['cospan_send', 'cospan_continue', 'cospan_ask']) {
+      const { effort } = refreshed.find((tool) => tool.name === name).inputSchema.properties;
+      assert.ok(effort.enum.includes('superdeep'));
+      assert.match(effort.description, /codex: .*\|superdeep/u);
+    }
+    const prompt = 'Verify MCP batch wait';
     const sendCall2 = await rpc('tools/call', {
       name: 'cospan_send',
-      arguments: { cwd: repo, to: 'codex', readonly: true, prompt: 'Verify MCP batch wait' },
+      arguments: { cwd: repo, to: 'codex', readonly: true, prompt, effort: 'superdeep' },
     });
     const sendInfo2 = JSON.parse(sendCall2.result.content[0].text);
+    assert.equal(sendInfo2.model, model.slug);
+    assert.equal(sendInfo2.effort, 'superdeep');
     const batchWait = await rpc('tools/call', {
       name: 'cospan_wait',
       arguments: { cwd: repo, ids: [sendInfo.job_id, sendInfo2.job_id], timeout: '10s' },

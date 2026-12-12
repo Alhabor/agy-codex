@@ -130,6 +130,43 @@ function runCospanAsync(args, { cwd, env }) {
   });
 }
 
+test('automatically upgrades the prior Astra mapping while preserving config files', async (t) => {
+  const { base, home, repo } = makeTempEnv();
+  t.after(() => rmTree(base));
+  const env = { ...process.env, COSPAN_HOME: home, COSPAN_NO_UPDATE_CHECK: '1' };
+  delete env.COSPAN_CONFIG;
+  const readConfig = async (...args) => {
+    const result = await runCospanAsync(['config', '--json', ...args], { cwd: repo, env });
+    assert.equal(result.status, 0, result.stderr);
+    return JSON.parse(result.stdout);
+  };
+  const globalFile = path.join(home, 'config.json');
+  const config = { mappings: { codex: { astra: 'gpt-6.2-astra' } } };
+  fs.writeFileSync(globalFile, JSON.stringify(config));
+
+  const migrated = await readConfig();
+  assert.equal(migrated.effective_config.mappings.codex.astra, 'gpt-6.3-astra');
+  assert.deepEqual(migrated.stale_overrides, [
+    {
+      key: 'mappings.codex.astra',
+      current_value: 'gpt-6.2-astra',
+      builtin_value: 'gpt-6.3-astra',
+      scope: 'global',
+      source: globalFile,
+      auto_migrated: true,
+    },
+  ]);
+  assert.deepEqual(JSON.parse(fs.readFileSync(globalFile, 'utf8')), config);
+
+  const explicitFile = path.join(repo, 'custom-config.json');
+  for (const astra of ['corporate/astra', 'gpt-6.2-sol', 'gpt-6.2-astra']) {
+    fs.writeFileSync(explicitFile, JSON.stringify({ mappings: { codex: { astra } } }));
+    const explicit = await readConfig('--config', explicitFile);
+    assert.equal(explicit.effective_config.mappings.codex.astra, astra);
+    assert.deepEqual(explicit.stale_overrides, []);
+  }
+});
+
 test('doctor, send, and MCP surface update notices and stale legacy config overrides', async () => {
   const { base, home, repo } = makeTempEnv();
   const { server, url } = await startJsonServer((_req, res) => {
@@ -149,7 +186,8 @@ test('doctor, send, and MCP surface update notices and stale legacy config overr
       'mappings.codex.astra': { value: 'gpt-6-astra', scope: 'global', source: 'x' },
     });
     assert.equal(stale.length, 1);
-    assert.equal(stale[0].builtin_value, 'gpt-6.2-astra');
+    assert.equal(stale[0].builtin_value, 'gpt-6.3-astra');
+    assert.equal(Object.hasOwn(stale[0], 'auto_migrated'), false);
 
     const env = {
       ...process.env,
@@ -167,6 +205,8 @@ test('doctor, send, and MCP surface update notices and stale legacy config overr
 
     const cfgText = await runCospanAsync(['config'], { cwd: repo, env });
     assert.equal(cfgText.status, 0);
+    assert.match(cfgText.stdout, /Migrated legacy model mapping .*mappings\.codex\.astra/u);
+    assert.doesNotMatch(cfgText.stdout, /pins legacy model defaults|Reset global config/u);
     assert.match(cfgText.stdout, /cospan config --init --global --force/);
 
     const send1 = await runCospanAsync(

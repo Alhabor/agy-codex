@@ -29,9 +29,28 @@ test('each profile renders its routing and a round-trippable header', () => {
     assert.equal(PROFILE_DETAILS[profile].routing.length, 4);
     assert.equal((rule.match(/`send --readonly --restricted`/gu) ?? []).length, 4);
     assert.match(rule, /Never invoke raw `codex exec` directly/u);
+    assert.match(rule, /shell scripts, helper wrappers, heredocs, or subprocess calls/u);
+    assert.match(
+      rule,
+      /sandbox settings, startup gate, job tracking, and default `agy-codex stats`/u
+    );
+    assert.match(rule, /through `cospan` \(`send`, `ask`, or `flow`\)/u);
+    assert.match(rule, /`agy-codex quota --json` \(read-only, zero model tokens\)/u);
+    assert.match(rule, /multi-job.*`astra`.*`max`.*`ultra`/u);
+    assert.match(rule, /`tight`.*`sol`.*`low`.*`medium`/u);
+    assert.match(rule, /`exhausted`.*Pause Codex dispatch.*reset time.*reset credits/u);
+    assert.match(rule, /Never automatically consume or redeem a reset credit/u);
+    assert.match(
+      rule,
+      /“Update agy-codex”.*“帮我更新一下 agy-codex”, first run `agy-codex doctor`/u
+    );
+    assert.match(rule, /`node "<path>\/bin\/agy-codex\.mjs" doctor` using the absolute CLI path/u);
+    assert.match(rule, /Git checkouts use `agy-codex upgrade` or `node .* upgrade`/u);
+    assert.match(rule, /For npm installs, use the package manager update and reinstall commands/u);
+    assert.match(rule, /`models_cache\.json`.*new reasoning levels without manual config edits/u);
     assert.match(rule, /WaitMsBeforeAsync: 500/u);
     assert.match(rule, /NotificationTimeoutSeconds: 300/u);
-    assert.doesNotMatch(rule, /gpt-6\.2-astra|local config defaults to max/iu);
+    assert.doesNotMatch(rule, /gpt-\d|local config defaults to max/iu);
   }
 });
 
@@ -56,6 +75,7 @@ test('sandbox guidance follows the selected permission mode', () => {
 test('installed recipes call the quoted script on POSIX and Windows', () => {
   const posix = renderCollaborationRule({ cospanBin: '/opt/AGY Tools/cospan.mjs' });
   const prefix = 'node "/opt/AGY Tools/cospan.mjs"';
+  assert.ok(posix.includes('node "/opt/AGY Tools/agy-codex.mjs" quota --json'));
   for (const recipe of [
     'send --to codex ...',
     'continue --id <job-id> ...',
@@ -73,6 +93,7 @@ test('installed recipes call the quoted script on POSIX and Windows', () => {
     cospanBin: String.raw`C:\Program Files\AGY\cospan.mjs`,
   });
   const winPrefix = 'node "C:/Program Files/AGY/cospan.mjs"';
+  assert.ok(windows.includes('node "C:/Program Files/AGY/agy-codex.mjs" quota --json'));
   assert.ok(windows.includes(`\`${winPrefix} send --to codex --wait ...\``));
   assert.ok(windows.includes(`\`${winPrefix} continue --id <job-id> --wait ...\``));
   assert.doesNotMatch(windows, /`cospan (?:send|wait|continue) /u);

@@ -1,12 +1,11 @@
-import { BUILTIN_CONFIG, loadEffectiveConfig, TARGET_EFFORTS } from '../targets/config.mjs';
+import {
+  configCodexHome,
+  getTargetEffortValues,
+  loadEffectiveConfig,
+  resolveTargetRouting,
+} from '../targets/config.mjs';
+import { checkCodexModelEffort, readCodexModelsCache } from '../targets/codex-models-cache.mjs';
 import { createParser } from '../observation.mjs';
-
-const TARGET_EFFORT_DEFAULTS = Object.fromEntries(
-  Object.entries(TARGET_EFFORTS).map(([id, { values }]) => [
-    id,
-    { validEfforts: new Set(values), expectedLabel: values.join('|') },
-  ])
-);
 
 export function normalizeDriverEffort(
   effort,
@@ -31,15 +30,15 @@ export function resolveDriverModelAndEffort({
   model,
   effort,
   config,
+  codexHome = configCodexHome(config),
   defaultSendModel,
   defaultSendEffort,
   defaultAskEffort,
   transformModel,
   ...effortOptions
 }) {
-  const effective = config || loadEffectiveConfig().config;
-  const defaults = { ...BUILTIN_CONFIG.defaults[targetId], ...effective?.defaults?.[targetId] };
-  const mappings = { ...BUILTIN_CONFIG.mappings[targetId], ...effective?.mappings?.[targetId] };
+  const effective = config || loadEffectiveConfig({ codexHome }).config;
+  const { defaults, mappings } = resolveTargetRouting(targetId, effective, { codexHome });
   const sendModel = defaults.model || defaults.sendModel || defaultSendModel;
   const rawModel = model || (kind === 'ask' && defaults.askModel) || sendModel;
   const mapped = Object.hasOwn(mappings, rawModel) ? mappings[rawModel] : rawModel;
@@ -48,13 +47,18 @@ export function resolveDriverModelAndEffort({
     kind === 'ask'
       ? defaults.askEffort || defaultAskEffort
       : defaults.effort || defaults.sendEffort || defaultSendEffort;
+  const catalog = targetId === 'codex' ? readCodexModelsCache(codexHome) : null;
+  const values = getTargetEffortValues(targetId, codexHome, catalog);
+  const resolvedEffort = normalizeDriverEffort(effort, defaultEffort, {
+    validEfforts: new Set(values),
+    expectedLabel: values.join('|'),
+    targetId,
+    ...effortOptions,
+  });
+  checkCodexModelEffort(catalog, mappedModel, resolvedEffort, effort);
   return {
     model: transformModel ? transformModel(mappedModel, defaults) : mappedModel,
-    effort: normalizeDriverEffort(effort, defaultEffort, {
-      ...TARGET_EFFORT_DEFAULTS[targetId],
-      targetId,
-      ...effortOptions,
-    }),
+    effort: resolvedEffort,
   };
 }
 

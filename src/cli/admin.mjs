@@ -10,6 +10,7 @@ import { COSPAN_BIN_PATH } from '../runtime/targets/package-bin.mjs';
 import { buildSpawnCommand, discoverAllTargets } from '../runtime/targets/registry.mjs';
 import {
   cospanHomeDir,
+  configCodexHome,
   globalConfigFilePath,
   loadEffectiveConfig,
   resolveCodexDisableNotify,
@@ -27,9 +28,14 @@ import {
   formatUpdateStatusLine,
 } from './update-check.mjs';
 
-export function pingTarget(targetId, binary, config, { model, effort, permissions } = {}) {
+export function pingTarget(
+  targetId,
+  binary,
+  config,
+  { model, effort, permissions, codexHome = configCodexHome(config) } = {}
+) {
   const driver = getDriver(targetId);
-  const resolvedCfg = driver.resolveConfig({ kind: 'ask', model, effort, config });
+  const resolvedCfg = driver.resolveConfig({ kind: 'ask', model, effort, config, codexHome });
   const workspace = repoRoot();
   const inv = driver.buildInvocation({
     kind: 'ask',
@@ -47,6 +53,7 @@ export function pingTarget(targetId, binary, config, { model, effort, permission
   return new Promise((resolve) => {
     const child = spawn(spawnCmd.cmd, spawnCmd.args, {
       cwd: inv.cwd || workspace,
+      env: codexHome ? { ...process.env, CODEX_HOME: codexHome } : process.env,
       windowsHide: true,
       windowsVerbatimArguments: Boolean(spawnCmd.windowsVerbatimArguments),
       stdio: [inv.stdinText !== null ? 'pipe' : 'ignore', 'pipe', 'pipe'],
@@ -118,20 +125,14 @@ function printDoctorTargetBlock(id, info, contractReport, pingReport) {
   }
 }
 
-function printStaleOverridesWarning(staleOverrides) {
-  if (!staleOverrides?.length) return;
-  process.stdout.write(
-    '\nWarning: global/repo config pins legacy model defaults that override newer built-ins:\n'
-  );
-  for (const item of staleOverrides) {
+function printModelMigrations(migrations) {
+  for (const item of migrations) {
     process.stdout.write(
-      `  - ${item.key} = ${JSON.stringify(item.current_value)} ` +
-        `(builtin: ${JSON.stringify(item.builtin_value)}; from ${item.source})\n`
+      `\nMigrated legacy model mapping for this run. ${item.key} = ` +
+        `${JSON.stringify(item.current_value)} -> ${JSON.stringify(item.builtin_value)} ` +
+        `(saved value at ${item.source} unchanged)\n`
     );
   }
-  process.stdout.write(
-    '  Reset global config to sparse `{}` with: cospan config --init --global --force\n'
-  );
 }
 
 export async function cmdDoctor(opts) {
@@ -173,7 +174,7 @@ export async function cmdDoctor(opts) {
     printDoctorTargetBlock(id, info, contractCheck?.contracts?.[id], pings[id]);
   }
   process.stdout.write(`\n  update   ${formatUpdateStatusLine(updateInfo)}\n`);
-  printStaleOverridesWarning(staleOverrides);
+  printModelMigrations(staleOverrides);
 }
 
 function resolveInitConfigPath(opts, root) {
@@ -189,7 +190,7 @@ function resolveInitConfigPath(opts, root) {
 function printConfigOverridesSummary(overrides) {
   const entries = Object.entries(overrides || {});
   if (!entries.length) {
-    process.stdout.write('active overrides:  none (all effective values from builtin)\n');
+    process.stdout.write('active overrides:  none\n');
     return;
   }
   process.stdout.write('active overrides:\n');
@@ -236,12 +237,13 @@ export function cmdConfig(opts) {
   }
   process.stdout.write(`cospan home:       ${payload.home_dir}\n`);
   process.stdout.write(`trajectory dir:    ${payload.trajectory_dir}\n`);
-  const loadedLabel = loadedFiles.length ? loadedFiles.join(' -> ') : '(built-in defaults only)';
+  const loadedLabel = loadedFiles.length ? loadedFiles.join(' -> ') : '(no config files)';
   process.stdout.write(`loaded configs:    ${loadedLabel}\n`);
   printConfigOverridesSummary(overrides);
-  printStaleOverridesWarning(staleOverrides);
+  printModelMigrations(staleOverrides);
   process.stdout.write(
-    'init / reset:      cospan config --init [--global | --workspace | --trajectory] --force\n\n'
+    'init / reset:      cospan config --init --global --force (replaces all global settings)\n' +
+      '                   Other scopes: --workspace or --trajectory instead of --global\n\n'
   );
   process.stdout.write(JSON.stringify(config, null, 2) + '\n');
 }
@@ -333,5 +335,5 @@ export function cmdInstall(opts) {
     }
   }
   const { overrides } = loadEffectiveConfig({ workspaceRoot: repoRoot() });
-  printStaleOverridesWarning(detectStaleConfigOverrides(overrides));
+  printModelMigrations(detectStaleConfigOverrides(overrides));
 }

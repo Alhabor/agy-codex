@@ -10,9 +10,9 @@ import {
 import { readFlowGraph } from '../../runtime/flow/board-graph.mjs';
 import { diagnosticPacket, readTail } from '../../runtime/jobs/diagnostics.mjs';
 import {
+  isJobAlive,
   liveJobStatus,
   loadState,
-  pidAlive,
   repoRoot,
   unlinkJobArtifacts,
   updateTrajectoryState,
@@ -355,9 +355,7 @@ async function awaitJobTermination(workspace, targetId, waitMs) {
     const current = (loadState(workspace).jobs || []).find((j) => j.id === targetId);
     const status = current ? liveJobStatus(current) : 'canceled';
     const settled =
-      status !== 'running' &&
-      !pidAlive(current?.pid) &&
-      !hasRunningDescendants(targetId, workspace);
+      status !== 'running' && !isJobAlive(current) && !hasRunningDescendants(targetId, workspace);
     if (settled) {
       const msg =
         status === 'canceled' ? `Canceled job ${targetId}.` : `Job ${targetId} is ${status}.`;
@@ -396,7 +394,7 @@ async function stopRemoteFlowChildren(roots, flowId, waitMs) {
   const activeIds = new Set(
     remote.flatMap((e) =>
       e.jobs
-        .filter((j) => j.flow_id === flowId && j.status === 'running' && pidAlive(j.pid))
+        .filter((j) => j.flow_id === flowId && j.status === 'running' && isJobAlive(j))
         .map((j) => j.id)
     )
   );
@@ -410,9 +408,7 @@ async function stopRemoteFlowChildren(roots, flowId, waitMs) {
   // The next delete must see the same settled workers as the cancel response.
   while (
     remote.some((e) =>
-      trajectoryHeaders(e.trajectory_dir).some(
-        (j) => activeIds.has(j.id) && (j.status === 'running' || pidAlive(j.pid))
-      )
+      trajectoryHeaders(e.trajectory_dir).some((j) => activeIds.has(j.id) && isJobAlive(j))
     )
   ) {
     if (Date.now() >= deadline) return false;
@@ -457,10 +453,6 @@ function matchesDeletionTarget(job, targetId) {
   return Boolean(job) && (job.id === targetId || job.flow_id === targetId);
 }
 
-function isJobActive(job) {
-  return liveJobStatus(job) === 'running' || pidAlive(job?.pid);
-}
-
 function collectDeletionBuckets(roots, targetId, includeFlowRepos) {
   const buckets = [];
   let hasRunning = false;
@@ -468,7 +460,7 @@ function collectDeletionBuckets(roots, targetId, includeFlowRepos) {
   for (const entry of entries) {
     const matched = entry.jobs.filter((j) => matchesDeletionTarget(j, targetId));
     if (!matched.length) continue;
-    if (matched.some(isJobActive)) hasRunning = true;
+    if (matched.some(isJobAlive)) hasRunning = true;
     // Remove the parent last so an interrupted deletion can be retried from the same flow.
     if (matched.some((j) => j.id === targetId)) buckets.push(entry);
     else buckets.unshift(entry);
@@ -496,7 +488,7 @@ export function deleteBoardJob(workspaceInput, jobId, { includeFlowRepos = false
     const res = updateTrajectoryState(entry.trajectory_dir, (state) => {
       const victims = (state.jobs || []).filter((j) => matchesDeletionTarget(j, targetId));
       if (!victims.length) return { running: false, removed: [] };
-      if (victims.some(isJobActive)) return { running: true, removed: [] };
+      if (victims.some(isJobAlive)) return { running: true, removed: [] };
       const victimIds = new Set(victims.map((j) => j.id));
       state.jobs = (state.jobs || []).filter((j) => !victimIds.has(j.id));
       for (const v of victims) {

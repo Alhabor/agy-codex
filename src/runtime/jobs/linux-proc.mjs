@@ -29,7 +29,7 @@ export function parseLinuxProcStat(stat) {
   ) {
     return null;
   }
-  return { pid, parent, group, born: `ticks:${BigInt(starttime)}` };
+  return { pid, parent, group, state: fields[0], born: `ticks:${BigInt(starttime)}` };
 }
 
 function readProcStat(pid, procFs) {

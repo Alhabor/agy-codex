@@ -5,14 +5,19 @@ import {
   durationToMs,
   JOB_EXIT_CODES,
 } from '../runtime/jobs/contract.mjs';
-import { renderJobResponse } from '../runtime/jobs/diagnostics.mjs';
+import {
+  readObservation,
+  readTerminalMetadata,
+  renderJobResponse,
+} from '../runtime/jobs/diagnostics.mjs';
+import { processTable } from '../runtime/jobs/process-tree.mjs';
 import { fileExistsRetry } from '../runtime/jobs/state-lock.mjs';
 import {
   findJob,
+  isJobAlive,
   liveJobStatus,
   loadState,
   lookupJob,
-  pidAlive,
   refreshJobs,
   repoRoot,
   resolveJob,
@@ -21,6 +26,7 @@ import { DEFAULT_CANCEL_GRACE_MS } from '../runtime/jobs/worker-shared.mjs';
 import {
   cancelFlowDescendants,
   cancelJobTree,
+  collectTransitiveDescendants,
   hasRunningDescendants,
   listRunningDescendants,
   terminateVerifiedWorker,
@@ -60,7 +66,7 @@ export async function waitForSingleJob(
 ) {
   let jobRoot = root;
   const findTarget = (lookupId) => {
-    const found = lookupJob(lookupId, jobRoot);
+    const found = lookupJob(lookupId, root, { includeHistorical: !cancelOnSignal });
     if (found) jobRoot = found.root;
     return found?.job || null;
   };
@@ -193,9 +199,12 @@ async function waitForCancelTreeSettlement(id, targetRoot, rootChanged) {
     const current = findJob(id, targetRoot);
     const status = liveJobStatus(current);
     const rootSettled = rootChanged
-      ? status === 'canceled' && !pidAlive(current.pid)
+      ? status === 'canceled' && !isJobAlive(current)
       : status !== 'running';
-    if (rootSettled && !hasRunningDescendants(id, targetRoot)) return { ok: true };
+    if (rootSettled && !hasRunningDescendants(id, targetRoot)) {
+      if (descRes.failed.length) die(`Failed to cancel descendant job(s): ${lastDescError}`);
+      return current;
+    }
     if (rootChanged && status !== 'running' && status !== 'canceled') {
       die(
         `Cancellation requested, but job transitioned to ${status}; ` +
@@ -219,10 +228,21 @@ async function waitForCancelTreeSettlement(id, targetRoot, rootChanged) {
   );
 }
 
+function cleanupUnverified(current, root) {
+  // A worker can commit its marker before indexing state or publishing progress.
+  const jobs = [current, ...collectTransitiveDescendants(current.id, root).map(({ job }) => job)];
+  const unverified = jobs.some((job) => {
+    if (job.native?.cleanup_warning) return true;
+    if (job.result_file && readTerminalMetadata(job).native?.cleanup_warning) return true;
+    return job.progress_file && readObservation(job).cleanup_verified === false;
+  });
+  return unverified || !processTable();
+}
+
 export async function cmdCancel(opts) {
   const id = opts._[0] || opts.id;
   if (!id) die('`cancel` requires a job id (see `cospan status`)');
-  const found = lookupJob(id, repoRoot());
+  const found = lookupJob(id, repoRoot(), { includeHistorical: false });
   if (!found) die(`no job "${id}" in this repository`);
   const targetRoot = found.root;
   const res = cancelJobTree(id, targetRoot);
@@ -233,7 +253,13 @@ export async function cmdCancel(opts) {
     process.stdout.write(`Job ${id} is not running (status: ${res.status}).\n`);
     return;
   }
-  await waitForCancelTreeSettlement(id, targetRoot, res.changed);
+  const current = await waitForCancelTreeSettlement(id, targetRoot, res.changed);
+  if (cleanupUnverified(current, targetRoot)) {
+    process.stderr.write(
+      `cospan warning: cancellation recorded for job ${id}, but descendant cleanup is unverified.\n`
+    );
+    return;
+  }
   const note = res.changed
     ? `Canceled job ${id} (pid ${res.job.pid}).`
     : `Canceled running descendants of job ${id} (job status: ${res.status}).`;

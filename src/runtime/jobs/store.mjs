@@ -3,6 +3,7 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { workspaceTrajectoryDir } from '../targets/config.mjs';
 import { sh } from './envelope.mjs';
+import { isProcessIdentityAlive } from './process-tree.mjs';
 import { registerRepoTrajectory, resolveFamilyTrajectories } from './repo-family.mjs';
 import {
   atomicJSON,
@@ -14,6 +15,8 @@ import {
 import { die, MAX_RETAINED_JOBS } from './contract.mjs';
 
 const TERMINAL_STATUSES = new Set(['done', 'canceled', 'error', 'attention']);
+const BATCH_RETRY_TTL_MS = 60 * 60 * 1000;
+const MAX_BATCH_RETRIES = 16;
 const repoRootCache = new Map();
 
 export function repoRoot(cwd = process.cwd()) {
@@ -72,11 +75,17 @@ export function pidAlive(pid) {
   }
 }
 
-function readFinalStatusMeta(job) {
+export function isJobAlive(job) {
+  return isProcessIdentityAlive(job?.pid, job?.worker_identity);
+}
+
+function readFinalStatusMeta(job, { strict = false } = {}) {
   if (!job?.result_file) return null;
   try {
     return JSON.parse(readTextRetry(job.result_file + '.status.json'));
-  } catch {
+  } catch (error) {
+    // A writer must not mistake an unreadable commit marker for an absent one.
+    if (strict && error.code !== 'ENOENT' && !(error instanceof SyntaxError)) throw error;
     return null;
   }
 }
@@ -85,7 +94,7 @@ export function liveJobStatus(job) {
   if (TERMINAL_STATUSES.has(job.status)) return job.status;
   const final = readFinalStatusMeta(job);
   if (final && TERMINAL_STATUSES.has(final.status)) return final.status;
-  if (pidAlive(job.pid)) return 'running';
+  if (isJobAlive(job)) return 'running';
   return !job.spec_file && fileExistsRetry(job.result_file) ? 'done' : 'crashed';
 }
 
@@ -146,7 +155,7 @@ function terminalCompletedSeq(job) {
   return 0;
 }
 
-function pruneOldJobs(jobs) {
+function pruneOldJobs(jobs, evicted) {
   if (!Array.isArray(jobs)) return [];
   const terminal = [];
   for (let i = 0; i < jobs.length; i++) {
@@ -161,10 +170,89 @@ function pruneOldJobs(jobs) {
   }
   if (terminal.length <= MAX_RETAINED_JOBS) return jobs;
   terminal.sort((a, b) => a.completedMs - b.completedMs || a.seq - b.seq || a.idx - b.idx);
-  const evictable = terminal.slice(0, terminal.length - MAX_RETAINED_JOBS).map((e) => e.job);
-  const evictedIds = new Set(evictable.map((j) => j.id));
-  for (const old of evictable) unlinkJobArtifacts(old);
+  for (const entry of terminal.slice(0, terminal.length - MAX_RETAINED_JOBS)) {
+    evicted.push(entry.job);
+  }
+  const evictedIds = new Set(evicted.map((j) => j.id));
   return jobs.filter((j) => !evictedIds.has(j.id));
+}
+
+// Committed bodies are immutable. A hard link keeps the renderer working after
+// retention unlinks the original, without buffering a whole batch in memory.
+function cacheResult(file, destination) {
+  if (!file || file === destination) return file;
+  try {
+    fs.linkSync(file, destination);
+  } catch (error) {
+    if (error.code === 'EEXIST') return destination;
+    if (error.code === 'ENOENT' || error.code === 'ENOTDIR') {
+      return fileExistsRetry(destination) ? destination : file;
+    }
+    // The waiter and pruner can race on filesystems without hard links.
+    const tmp = `${destination}.tmp-${process.pid}`;
+    fs.writeFileSync(tmp, readTextRetry(file), { mode: 0o600 });
+    replaceFile(tmp, destination);
+  }
+  return destination;
+}
+
+export function snapshotBatchJob(job, status, destination) {
+  const final = readFinalStatusMeta(job);
+  return {
+    ...job,
+    ...(final?.status === status ? terminalMetadata({ ...job, ...final }) : {}),
+    status,
+    result_file: cacheResult(job.result_file, destination),
+  };
+}
+
+export function removeBatchCache(dir) {
+  fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
+}
+
+// A timeout hands the cache to a future CLI invocation. Only these handed-off
+// directories count towards the limit. An active wait has no age limit.
+export function listBatchCaches(trajDir) {
+  const active = [];
+  const retries = [];
+  const cutoff = Date.now() - BATCH_RETRY_TTL_MS;
+  for (const entry of fs.readdirSync(trajDir, { withFileTypes: true })) {
+    const match = /^wait-(\d+)-[\w-]+$/.exec(entry.name);
+    if (!entry.isDirectory() || !match) continue;
+    const dir = path.join(trajDir, entry.name);
+    const alive = pidAlive(Number(match[1]));
+    const retry = fs.statSync(path.join(dir, 'retry'), { throwIfNoEntry: false });
+    if (!retry && alive) active.push(dir);
+    else if (retry?.mtimeMs > cutoff) retries.push({ dir, at: retry.mtimeMs });
+    else removeBatchCache(dir);
+  }
+  retries.sort((a, b) => b.at - a.at);
+  for (const { dir } of retries.splice(MAX_BATCH_RETRIES)) removeBatchCache(dir);
+  return { active, retries: retries.map(({ dir }) => dir) };
+}
+
+// A burst of completions can evict a job between polls. Stage those answers
+// before the new index becomes visible, without deleting any original files.
+function preserveBatchResults(trajDir, evicted) {
+  if (!evicted.length) return;
+  const byId = new Map(evicted.map((job) => [job.id, job]));
+  const { active, retries } = listBatchCaches(trajDir);
+  for (const dir of [...active, ...retries]) {
+    try {
+      const ids = JSON.parse(readTextRetry(path.join(dir, 'ids.json')));
+      if (!Array.isArray(ids)) continue;
+      for (const [index, id] of ids.entries()) {
+        const job = byId.get(id);
+        if (!job) continue;
+        const file = path.join(dir, String(index));
+        const saved = snapshotBatchJob(job, liveJobStatus(job), file);
+        atomicJSON(`${file}.json`, saved);
+      }
+    } catch (error) {
+      // A waiter can time out and remove its directory at any point.
+      if (error.code !== 'ENOENT' && !(error instanceof SyntaxError)) throw error;
+    }
+  }
 }
 
 export function updateTrajectoryState(trajDir, mutator) {
@@ -185,15 +273,21 @@ export function updateTrajectoryState(trajDir, mutator) {
     state.jobs ||= [];
     state.sessions ||= {};
     const result = mutator(state);
-    state.jobs = pruneOldJobs(state.jobs);
+    const evicted = [];
+    state.jobs = pruneOldJobs(state.jobs, evicted);
     const tmp = `${file}.tmp-${process.pid}`;
     fs.writeFileSync(tmp, JSON.stringify(state, null, 2) + '\n');
+    preserveBatchResults(trajDir, evicted);
     replaceFile(tmp, file);
+    for (const old of evicted) unlinkJobArtifacts(old);
     return result;
   });
 }
 
 export function updateState(mutator, root = repoRoot()) {
+  // Descendant cancellation can also reach an indexed worktree through a flow.
+  // Reject a removed checkout before a mutator can write a cancellation marker.
+  if (!fs.existsSync(root)) die(`Workspace no longer exists: ${root}`);
   const result = updateTrajectoryState(workspaceStateDir(root), mutator);
   try {
     registerRepoTrajectory(root);
@@ -225,7 +319,7 @@ export function loadTrajectoryJobs(trajDir, { strict = false } = {}) {
   }
 }
 
-export function lookupJob(id, root = repoRoot()) {
+export function lookupJob(id, root = repoRoot(), { includeHistorical = true } = {}) {
   const localJobs = loadState(root).jobs || [];
   if (!id) {
     const latest = localJobs.at(-1) || null;
@@ -233,7 +327,7 @@ export function lookupJob(id, root = repoRoot()) {
   }
   const localJob = localJobs.find((j) => j.id === id);
   if (localJob) return { job: localJob, root };
-  for (const entry of resolveFamilyTrajectories(root)) {
+  for (const entry of resolveFamilyTrajectories(root, { includeHistorical })) {
     if (entry.is_primary) continue;
     const siblingJob = loadTrajectoryJobs(entry.trajectory_dir).find((j) => j.id === id);
     if (siblingJob) return { job: siblingJob, root: entry.workspace_root };
@@ -265,8 +359,18 @@ export function updateJob(jobId, fields, root) {
   }, root);
 }
 
-export function finishJob(jobId, bodyOrBuilder, fieldsOrBuilder, root) {
-  const current = findJob(jobId, root);
+function terminalMetadata(job) {
+  return {
+    status: job.status,
+    reason: job.reason || null,
+    finished_at: job.finished_at,
+    warnings: Boolean(job.warnings),
+    ...(job.native ? { native: job.native } : {}),
+    ...(job.usage ? { usage: job.usage } : {}),
+  };
+}
+
+function publishResult(current, bodyOrBuilder, fieldsOrBuilder) {
   const finishedAt = new Date().toISOString();
   const extra = typeof fieldsOrBuilder === 'function' ? fieldsOrBuilder(current) : fieldsOrBuilder;
   const preview = { ...current, ...extra, finished_at: finishedAt };
@@ -276,20 +380,36 @@ export function finishJob(jobId, bodyOrBuilder, fieldsOrBuilder, root) {
   fs.writeFileSync(tmpResult, body);
   replaceFile(tmpResult, current.result_file);
 
-  atomicJSON(current.result_file + '.status.json', {
-    status: preview.status,
-    reason: preview.reason || null,
-    finished_at: finishedAt,
-    warnings: Boolean(preview.warnings),
-    ...(preview.native ? { native: preview.native } : {}),
-  });
+  // Publishing the marker commits the result even if indexing subsequently fails.
+  atomicJSON(current.result_file + '.status.json', terminalMetadata(preview));
+  return { ...extra, finished_at: finishedAt };
+}
 
+function indexResult(current, fields, root) {
   return updateState((state) => {
-    const job = state.jobs.find((j) => j.id === jobId);
-    if (!job) return null;
+    const job = state.jobs.find((j) => j.id === current.id);
+    if (!job) return { ...current, ...fields };
+    if (TERMINAL_STATUSES.has(job.status)) return job;
     const seq = (Number.isInteger(state.completed_seq) ? state.completed_seq : 0) + 1;
     state.completed_seq = seq;
-    Object.assign(job, extra, { finished_at: finishedAt, completed_seq: seq });
+    Object.assign(job, fields, { completed_seq: seq });
     return job;
   }, root);
+}
+
+export function finishJob(jobId, bodyOrBuilder, fieldsOrBuilder, root) {
+  const found = resolveJob(jobId, root);
+  if (TERMINAL_STATUSES.has(found.job.status)) return found.job;
+
+  // Serialize competing publishers independently of state.lock. Re-read after waiting
+  // so a stale recovery attempt cannot replace another worker's committed answer.
+  return withStateLock(`${found.job.result_file}.lock`, () => {
+    const current = findJob(jobId, found.root);
+    if (TERMINAL_STATUSES.has(current.status)) return current;
+    const final = readFinalStatusMeta(current, { strict: true });
+    const fields = TERMINAL_STATUSES.has(final?.status)
+      ? terminalMetadata(final)
+      : publishResult(current, bodyOrBuilder, fieldsOrBuilder);
+    return indexResult(current, fields, found.root);
+  });
 }

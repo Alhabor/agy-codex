@@ -37,47 +37,112 @@ export function readTail(file, limit = 8192) {
 function computeSuggestedTimeout(job) {
   const previous = durationToMs(job.timeout) || durationToMs(DEFAULT_SEND_TIMEOUT);
   const next = Math.min(previous * 2, MAX_BACKGROUND_MS);
-  const suggested = next % 60000 === 0 ? `${next / 60000}m` : `${Math.round(next / 1000)}s`;
+  const suggested =
+    next % 60000 === 0 ? `${next / 60000}m` : next % 1000 === 0 ? `${next / 1000}s` : `${next}ms`;
   return { suggested, atCeiling: next <= previous };
 }
 
-function formatFlowRerunTarget(job) {
-  const raw = String(job.flow_specifier || job.model || '<flow-name>');
-  return /\s/u.test(raw) ? JSON.stringify(raw) : raw;
+function quoteFlowArgument(value) {
+  const raw = String(value);
+  if (/^[\w./:@+-]+$/u.test(raw)) return raw;
+  return `'${raw.replaceAll("'", process.platform === 'win32' ? "''" : "'\\''")}'`;
+}
+
+function storedFlowSpec(job) {
+  if (!job.spec_file || Object.hasOwn(job, 'explicit_permissions')) return {};
+  try {
+    return JSON.parse(readTextRetry(job.spec_file)) || {};
+  } catch {
+    return {};
+  }
+}
+
+function isLegacyFlowName(job) {
+  // Older model-only records used the shorthand. Never dispatch a name as a subcommand.
+  if (
+    job.reason === 'step_timeout' ||
+    job.spec_file ||
+    job.flow_specifier ||
+    job.permissions ||
+    job.explicit_config_path ||
+    Object.hasOwn(job, 'explicit_permissions')
+  )
+    return false;
+  return (
+    /^[a-zA-Z0-9_][\w-]*$/u.test(job.model || '') &&
+    !['list', 'trace', 'spawn', 'run', 'start'].includes(job.model)
+  );
+}
+
+export function formatFlowRerunCommand(job, timeout) {
+  if (isLegacyFlowName(job)) {
+    return `cospan flow ${job.model}${timeout ? ` --timeout ${timeout}` : ''} --prompt "..."`;
+  }
+  const spec = storedFlowSpec(job);
+  const specifier = spec.flow_specifier || job.flow_specifier || spec.flow_name || job.model;
+  const config = spec.explicit_config_path || job.explicit_config_path;
+  // A null explicit permission delegates to config, even when the display default is unrestricted.
+  const permissions = Object.hasOwn(spec, 'permissions')
+    ? spec.permissions
+    : Object.hasOwn(job, 'explicit_permissions')
+      ? job.explicit_permissions
+      : job.permissions;
+  const args = ['cospan flow run'];
+  if (permissions === 'restricted' || permissions === 'unrestricted') args.push(`--${permissions}`);
+  if (config) args.push('--config', quoteFlowArgument(config));
+  const budget = timeout || (job.reason === 'step_timeout' && (job.timeout || spec.timeout));
+  if (budget) args.push('--timeout', quoteFlowArgument(budget));
+  args.push('--prompt "..."', '--', quoteFlowArgument(specifier || '<flow-name>'));
+  return args.join(' ');
 }
 
 function buildFlowRecoveryHint(job) {
-  const flowTarget = formatFlowRerunTarget(job);
+  const base = {
+    inspect: `git status --short; git diff; cospan flow trace ${job.id}`,
+    continue: null,
+    restart: null,
+  };
+  const step = job.native?.flow_step;
+  if (job.reason === 'step_timeout' && step) {
+    const { suggested, atCeiling } = computeSuggestedTimeout(step);
+    return {
+      ...base,
+      inspect: `${base.inspect}; cospan result ${step.job_id}`,
+      requires_user_confirmation: true,
+      step_job_id: step.job_id,
+      step_timeout: step.timeout,
+      suggested_timeout: suggested,
+      at_timeout_ceiling: atCeiling,
+      rerun: formatFlowRerunCommand(job),
+      note:
+        `Flow step ${step.job_id} timed out after ${step.timeout}. ` +
+        (atCeiling
+          ? 'The step is at the timeout ceiling. Inspect its workload before rerunning.'
+          : `Adjust that step's timeout in the flow definition (suggested: ${suggested}).`),
+    };
+  }
   if (isTimeoutReason(job.reason)) {
     const { suggested, atCeiling } = computeSuggestedTimeout(job);
     return {
-      inspect: `git status --short; git diff; cospan flow trace ${job.id}`,
+      ...base,
       requires_user_confirmation: true,
       suggested_timeout: suggested,
       at_timeout_ceiling: atCeiling,
-      continue: null,
-      restart: null,
-      rerun: `cospan flow ${flowTarget} --timeout ${suggested} --prompt "..."`,
-      note:
-        `Flow timed out; inspect workspace changes and \`cospan flow trace ${job.id}\` ` +
-        `before rerunning with a larger timeout (suggested: ${suggested}).`,
+      rerun: formatFlowRerunCommand(job, suggested),
+      note: atCeiling
+        ? 'Flow timed out at the timeout ceiling. Inspect the flow trace before rerunning.'
+        : `Flow timed out. Inspect the workspace and trace before retrying with ${suggested}.`,
     };
   }
   if (job.reason === 'blocked') {
     return {
+      ...base,
       inspect: `cospan result ${job.id}; cospan flow trace ${job.id}`,
-      continue: null,
-      restart: null,
-      rerun: `cospan flow ${flowTarget} --prompt "..."`,
+      rerun: formatFlowRerunCommand(job),
       note: 'Inspect the blocker report and resolve the blocker before rerunning the flow.',
     };
   }
-  return {
-    inspect: `git status --short; git diff; cospan flow trace ${job.id}`,
-    continue: null,
-    restart: null,
-    rerun: `cospan flow ${flowTarget} --prompt "..."`,
-  };
+  return { ...base, rerun: formatFlowRerunCommand(job) };
 }
 
 export function timeoutRecovery(job) {
@@ -213,11 +278,16 @@ function attachNonDoneObservationFields(snapshot, job, final, status) {
   if (status === 'crashed') snapshot.liveness_note = CRASH_SANDBOX_HINT;
 }
 
-export function readTerminalObservation(job, status) {
-  let final = {};
+export function readTerminalMetadata(job) {
   try {
-    final = JSON.parse(readTextRetry(job.result_file + '.status.json'));
-  } catch {}
+    return JSON.parse(readTextRetry(job.result_file + '.status.json')) || {};
+  } catch {
+    return {};
+  }
+}
+
+export function readTerminalObservation(job, status) {
+  const final = readTerminalMetadata(job);
   const finishedAt = job.finished_at || final.finished_at || null;
   const native = final.native || job.native;
   const endMs = Date.parse(finishedAt) || Date.now();
@@ -275,9 +345,7 @@ function writeMissingResultDiagnostics(job, status) {
 export function writeSettledJobResponse(initialJob, status) {
   let job = initialJob;
   if (job.status === 'running') {
-    try {
-      job = { ...job, ...JSON.parse(readTextRetry(job.result_file + '.status.json')) };
-    } catch {}
+    job = { ...job, ...readTerminalMetadata(job) };
   }
   let body = null;
   if (job.result_file) {

@@ -19,6 +19,71 @@ import {
 } from '../../src/runtime/jobs/store.mjs';
 import { cancelBoardJob } from '../../src/hosts/sidebar/state.mjs';
 import { makeTempGitRepo, rmFlowDir, ROOT_DIR, runFlowCospan } from '../helpers/flow.mjs';
+import { withTempWorkspace } from '../helpers/sidebar.mjs';
+
+function checkDeadlineFlow(source, check) {
+  return withTempWorkspace(({ repo, home }) => {
+    const file = path.join(repo, 'deadline.mjs');
+    fs.writeFileSync(file, `import fs from 'node:fs';\n${source}`);
+    const res = runFlowCospan(['flow', file, '--foreground', '--timeout', '1s', '--prompt', 'go'], {
+      cwd: repo,
+      env: { COSPAN_HOME: home, COSPAN_CONFIG_DIR: home },
+    });
+    assert.equal(res.code, 3, res.stderr + res.stdout);
+    const [job] = loadState(repo).jobs;
+    assert.equal(job.status, 'error');
+    assert.equal(job.reason, 'hard_timeout');
+    assert.match(res.stdout, /Flow timed out after 1s/);
+    check(repo);
+  });
+}
+
+test('a runner ignoring the signal cannot write after the flow timeout', () =>
+  checkDeadlineFlow(
+    `export default async () => {
+      fs.writeFileSync('started', 'yes');
+      await new Promise((resolve) => setTimeout(resolve, 1300));
+      fs.writeFileSync('late', 'unexpected');
+      return 'late success';
+    };`,
+    (repo) => {
+      assert.equal(fs.existsSync(path.join(repo, 'started')), true);
+      assert.equal(fs.existsSync(path.join(repo, 'late')), false);
+    }
+  ));
+
+test('flow deadline aborts an active runner timer before it can do late work', () =>
+  checkDeadlineFlow(
+    `export default async ({ signal }) => new Promise((resolve) => {
+      const timer = setTimeout(() => {
+        fs.writeFileSync('late', 'unexpected');
+        resolve('too late');
+      }, 1500);
+      signal.addEventListener('abort', () => {
+        clearTimeout(timer);
+        fs.writeFileSync('aborted', String(signal.aborted));
+        resolve('ignored');
+      }, { once: true });
+    });`,
+    (repo) => {
+      assert.equal(fs.readFileSync(path.join(repo, 'aborted'), 'utf8'), 'true');
+      assert.equal(fs.existsSync(path.join(repo, 'late')), false);
+    }
+  ));
+
+for (const phase of ['runner', 'formatting']) {
+  const output = phase === 'runner' ? 'block()' : '({ toJSON: block })';
+  test(`synchronous ${phase} overrun cannot commit done before the timer fires`, () =>
+    checkDeadlineFlow(
+      `function block() {
+        fs.writeFileSync('blocked', 'started');
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1050);
+        return 'late success';
+      }
+      export default () => ${output};`,
+      (repo) => assert.equal(fs.existsSync(path.join(repo, 'blocked')), true)
+    ));
+}
 
 test('lazy node:module import hook & clear error when register is unavailable', async () => {
   const loaderSrc = fs.readFileSync(

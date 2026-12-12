@@ -3,14 +3,22 @@ import { spawn } from 'node:child_process';
 import { createParser, excerpt, boundSnapshot } from '../observation.mjs';
 import { acquireStartupGate } from './startup-gate.mjs';
 import { atomicJSON } from './state-lock.mjs';
+import { throwIfWorkerCanceled } from './worker-shared.mjs';
 import {
   compareProcessIdentity,
-  isInspectionUnavailable,
   processTable,
   sameBornDomain,
   stopExecution,
   tree,
 } from './process-tree.mjs';
+
+function cleanupWarning({ verified, reason }, inspectionUnavailable) {
+  if (verified) return null;
+  const suffix = 'Descendant cleanup could not be verified.';
+  if (inspectionUnavailable) return `Process-tree inspection unavailable. ${suffix}`;
+  if (reason === 'missing_root') return `Root process identity was never captured. ${suffix}`;
+  return suffix;
+}
 
 export function createDescendantTracker(getChildPid, table = processTable) {
   let root = null;
@@ -146,7 +154,7 @@ function evaluateFinalizedStream({
   };
 }
 
-function spawnTargetChild(binary, args, { cwd, env, stdinText, windowsVerbatimArguments = false }) {
+function spawnTargetChild(binary, args, { cwd, env, stdinText, windowsVerbatimArguments }) {
   const child = spawn(binary, args, {
     cwd,
     env,
@@ -155,11 +163,51 @@ function spawnTargetChild(binary, args, { cwd, env, stdinText, windowsVerbatimAr
     windowsVerbatimArguments: Boolean(windowsVerbatimArguments),
     stdio: [stdinText !== null ? 'pipe' : 'ignore', 'pipe', 'pipe'],
   });
-  if (stdinText !== null && child.stdin) {
-    child.stdin.on('error', () => {});
-    child.stdin.end(stdinText, 'utf8');
-  }
   return child;
+}
+
+function writePrompt(child, stdinText, state) {
+  if (stdinText === null) return;
+  state.stdinFinished = false;
+  if (!child.stdin) return;
+  child.stdin.once('finish', () => {
+    state.stdinFinished = true;
+  });
+  child.stdin.on('error', (error) => {
+    state.stdinError ||= error;
+  });
+  child.stdin.end(stdinText, 'utf8');
+}
+
+function checkPromptWrite(state, driver, finalized) {
+  if (finalized.reason || (state.stdinFinished && !state.stdinError)) return;
+  // A confirmed response normally survives a cleanup timeout, but not a truncated prompt.
+  const timedOut = state.reason === 'hard_timeout';
+  const detail = state.stdinError?.message || 'stdin did not finish writing before exit';
+  const message = timedOut
+    ? 'Worker hard execution limit reached.'
+    : `failed to write prompt to ${driver.id}: ${detail}`;
+  throw Object.assign(new Error(message), {
+    reason: timedOut ? 'hard_timeout' : 'stdin_error',
+    native: { ...finalized.native, stdin_error: detail },
+  });
+}
+
+function signalActiveChild(child, signal, inspectionUnavailable) {
+  if (child?.exitCode !== null || child.signalCode !== null) return;
+  // Only the live ChildProcess owns a detached POSIX group. Never reuse a tracker PID here.
+  if (
+    process.platform !== 'win32' &&
+    inspectionUnavailable &&
+    Number.isInteger(child.pid) &&
+    child.pid > 1
+  ) {
+    try {
+      process.kill(-child.pid, signal);
+      return;
+    } catch {}
+  }
+  child.kill(signal);
 }
 
 function createStreamLifecycle({ job, driver, session, procTracker, state }) {
@@ -167,33 +215,41 @@ function createStreamLifecycle({ job, driver, session, procTracker, state }) {
     state.lastPublish = Date.now();
     atomicJSON(
       job.progress_file,
-      boundSnapshot({ job_id: job.id, target: driver.id, ...session.snapshot() })
+      boundSnapshot({
+        job_id: job.id,
+        target: driver.id,
+        ...session.snapshot(),
+        ...(state.cleanupResult && { cleanup_verified: state.cleanupResult.verified }),
+      })
     );
   };
-  const cleanup = async (initialRows = null) => {
-    if (
-      !procTracker.getRoot() &&
-      state.child?.exitCode === null &&
-      state.child.signalCode === null
-    ) {
-      state.child.kill('SIGTERM');
+  const cleanup = async () => {
+    let rows = procTracker.track();
+    let inspectionUnavailable = !rows;
+    if (!procTracker.getRoot() || inspectionUnavailable) {
+      signalActiveChild(state.child, 'SIGTERM', inspectionUnavailable);
     }
-    let rows = initialRows;
     const table = (lookup) => {
       const first = rows;
       rows = null;
-      return first || processTable(lookup);
+      const snapshot = first || processTable(lookup);
+      inspectionUnavailable = !snapshot;
+      return snapshot;
     };
-    await stopExecution(procTracker.getRoot(), procTracker.getKnown(), table);
-    if (state.child?.exitCode === null && state.child.signalCode === null)
-      state.child.kill('SIGKILL');
+    const result = await stopExecution(procTracker.getRoot(), procTracker.getKnown(), table);
+    if (state.child?.pid) {
+      state.cleanupResult = result;
+      state.cleanupWarning = cleanupWarning(result, inspectionUnavailable);
+    }
+    if (state.cleanupWarning) session.warn(state.cleanupWarning);
+    signalActiveChild(state.child, 'SIGKILL', inspectionUnavailable);
   };
   const stop = (why) => {
     if (why === 'canceled') state.reason = why;
     if (state.stopping) return;
     state.reason = why;
     clearInterval(state.trackingTimer);
-    state.stopping = cleanup(procTracker.track());
+    state.stopping = cleanup();
   };
   const safely = (action) => {
     try {
@@ -255,9 +311,13 @@ function createStreamState() {
     publishTimer: null,
     trackingTimer: null,
     stopping: null,
+    cleanupResult: null,
+    cleanupWarning: null,
     reason: null,
     spawnError: null,
     streamError: null,
+    stdinFinished: true,
+    stdinError: null,
   };
 }
 
@@ -276,6 +336,7 @@ function observeChildLifecycle(child, state) {
 function startChildTracking(opts, ctx, rawFd, budget) {
   const { binary, args, stdinText = null, cwd, env = process.env, update, signal } = opts;
   const { state, procTracker, abort, stop } = ctx;
+  throwIfWorkerCanceled(signal, opts.job);
   state.child = spawnTargetChild(binary, args, {
     cwd,
     env,
@@ -283,6 +344,7 @@ function startChildTracking(opts, ctx, rawFd, budget) {
     windowsVerbatimArguments: opts.windowsVerbatimArguments,
   });
   const lifecycle = observeChildLifecycle(state.child, state);
+  writePrompt(state.child, stdinText, state);
   const parser = wireChildOutputPipes({ child: state.child, rawFd, ...ctx });
   procTracker.track();
   state.trackingTimer = setInterval(procTracker.track, process.platform === 'win32' ? 5000 : 1000);
@@ -301,12 +363,12 @@ function startChildTracking(opts, ctx, rawFd, budget) {
 
 async function finishChildExecution(opts, ctx, { exited, closed, parser }) {
   const { driver, binary, job } = opts;
-  const { state, session, procTracker, publish, cleanup, safely } = ctx;
+  const { state, session, publish, cleanup, safely } = ctx;
   const outcome = await exited;
   state.exitCode = outcome.exit;
   clearTimeout(state.deadline);
   clearInterval(state.trackingTimer);
-  if (!state.stopping) state.stopping = cleanup(procTracker.track());
+  if (!state.stopping) state.stopping = cleanup();
   await state.stopping;
   await drainChildStreams(state.child, closed, session, driver.displayName);
   safely(() => parser.end());
@@ -318,13 +380,11 @@ async function finishChildExecution(opts, ctx, { exited, closed, parser }) {
     streamError: state.streamError,
   });
   clearTimeout(state.publishTimer);
-  if (isInspectionUnavailable()) {
-    session.warn(
-      'Process-tree inspection unavailable; ' +
-        'verify descendant cleanup from the original unsandboxed context.'
-    );
+  if (state.cleanupWarning) {
+    finalized.native = { ...finalized.native, cleanup_warning: state.cleanupWarning };
   }
   try {
+    checkPromptWrite(state, driver, finalized);
     return evaluateFinalizedStream({ ...state, driver, binary, job, session, finalized, outcome });
   } finally {
     publish();
@@ -358,12 +418,6 @@ export async function runStreaming(opts) {
           life.publish();
         },
       });
-      if (signal.aborted) {
-        throw Object.assign(new Error('Execution canceled.'), {
-          reason: 'canceled',
-          native: session.finalize({ exitCode: null, stopReason: 'canceled' }).native,
-        });
-      }
       if (gate.acquired) {
         ctx.onEvent = (event) => {
           if (driver.startupGate.isReady(event)) gate.release();
@@ -374,11 +428,19 @@ export async function runStreaming(opts) {
     if (gate?.acquired) exited.finally(() => gate.release());
     return await finishChildExecution(opts, ctx, { exited, closed, parser });
   } catch (error) {
-    if (!state.stopping && state.child?.pid) await life.cleanup();
+    if (!state.stopping && state.child?.pid) {
+      await life.cleanup();
+      try {
+        life.publish();
+      } catch {}
+    }
     if (!error.native) {
       try {
         error.native = session.finalize(state.exitCode).native;
       } catch {}
+    }
+    if (state.cleanupWarning) {
+      error.native = { ...error.native, cleanup_warning: state.cleanupWarning };
     }
     throw error;
   } finally {

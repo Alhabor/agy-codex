@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { CODEX_DISPATCH_RULE, renderQuotaPolicy } from '../../agy-codex/rule-profiles.mjs';
 import {
   cliCommandPrefix,
   COSPAN_BIN_PATH,
@@ -121,7 +122,7 @@ function formatTargetEffortsNote(targetId) {
     : `supported \`--effort\`: ${list}`;
 }
 
-function formatModelsContractNote(targetId, doc) {
+function formatModelsContractNote(targetId, doc, cmd) {
   const shortcuts = formatTargetModelShortcuts(targetId);
   const effortsNote = formatTargetEffortsNote(targetId);
   return (
@@ -132,7 +133,11 @@ function formatModelsContractNote(targetId, doc) {
     `**Never guess or expand version numbers (such as \`gpt-6.0-*\`) or append effort ` +
     `suffixes (such as \`-medium\`) on the host side**—always pass reasoning effort ` +
     `separately via \`effort\` / \`--effort\` (${effortsNote}) and let \`cospan\` ` +
-    `resolve shortcuts deterministically at runtime.`
+    `resolve shortcuts deterministically at runtime.` +
+    (targetId === 'codex'
+      ? ' Unpinned GPT shortcuts and additional effort levels follow Codex’s local ' +
+        `\`models_cache.json\`. Check \`${cmd} --help\` for the current effort list.`
+      : '')
   );
 }
 
@@ -238,7 +243,7 @@ function renderAgyLaunchAndWaitSections(targetId, cmd, doc, useInlineWait, defau
     `envelope wrapping.\n` +
     `  - For multi-paragraph prompts, write to a scratch file and pass \`--prompt-file <path>\` ` +
     `(or pipe via \`--stdin\`).${promptFileNote}\n` +
-    `  - ${formatModelsContractNote(targetId, doc)}\n\n` +
+    `  - ${formatModelsContractNote(targetId, doc, cmd)}\n\n` +
     `- **Fast zero-tool foreground check (\`ask\`, seconds-long factual Q&A only):**\n` +
     `  \`\`\`bash\n` +
     `  ${cmd} ask --to ${targetId} --prompt "<short question>"\n` +
@@ -280,6 +285,7 @@ export function renderAgyHostTargetSkill({
     `rely on hidden role personas—state what you want inspected, reviewed, or changed directly ` +
     `in \`--prompt\`, and choose workspace write intent explicitly (\`--readonly\` vs default ` +
     `writable).\n\n` +
+    (targetId === 'codex' ? `${CODEX_DISPATCH_RULE}\n\n${renderQuotaPolicy(cmd)}\n\n` : '') +
     renderAgyLaunchAndWaitSections(targetId, cmd, doc, useInlineWait, defaultPermissions) +
     `## 3. Multi-Turn Continuation & Result Discipline\n\n` +
     `- **Follow up in the exact same ${targetId} session:**\n` +
@@ -379,7 +385,7 @@ export function renderAgySidecarManifest({ sidecarServerPath = SIDECAR_SERVER_PA
   };
 }
 
-function renderCodexMcpDetails(targetId, doc) {
+function renderCodexMcpDetails(targetId, doc, cmd) {
   return (
     `## 1. Preferred Path: Bundled \`cospan\` MCP Tools\n\n` +
     `Always prefer the bundled \`cospan\` MCP tools over raw shell command calls—they run ` +
@@ -396,7 +402,7 @@ function renderCodexMcpDetails(targetId, doc) {
     `\`unrestricted\`)\n` +
     `   - \`model\` *(optional)* / \`effort\` *(optional)* / \`raw\` *(optional)* / ` +
     `\`timeout\` *(optional, e.g. \`"60m"\`)*\n` +
-    `   - ${formatModelsContractNote(targetId, doc)}\n\n` +
+    `   - ${formatModelsContractNote(targetId, doc, cmd)}\n\n` +
     `2. **Collect (\`cospan_wait\`):**\n` +
     `   Call MCP tool \`cospan_wait\` with ` +
     `\`{ "cwd": "<workspace>", "id": "<job_id>", "timeout": "20m" }\` (or ` +
@@ -445,7 +451,8 @@ export function renderCodexHostTargetSkill({ targetId, cospanBin }) {
     `(research/review/verification) vs \`readonly: false\` (default writable workspace edits). ` +
     `Runs \`unrestricted\` by default unless \`restricted: true\` or \`config.json\` opts into ` +
     `OS sandboxing.\n\n` +
-    renderCodexMcpDetails(targetId, doc) +
+    (targetId === 'codex' ? `${CODEX_DISPATCH_RULE}\n\n${renderQuotaPolicy(cmd)}\n\n` : '') +
+    renderCodexMcpDetails(targetId, doc, cmd) +
     `4. **Result Handling & Evidence Boundaries:**\n` +
     `   - Preserve ${targetId}'s \`file:line\` citations, observed facts vs inferences, ` +
     `and severity ordering verbatim.\n` +

@@ -1,6 +1,8 @@
 import path from 'node:path';
 import { AsyncLocalStorage } from 'node:async_hooks';
+import { Worker } from 'node:worker_threads';
 import { DEFAULT_SEND_TIMEOUT, parseValidSendTimeout } from '../jobs/contract.mjs';
+import { isTimeoutReason, readTerminalMetadata } from '../jobs/diagnostics.mjs';
 import { cancelFlowDescendants, cancelJobTree, hasRunningDescendants } from '../jobs/tree.mjs';
 import { formatStandingInstructions, stripDeliverableFooter } from '../jobs/envelope.mjs';
 import { liveJobStatus, loadState, repoRoot } from '../jobs/store.mjs';
@@ -28,6 +30,33 @@ const POLL_INTERVAL_MS = 80;
 const STEP_FAILURE_PREVIEW_BYTES = 600;
 const ERROR_PREVIEW_CHARS = 120;
 const flowContextStorage = new AsyncLocalStorage();
+
+// Keep the job publisher alive while discarding the runner's event loop, including timers
+// and unresolved I/O callbacks that do not observe the flow signal.
+export async function runFlowThread(entry, workerData, signal) {
+  signal.throwIfAborted();
+  const worker = new Worker(entry, { workerData });
+  let stopTimer;
+  const stop = () => {
+    worker.postMessage('abort');
+    // A blocked thread cannot receive messages. Give cooperative listeners a bounded turn.
+    stopTimer = setTimeout(() => worker.terminate(), 150);
+  };
+  signal.addEventListener('abort', stop, { once: true });
+  try {
+    return await new Promise((resolve, reject) => {
+      worker.once('message', resolve);
+      worker.once('error', reject);
+      worker.once('exit', (code) => {
+        reject(signal.reason || new Error(`Flow runner exited without a result (code ${code}).`));
+      });
+    });
+  } finally {
+    clearTimeout(stopTimer);
+    signal.removeEventListener('abort', stop);
+    await worker.terminate();
+  }
+}
 
 export function requireNonEmptyPrompt(value, label = 'Flow prompt') {
   if (typeof value !== 'string' || !value.trim()) {
@@ -66,6 +95,7 @@ export function assertFlowAdmissionOpen(ctx, extraSignal = null) {
   if (ctx?.closed || ctx?.signal?.aborted || extraSignal?.aborted) {
     throw Object.assign(new Error('Flow execution is closed or canceled.'), { reason: 'canceled' });
   }
+  ctx?.checkDeadline?.();
 }
 
 export function publishFlowStage(ctx, { phase, stepLabel, status = 'running', text = '' }) {
@@ -95,12 +125,12 @@ function abortRunningChildJob(jobId, root) {
 
 function stepCancelWatch(jobId, root, isAborted, watch) {
   if (!watch.deadline && isAborted()) {
+    watch.deadline = Date.now() + DEFAULT_CANCEL_GRACE_MS;
     const res = abortRunningChildJob(jobId, root);
     if (!res.ok) watch.error = res.error || 'Failed to cancel child job.';
-    watch.deadline = Date.now() + DEFAULT_CANCEL_GRACE_MS;
     return;
   }
-  if (!watch.deadline) return;
+  if (!watch.deadline || Date.now() >= watch.deadline) return;
   const desc = cancelFlowDescendants(jobId, root);
   if (desc.failed.length > 0 && !watch.error) {
     watch.error = desc.failed.map((e) => `${e.id}: ${e.error}`).join('; ');
@@ -130,11 +160,14 @@ async function awaitDetachedJob(jobId, root, isAborted) {
     if (settled || timedOut) {
       if (watch.deadline) {
         const msg = formatCancelWaitError(jobId, status, root, watch, timedOut);
-        throw Object.assign(new Error(msg), { reason: 'canceled', jobId });
+        throw Object.assign(new Error(msg), { reason: 'canceled', jobId, stepStatus: status });
       }
-      return { job, status };
+      // The result marker can be visible before state.json contains the timeout reason.
+      const final = job.status === 'running' ? { ...job, ...readTerminalMetadata(job) } : job;
+      return { job: final, status };
     }
-    await new Promise((r) => setTimeout(r, POLL_INTERVAL_MS));
+    const remaining = watch.deadline ? watch.deadline - Date.now() : POLL_INTERVAL_MS;
+    await new Promise((r) => setTimeout(r, Math.min(POLL_INTERVAL_MS, remaining)));
   }
 }
 
@@ -146,6 +179,13 @@ export function readFinishedTurnText(job, status) {
       stripDeliverableFooter(rawText) || `Job ${job.id} ended with ${status}`,
       STEP_FAILURE_PREVIEW_BYTES
     ).text;
+    if (isTimeoutReason(job.reason) && status !== 'canceled') {
+      const step = { job_id: job.id, timeout: job.timeout, reason: job.reason };
+      throw Object.assign(
+        new Error(`Flow step ${job.id} (${job.target}) timed out after ${job.timeout}: ${preview}`),
+        { reason: 'step_timeout', jobId: job.id, native: { flow_step: step } }
+      );
+    }
     throw Object.assign(
       new Error(`Flow step ${job.id} (${job.target}) failed with status "${status}": ${preview}`),
       { reason: status === 'canceled' ? 'canceled' : job.reason || 'step_failed', jobId: job.id }
@@ -207,6 +247,22 @@ async function executeRawTurn(ctx, preset, prompt, opts) {
   const isAborted = () => Boolean(ctx.closed || ctx.signal?.aborted || opts.signal?.aborted);
   assertFlowAdmissionOpen(ctx, opts.signal);
   const record = launchDetachedJob(buildTurnJobOptions(ctx, preset, prompt, opts));
+  recordTraceStep(
+    ctx,
+    {
+      stage: opts.stage,
+      groupId: opts.groupId,
+      role: opts.role,
+      target: preset.target,
+      model: record.model,
+      effort: record.effort,
+      jobId: record.id,
+      status: 'running',
+      startedAt: record.started_at,
+    },
+    opts.turn.jobId
+  );
+  opts.turn.jobId = record.id;
   const childRoot = repoRoot(opts.cwd);
   const { job, status } = await awaitDetachedJob(record.id, childRoot, isAborted);
   const { rawText, cleanText } = readFinishedTurnText(job, status);
@@ -343,7 +399,7 @@ function buildTurnResultObject({
   return result;
 }
 
-function recordTurnError(ctx, preset, resolved, err, startedAt, durationMs) {
+function recordTurnError(ctx, preset, resolved, err, turn) {
   recordTraceStep(ctx, {
     stage: resolved.stage,
     groupId: resolved.groupId,
@@ -351,11 +407,10 @@ function recordTurnError(ctx, preset, resolved, err, startedAt, durationMs) {
     target: preset.target,
     model: preset.model ?? null,
     effort: preset.effort ?? null,
-    jobId: err.jobId ?? null,
-    status: err.reason === 'canceled' ? 'canceled' : 'error',
-    startedAt,
+    jobId: err.jobId ?? turn.jobId,
+    status: err.stepStatus || (err.reason === 'canceled' ? 'canceled' : 'error'),
+    startedAt: turn.startedAt,
     finishedAt: new Date().toISOString(),
-    durationMs,
     summary: excerpt(err.message || 'Step failed', ERROR_PREVIEW_CHARS).text,
   });
 }
@@ -402,7 +457,10 @@ export async function runAgentTurn(preset, taskPrompt, callOpts = {}) {
     Boolean(resolved.priorTurn),
     callOpts.inheritInstructions
   );
+  const turn = { startedAt: new Date().toISOString(), jobId: null };
   const execOpts = {
+    turn,
+    groupId: resolved.groupId,
     priorTurn: resolved.priorTurn,
     readonly: resolved.readonly,
     timeout: resolved.timeout,
@@ -412,7 +470,6 @@ export async function runAgentTurn(preset, taskPrompt, callOpts = {}) {
     cwd: resolved.cwd,
     signal: callOpts.signal || null,
   };
-  const startedAt = new Date().toISOString();
   const t0 = Date.now();
   let initialExec;
   let finalExec;
@@ -427,7 +484,7 @@ export async function runAgentTurn(preset, taskPrompt, callOpts = {}) {
       execOpts
     ));
   } catch (err) {
-    recordTurnError(ctx, preset, resolved, err, startedAt, Date.now() - t0);
+    recordTurnError(ctx, preset, resolved, err, turn);
     throw err;
   }
 
@@ -435,7 +492,7 @@ export async function runAgentTurn(preset, taskPrompt, callOpts = {}) {
     initialExec,
     finalExec,
     data,
-    startedAt,
+    startedAt: turn.startedAt,
     durationMs: Date.now() - t0,
   });
   const originBaseline = resolved.priorTurn?.baseBaseline || turnBaseline;

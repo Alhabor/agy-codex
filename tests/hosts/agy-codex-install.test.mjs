@@ -6,6 +6,7 @@ import test from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { renderCollaborationRule } from '../../src/agy-codex/rule-profiles.mjs';
 import { installForAgyHost } from '../../src/hosts/install/installer.mjs';
+import { renderCodexHostTargetSkill } from '../../src/hosts/install/templates.mjs';
 import { codexDriver } from '../../src/runtime/drivers/codex.mjs';
 import {
   buildChildEnv,
@@ -118,6 +119,24 @@ test('Antigravity slim reinstall drops flow and bundles or removes the rule', ()
     assert.deepEqual(readPrompts(pluginDir), [reviewPrompt, taskPrompt]);
     assert.equal(rule, path.join(pluginDir, 'rules', 'AGENTS.md'));
     assert.equal(fs.readFileSync(rule, 'utf8'), fs.readFileSync(ruleSource, 'utf8'));
+    const skill = fs.readFileSync(
+      path.join(pluginDir, 'skills', 'cospan-codex', 'SKILL.md'),
+      'utf8'
+    );
+    assert.match(skill, /Never invoke raw `codex exec` directly.*shell scripts.*helper wrappers/u);
+    assert.match(
+      skill,
+      /additional effort levels.*`models_cache\.json`.*`node ["'].*cospan\.mjs["'] --help`/u
+    );
+    assert.match(skill, /heredocs.*subprocess calls.*startup gate.*job tracking.*agy-codex stats/u);
+    assert.match(skill, /through `cospan` \(`send`, `ask`, or `flow`\)/u);
+    assert.match(skill, /node ["'].*agy-codex\.mjs["'] quota --json/u);
+    for (const text of [skill, fs.readFileSync(rule, 'utf8')]) {
+      assert.match(text, /quota --json` \(read-only, zero model tokens\)/u);
+      assert.match(text, /Never automatically consume or redeem a reset credit/u);
+      assert.match(text, /Pause Codex dispatch.*reset time.*reset credits/u);
+    }
+    assert.match(skill, /`persistent`/u);
     const readme = path.join(pluginDir, 'README.md');
     const readmeText = fs.readFileSync(readme, 'utf8');
     assert.match(readmeText, /- `rules\/AGENTS\.md` \(AGY collaboration rule\)/);
@@ -139,6 +158,33 @@ test('Antigravity slim reinstall drops flow and bundles or removes the rule', ()
     assert.ok(!fs.existsSync(rule));
     assert.doesNotMatch(fs.readFileSync(readme, 'utf8'), /rules\/AGENTS\.md/);
   });
+});
+
+test('localized audit docs and the packaged Codex skill use the supported CLI options', () => {
+  for (const language of ['', '.zh-CN', '.zh-TW', '.ja', '.ko']) {
+    const file = `README${language}.md`;
+    const readme = fs.readFileSync(path.join(ROOT_DIR, file), 'utf8');
+    for (const option of [
+      '`agy-codex quota`',
+      'agy-codex quota [--offline] [--json]',
+      'agy-codex doctor [--check] [--ping] [--quota]',
+      '--include-codex-sessions',
+      '--codex-sessions-dir',
+      'codex_sessions',
+      'models_cache.json',
+      '`auto`',
+      '--model astra --effort persistent',
+    ]) {
+      assert.ok(readme.includes(option), `${file} is missing ${option}`);
+    }
+  }
+  const cospanBin = '<skill-dir>/../../bin/cospan.mjs';
+  const skill = renderCodexHostTargetSkill({ targetId: 'codex', cospanBin });
+  assert.ok(skill.includes(`node "${cospanBin}" --help`));
+  assert.ok(skill.includes('node "<skill-dir>/../../bin/agy-codex.mjs" quota --json'));
+  assert.match(skill, /Never automatically consume or redeem a reset credit/u);
+  assert.doesNotMatch(skill, /`cospan --help`/u);
+  assert.equal(fs.readFileSync(path.join(ROOT_DIR, 'skills', 'codex', 'SKILL.md'), 'utf8'), skill);
 });
 
 test('restricted CLI install merges global defaults and is idempotent', () => {

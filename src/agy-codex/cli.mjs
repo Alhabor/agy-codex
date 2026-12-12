@@ -1,5 +1,6 @@
 import { parseArgs } from 'node:util';
 import { main as cospanMain } from '../cli.mjs';
+import { formatUpdateStatusLine } from '../cli/update-check.mjs';
 import { PACKAGE_VERSION } from '../runtime/targets/package-bin.mjs';
 import {
   installAgyCodex,
@@ -9,6 +10,7 @@ import {
   uninstallAgyCodex,
   upgradeAgyCodex,
 } from './lifecycle.mjs';
+import { formatQuota, readCodexQuota } from './quota.mjs';
 import { PROFILE_DETAILS, RULE_PROFILES } from './rule-profiles.mjs';
 import { collectCodexStats, formatStatsReport } from './stats.mjs';
 
@@ -35,14 +37,24 @@ const HELP = [
   '    [--model-map sol=<slug>,astra=<slug>,terra=<slug>,luna=<slug>]',
   '    [--bin-link|--no-bin-link] [--json]',
   '  agy-codex profile [eco|balanced|thorough] [--show] [--json]',
-  '  agy-codex doctor [--check] [--ping] [--offline] [--json]',
+  '  agy-codex doctor [--check] [--ping] [--quota] [--offline] [--json]',
+  '  agy-codex quota [--offline] [--json] [--codex-sessions-dir <path>]',
   '  agy-codex stats [--days <n>|--all] [--workspace <path>] [--json]',
+  '    [--include-codex-sessions [--codex-sessions-dir <path>]]',
   '  agy-codex upgrade [--json]',
   '  agy-codex uninstall [--purge-config] [--json]',
   '  agy-codex help | -h | --help | -v | --version',
   '',
-  'Doctor checks local files. --check requires a ready plugin and compatible Codex CLI flags.',
-  '--ping runs Sol at low effort. --offline skips any ping. Stats cover all jobs by default.',
+  'Unpinned GPT models and effort choices follow Codex’s local models_cache.json.',
+  'Use --model-map sol=auto,astra=auto to resume automatic selection for those shortcuts.',
+  'Doctor checks local files and plugin updates.',
+  '--check requires a ready plugin and compatible Codex CLI flags.',
+  '--ping runs Sol at low effort. --offline skips network update checks and pings.',
+  'Quota and doctor --quota read usage limits, reset times and reset credits without model calls.',
+  '--offline reads only cached quota. Reset credits require a live query.',
+  'Stats cover all jobs by default.',
+  '--include-codex-sessions also checks for direct codex exec runs in $CODEX_HOME/sessions',
+  '(default ~/.codex/sessions). Use --codex-sessions-dir to select another directory.',
   '',
   'Cospan commands',
   '  send, ask, continue, wait, observe, result, cancel, restart, status, config, flow',
@@ -58,9 +70,12 @@ function formatDiagnostics({ modelsCache, codexConfig, conflicts }) {
     const status = available === null ? 'unknown' : available ? 'present' : 'missing';
     return `  ${shortcut} → ${slug} (${status})`;
   });
-  const toml = ['model', 'model_reasoning_effort', 'default_subagent_model'].map(
-    (key) => `  ${key} = ${codexConfig[key] ?? '(unset)'}`
-  );
+  const toml = [
+    'model',
+    'model_reasoning_effort',
+    'default_subagent_model',
+    'default_subagent_reasoning_effort',
+  ].map((key) => `  ${key} = ${codexConfig[key] ?? '(unset)'}`);
   return [
     `Model cache ${modelsCache.exists ? modelsCache.path : '(absent)'}`,
     ...mappings,
@@ -150,8 +165,34 @@ function formatDispatchSettings(config) {
   );
 }
 
+function formatPluginUpdate(update) {
+  const status = formatUpdateStatusLine(update);
+  const freshCache = update.cached && update.ok && !update.skipped;
+  const lines = [`Package update — ${status}${freshCache ? ' (cached)' : ''}`];
+  if (update.reinstall_needed) {
+    lines.push(
+      `Warning — Installed Antigravity plugin ${update.installed_version} differs from the ` +
+        `running version ${update.current_version}. Reinstall needed.`
+    );
+  }
+  if (update.upgrade_method === 'package-manager') {
+    lines.push(
+      '  Update with your package manager. For a global npm installation, run ' +
+        `\`${update.upgrade_command}\`.`,
+      `  Then run \`${update.reinstall_command}\` to reinstall with your saved settings.`
+    );
+  } else if (update.upgrade_command) {
+    lines.push(
+      `  Run \`${update.upgrade_command}\` to update and reinstall with your saved settings.`
+    );
+  } else if (update.reinstall_command) {
+    lines.push(`  Run \`${update.reinstall_command}\` to reinstall with your saved settings.`);
+  }
+  return lines;
+}
+
 function formatDoctor(report) {
-  const { nodeVersion, codex, plugin, config, contractCheck, ping } = report;
+  const { nodeVersion, codex, plugin, config, contractCheck, ping, update } = report;
   const { globalConfig, effectiveConfig, workspaceConfigOverridden } = report;
   return [
     `Node ${nodeVersion}`,
@@ -159,12 +200,14 @@ function formatDoctor(report) {
     `Antigravity plugin ${plugin.exists ? plugin.pluginDir : '(absent)'}`,
     formatPluginReadiness(plugin),
     ...(plugin.exists || plugin.profile ? [formatActiveProfile(plugin)] : []),
+    ...formatPluginUpdate(update),
     `Cospan config ${config.path}`,
     `  Global ${formatDispatchSettings(globalConfig)}`,
     `  Effective ${formatDispatchSettings(effectiveConfig)}`,
     ...(workspaceConfigOverridden ? ['Warning — Workspace config overrides Codex settings.'] : []),
     ...formatContract(contractCheck),
     ...formatPing(ping),
+    ...(report.quota ? ['', formatQuota(report.quota, { compact: true })] : []),
     '',
     ...formatDiagnostics(report),
   ].join('\n');
@@ -216,7 +259,11 @@ function statsFilters(opts) {
 
 function cmdStats(opts) {
   requireExclusive(opts, 'days', 'all');
-  return collectCodexStats(statsFilters(opts));
+  return collectCodexStats({
+    ...statsFilters(opts),
+    includeCodexSessions: opts['include-codex-sessions'],
+    codexSessionsDir: opts['codex-sessions-dir'],
+  });
 }
 
 const COMMANDS = {
@@ -242,9 +289,19 @@ const COMMANDS = {
     run: cmdProfile,
     format: (report, _, args) => formatProfile(report, args.length > 0),
   },
-  doctor: { flags: ['check', 'ping', 'offline'], run: runAgyCodexDoctor, format: formatDoctor },
+  doctor: {
+    flags: ['check', 'ping', 'quota', 'offline'],
+    run: runAgyCodexDoctor,
+    format: formatDoctor,
+  },
+  quota: {
+    flags: ['offline', 'codex-sessions-dir:'],
+    run: (opts) =>
+      readCodexQuota({ offline: opts.offline, sessionsDir: opts['codex-sessions-dir'] }),
+    format: formatQuota,
+  },
   stats: {
-    flags: ['days:', 'workspace:', 'all'],
+    flags: ['days:', 'workspace:', 'all', 'include-codex-sessions', 'codex-sessions-dir:'],
     run: cmdStats,
     format: (report, opts) => formatStatsReport(report, statsFilters(opts)),
   },

@@ -1,10 +1,30 @@
+import { createHash } from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { formatTextOutcome, runCliAsync, validateToolCwd } from './exec.mjs';
-import { FLOW_MCP_TOOL, runFlowMcpTool } from './flow-tool.mjs';
+import {
+  appendPermissionFlags,
+  FLOW_MCP_TOOL,
+  PERMISSION_PROPERTIES,
+  runFlowMcpTool,
+} from './flow-tool.mjs';
 
 // Standalone copy (installer.mjs copies src/mcp/ verbatim into Codex plugins); revisit if bundled.
 const TARGET_ENUM = ['agy', 'codex', 'claude', 'dsh', 'grok'];
-// Exact union of TARGET_EFFORTS values across all drivers (asserted in mcp-install.test.mjs).
-const EFFORT_ENUM = ['off', 'none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'];
+const CODEX_EFFORTS = [
+  'none',
+  'minimal',
+  'low',
+  'medium',
+  'high',
+  'xhigh',
+  'max',
+  'ultra',
+  'persistent',
+];
+// Static fallback across all drivers. The installed CLI supplies cache additions on tools/list.
+const EFFORT_ENUM = ['off', ...CODEX_EFFORTS];
 const CWD_PROP = {
   type: 'string',
   description: 'Absolute path to the workspace/repository directory.',
@@ -14,15 +34,21 @@ const MODEL_PARAM_DESC =
   'neon/carbon/hydrogen/opus/sonnet, haiku/fable, flash/pro/v4.1-flash/v4-pro, build/fast), ' +
   'explicit full model ID, or <provider>/<model>. Omit when unspecified to use cospan ' +
   'effective defaults; never guess version numbers or append effort suffixes.';
-const EFFORT_PARAM_DESC =
-  'Optional reasoning effort override. Pass separately instead of appending ' +
-  'effort suffixes (such as -medium) to model. Supported values per target: ' +
-  'agy: low|medium|high|xhigh (xhigh on neon, hydrogen); ' +
-  'codex: none|minimal|low|medium|high|xhigh|max|ultra; ' +
-  'claude: low|medium|high|xhigh|max; ' +
-  'dsh: off|low|high|max; ' +
-  'grok: none|minimal|low|medium|high|xhigh|max. ' +
-  'Pass only values supported by the chosen target.';
+function effortDescription(codex) {
+  return (
+    'Optional reasoning effort override. Pass separately instead of appending ' +
+    'effort suffixes (such as -medium) to model. Supported values per target: ' +
+    'agy: low|medium|high|xhigh (xhigh on neon, hydrogen); ' +
+    `codex: ${codex.join('|')} ` +
+    '(persistent requires model support, e.g. astra); ' +
+    'claude: low|medium|high|xhigh|max; ' +
+    'dsh: off|low|high|max; ' +
+    'grok: none|minimal|low|medium|high|xhigh|max. ' +
+    'Pass only values supported by the chosen target.'
+  );
+}
+
+const EFFORT_PARAM_DESC = effortDescription(CODEX_EFFORTS);
 
 export const TOOLS = [
   {
@@ -43,12 +69,7 @@ export const TOOLS = [
             'Set true for read-only inspection/review/research; ' +
             'false (default) allows workspace edits.',
         },
-        restricted: {
-          type: 'boolean',
-          description:
-            'Set true to opt into OS sandboxing; ' +
-            'false/omitted uses cospan config default ("unrestricted").',
-        },
+        ...PERMISSION_PROPERTIES,
         raw: {
           type: 'boolean',
           description: 'Set true to skip the cospan protocol envelope and send raw prompt text.',
@@ -132,9 +153,12 @@ export const TOOLS = [
           description: 'Optional target filter when `last: true`.',
         },
         prompt: { type: 'string', description: 'Delta follow-up prompt for the resumed session.' },
+        ...PERMISSION_PROPERTIES,
         restricted: {
           type: 'boolean',
-          description: 'Optional override to opt into OS sandboxing on the continued turn.',
+          description:
+            'Set true to request OS sandboxing on the continued turn. False or omitted leaves ' +
+            'the previous job permissions (or cospan config default) unless unrestricted is true.',
         },
         model: { type: 'string', description: MODEL_PARAM_DESC },
         effort: { type: 'string', enum: EFFORT_ENUM, description: EFFORT_PARAM_DESC },
@@ -190,10 +214,7 @@ export const TOOLS = [
         cwd: CWD_PROP,
         to: { type: 'string', enum: TARGET_ENUM, description: 'Target harness ID.' },
         prompt: { type: 'string', description: 'Short question to ask.' },
-        restricted: {
-          type: 'boolean',
-          description: 'Optional override to opt into OS sandboxing.',
-        },
+        ...PERMISSION_PROPERTIES,
         model: { type: 'string', description: MODEL_PARAM_DESC },
         effort: { type: 'string', enum: EFFORT_ENUM, description: EFFORT_PARAM_DESC },
         timeout: { type: 'string', description: 'Optional timeout (default "2m").' },
@@ -204,6 +225,38 @@ export const TOOLS = [
   FLOW_MCP_TOOL,
 ];
 
+// Marketplace installs contain only src/mcp. Use the CLI's cache parser and validation
+// rules, refreshing discovery on a cache change without launching any target harness.
+let previous;
+export async function listTools(cospanBin) {
+  const home = process.env.CODEX_HOME || path.join(os.homedir(), '.codex');
+  const file = path.resolve(home, 'models_cache.json');
+  try {
+    const stat = fs.statSync(file, { bigint: true });
+    if (!stat.isFile()) return TOOLS;
+    const version = [stat.dev, stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].join(':');
+    const key = JSON.stringify([cospanBin, file, version]);
+    const content = createHash('sha256').update(fs.readFileSync(file)).digest('hex');
+    if (previous?.key === key && previous.content === content) return previous.tools;
+    const result = await runCliAsync(cospanBin, ['_codex_efforts'], {});
+    if (result.exitCode !== 0) return TOOLS;
+    const codex = JSON.parse(result.stdout);
+    if (!Array.isArray(codex) || !codex.every((e) => typeof e === 'string')) return TOOLS;
+    const tools = structuredClone(TOOLS);
+    for (const tool of tools) {
+      const effort = tool.inputSchema.properties.effort;
+      if (!effort) continue;
+      effort.enum = [...new Set([...EFFORT_ENUM, ...codex])];
+      effort.description = effortDescription(codex);
+    }
+    previous = { key, content, tools };
+    return tools;
+  } catch {
+    previous = null;
+    return TOOLS;
+  }
+}
+
 const EXIT_STATUS_LABELS = {
   0: 'done',
   2: 'running',
@@ -212,12 +265,18 @@ const EXIT_STATUS_LABELS = {
   5: 'attention',
 };
 
-function appendCommonExecFlags(cliArgs, args) {
-  if (args.restricted === true) cliArgs.push('--restricted');
-  else if (args.restricted === false) cliArgs.push('--unrestricted');
+async function runExecTool(cospanBin, cliArgs, args, cwd, env) {
+  const error = appendPermissionFlags(cliArgs, args);
+  if (error) return error;
   if (args.model) cliArgs.push('--model', String(args.model));
   if (args.effort) cliArgs.push('--effort', String(args.effort));
   if (args.timeout) cliArgs.push('--timeout', String(args.timeout));
+  const res = await runCliAsync(cospanBin, cliArgs, {
+    cwd,
+    stdinText: String(args.prompt ?? ''),
+    env,
+  });
+  return formatTextOutcome(res, res.exitCode !== 0);
 }
 
 function parseWaitIds(args) {
@@ -242,13 +301,7 @@ const TOOL_HANDLERS = {
     const cliArgs = ['send', '--to', String(args.to || ''), '--stdin', '--json'];
     if (args.readonly) cliArgs.push('--readonly');
     if (args.raw) cliArgs.push('--raw');
-    appendCommonExecFlags(cliArgs, args);
-    const res = await runCliAsync(cospanBin, cliArgs, {
-      cwd,
-      stdinText: String(args.prompt ?? ''),
-      env,
-    });
-    return formatTextOutcome(res, res.exitCode !== 0);
+    return runExecTool(cospanBin, cliArgs, args, cwd, env);
   },
 
   async cospan_wait(cospanBin, args, cwd, env) {
@@ -282,13 +335,7 @@ const TOOL_HANDLERS = {
       cliArgs.push('--id', String(args.id || ''));
     }
     cliArgs.push('--stdin', '--json');
-    appendCommonExecFlags(cliArgs, args);
-    const res = await runCliAsync(cospanBin, cliArgs, {
-      cwd,
-      stdinText: String(args.prompt ?? ''),
-      env,
-    });
-    return formatTextOutcome(res, res.exitCode !== 0);
+    return runExecTool(cospanBin, cliArgs, args, cwd, env);
   },
 
   async cospan_result(cospanBin, args, cwd, env) {
@@ -310,13 +357,7 @@ const TOOL_HANDLERS = {
 
   async cospan_ask(cospanBin, args, cwd, env) {
     const cliArgs = ['ask', '--to', String(args.to || ''), '--stdin'];
-    appendCommonExecFlags(cliArgs, args);
-    const res = await runCliAsync(cospanBin, cliArgs, {
-      cwd,
-      stdinText: String(args.prompt ?? ''),
-      env,
-    });
-    return formatTextOutcome(res, res.exitCode !== 0);
+    return runExecTool(cospanBin, cliArgs, args, cwd, env);
   },
 
   async cospan_flow(cospanBin, args, cwd, env) {

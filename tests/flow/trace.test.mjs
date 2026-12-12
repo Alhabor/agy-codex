@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {
   createFlowTrace,
+  recordTraceStep,
   renderTraceFooter,
   renderTraceMarkdown,
   summarizeTrace,
@@ -17,7 +18,7 @@ function hasIncrementalStepOnDisk(savedTrace) {
   if (!fs.existsSync(savedTrace)) return false;
   try {
     const disk = JSON.parse(fs.readFileSync(savedTrace, 'utf8'));
-    return Array.isArray(disk.steps) && disk.steps.length >= 1;
+    return disk.steps?.some((step) => step.stage === 'step2' && step.status === 'running');
   } catch {
     return false;
   }
@@ -126,6 +127,43 @@ test('summarizeTrace, renderTraceMarkdown, shortModelLabel, and renderTraceFoote
   assert.match(footer, /cospan flow trace flow-261125000000-abc123 --markdown/);
 });
 
+test('closed traces accept terminal updates only for registered job IDs', () => {
+  const trace = createFlowTrace({ flowId: 'flow-closed', flowName: 'test' });
+  const ctx = { trace, closed: false };
+  recordTraceStep(ctx, { stage: 'lead', jobId: 'registered', status: 'running' });
+  ctx.closed = true;
+  recordTraceStep(ctx, { jobId: 'new', status: 'error' });
+  recordTraceStep(ctx, { stage: 'anonymous' });
+  recordTraceStep(ctx, { jobId: 'registered', status: 'error', summary: 'step failed' });
+  trace.close();
+  trace.record({ jobId: 'late', status: 'canceled' });
+  assert.equal(trace.steps.length, 1);
+  assert.equal(trace.steps[0].stage, 'lead');
+  assert.equal(trace.steps[0].status, 'error');
+  assert.equal(trace.steps[0].summary, 'step failed');
+});
+
+function spawnHangingWorker(repo, flowId, leadId) {
+  const roster = path.join(repo, 'test.roster.json');
+  fs.writeFileSync(
+    roster,
+    JSON.stringify({
+      flow_id: flowId,
+      repo_root: repo,
+      workers: { child: { name: 'child', target: 'agy', readonly: true } },
+    })
+  );
+  const spawn = runFlowCospan(
+    ['flow', 'spawn', 'child', '--json', '--prompt', 'TRIGGER_HANG_STEP'],
+    {
+      cwd: repo,
+      env: { COSPAN_FLOW_ROSTER: roster, COSPAN_PARENT_JOB_ID: leadId },
+    }
+  );
+  assert.equal(spawn.code, 0, spawn.stderr);
+  return JSON.parse(spawn.stdout).job_id;
+}
+
 test('flow persists compact .trace.json incrementally and handles missing files', async () => {
   const repo = makeTempGitRepo('cospan-trace-test-', '# trace test\n');
   const cfgDir = `${repo}-cospan-cfg`;
@@ -217,14 +255,29 @@ test('flow persists compact .trace.json incrementally and handles missing files'
     });
     assert.equal(liveStart.code, 0, liveStart.stderr);
     const { flow_id: liveId } = JSON.parse(liveStart.stdout);
+    let directId;
+    let workerId;
     try {
       const liveTrace = await waitForIncrementalTraceStep(liveId, repo, cfgDir);
       assert.ok(liveTrace, 'expected incremental .trace.json flush while flow is still running');
       assert.equal(liveTrace.steps[0].stage, 'step1');
+      assert.equal(liveTrace.steps[0].status, 'done');
       assert.equal(liveTrace.finishedAt, null);
+      directId = liveTrace.steps.find((s) => s.stage === 'step2').jobId;
+      workerId = spawnHangingWorker(repo, liveId, directId);
     } finally {
-      assert.equal(runFlowCospan(['cancel', liveId], { cwd: repo }).code, 0);
-      runFlowCospan(['wait', liveId, '--timeout', '15s'], { cwd: repo });
+      const canceled = runFlowCospan(['cancel', liveId], { cwd: repo });
+      assert.equal(canceled.code, 0, canceled.stderr);
+      assert.equal(runFlowCospan(['wait', liveId, '--timeout', '15s'], { cwd: repo }).code, 4);
+    }
+    process.env.COSPAN_HOME = cfgDir;
+    const saved = JSON.parse(fs.readFileSync(traceFilePath(liveId, repo), 'utf8'));
+    assert.ok(saved.finishedAt);
+    assert.equal(saved.steps.length, 3);
+    for (const jobId of [directId, workerId]) {
+      const step = saved.steps.find((s) => s.jobId === jobId);
+      assert.equal(step?.status, 'canceled');
+      assert.ok(step.finishedAt);
     }
   } finally {
     delete process.env.COSPAN_HOME;

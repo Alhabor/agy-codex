@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { setImmediate } from 'node:timers/promises';
 import {
   computePorcelainDelta,
   FOOTER_DELTA_HEADER,
@@ -16,10 +17,14 @@ import {
   resolveCodexDisableNotify,
   resolveEffectivePermissions,
   resolveJobModelAndEffort,
+  workspaceTrajectoryDir,
 } from '../targets/config.mjs';
 import { die, durationToMs } from './contract.mjs';
+import { withStateLock } from './state-lock.mjs';
 import {
   finishJob,
+  liveJobStatus,
+  loadState,
   makeJobId,
   repoRoot,
   updateJob,
@@ -31,6 +36,7 @@ import {
   resolveJobAttribution,
   runWorkerLifecycle,
   spawnDetachedWorkerProcess,
+  throwIfWorkerCanceled,
 } from './worker-shared.mjs';
 
 function buildInitialJobRecord(p) {
@@ -59,8 +65,75 @@ function resolveRequiredTargetBinary(driver) {
 }
 
 export function launchDetachedJob(opts) {
+  const driver = getDriver(opts.target);
+  const root = repoRoot(opts.cwd);
+  const { conversationId } = opts;
+  if (!conversationId) return spawnAndRegisterJob(opts, driver, root);
+
+  // A flow may override cwd, but the session must keep its original state and lock directory.
+  const priorCwd = opts.prior?.cwd;
+  if (priorCwd && workspaceTrajectoryDir(repoRoot(priorCwd)) !== workspaceTrajectoryDir(root)) {
+    die(
+      `cannot continue ${driver.id} conversation ${conversationId} in a different repository root`
+    );
+  }
+
+  const dir = workspaceStateDir(root);
+  // Serialize CLI and flow resumes through registration. updateState takes state.lock,
+  // so release the read lock before spawning and keep only continue.lock across both.
+  return withStateLock(path.join(dir, 'continue.lock'), () => {
+    withStateLock(path.join(dir, 'state.lock'), () => {
+      const running = loadState(root).jobs?.find(
+        (job) =>
+          job.target === driver.id &&
+          job.conversation_id === conversationId &&
+          liveJobStatus(job) === 'running'
+      );
+      if (running) {
+        die(`job ${running.id} is already running on ${driver.id} conversation ${conversationId}`);
+      }
+    });
+    return spawnAndRegisterJob(opts, driver, root);
+  });
+}
+
+function workerEnvironment(opts, driver, cwd) {
+  const { env } = opts;
+  if (driver.id !== 'codex') return { targetEnv: env };
+  const effectiveEnv = env ? { ...process.env, ...env } : process.env;
+  const home = opts.codexHome || effectiveEnv.CODEX_HOME;
+  const codexHome = home ? path.resolve(cwd, home) : undefined;
+  const targetEnv = { ...env };
+  if (codexHome) targetEnv.CODEX_HOME = codexHome;
+  let credentials;
+  for (const key of ['CODEX_API_KEY', 'OPENAI_API_KEY']) {
+    if (!Object.hasOwn(targetEnv, key)) continue;
+    credentials ??= {};
+    credentials[key] = targetEnv[key];
+    delete targetEnv[key];
+  }
+  return {
+    codexHome,
+    effectiveEnv,
+    credentials,
+    targetEnv: Object.keys(targetEnv).length ? targetEnv : null,
+  };
+}
+
+// The detached worker inherits process.env synchronously. Pass key overrides only at spawn
+// so neither the serialized job specification nor subsequent jobs retain credentials.
+function spawnWorker(id, cwd, logFile, credentials) {
+  const previous = process.env;
+  try {
+    if (credentials) process.env = { ...previous, ...credentials };
+    return spawnDetachedWorkerProcess(id, cwd, logFile);
+  } finally {
+    if (credentials) process.env = previous;
+  }
+}
+
+function spawnAndRegisterJob(opts, driver, root) {
   const {
-    target,
     prompt,
     readonly,
     permissions = null,
@@ -73,19 +146,22 @@ export function launchDetachedJob(opts) {
     conversationId = null,
     continuedFrom = null,
     restartedFrom = null,
-    callerHost = null,
-    callerSessionId = null,
-    env = null,
-    flowMeta = null,
+    callerHost,
+    callerSessionId,
+    flowMeta,
     cwd = process.cwd(),
   } = opts;
-  const driver = getDriver(target);
   const binary = resolveRequiredTargetBinary(driver);
-  const root = repoRoot(cwd);
-  const { config } = loadEffectiveConfig({ workspaceRoot: root, explicitConfigPath });
+  const { codexHome, effectiveEnv, targetEnv, credentials } = workerEnvironment(opts, driver, cwd);
+  const { config } = loadEffectiveConfig({
+    workspaceRoot: root,
+    explicitConfigPath,
+    codexHome,
+    env: effectiveEnv,
+  });
   const disableNotify = driver.id === 'codex' && resolveCodexDisableNotify(config);
   const effectivePermissions = permissions || resolveEffectivePermissions(config, driver.id);
-  const resolvedCfg = resolveJobModelAndEffort({ driver, model, effort, config, prior });
+  const resolvedCfg = resolveJobModelAndEffort({ driver, model, effort, config, prior, codexHome });
   const id = makeJobId(driver.id);
   const paths = buildJobArtifactPaths(path.join(workspaceStateDir(root), 'jobs'), id);
 
@@ -111,13 +187,13 @@ export function launchDetachedJob(opts) {
     continued_from: continuedFrom,
     restarted_from: restartedFrom,
     ...(disableNotify ? { disable_notify: true } : {}),
-    ...(env ? { env } : {}),
+    ...(targetEnv ? { env: targetEnv } : {}),
     root,
     created_at: new Date().toISOString(),
   };
   fs.writeFileSync(paths.spec_file, JSON.stringify(spec, null, 2) + '\n');
 
-  const child = spawnDetachedWorkerProcess(id, cwd, paths.log_file);
+  const child = spawnWorker(id, cwd, paths.log_file, credentials);
   const record = buildInitialJobRecord({
     id,
     driverId: driver.id,
@@ -139,7 +215,14 @@ export function launchDetachedJob(opts) {
 function appendWorkspaceDeltaReport(baseDeliverable, spec, delta, initialWarnings) {
   let deliverable = baseDeliverable;
   let hasWarnings = initialWarnings;
-  if (spec.readonly && delta.length > 0) {
+  if (delta === null) {
+    hasWarnings = true;
+    if (!spec.raw || spec.readonly) {
+      deliverable +=
+        `\n\n---\n${FOOTER_WARNING_HEADER} git status failed. ` +
+        'Workspace changes could not be verified. See the worker log for details.';
+    }
+  } else if (spec.readonly && delta.length > 0) {
     hasWarnings = true;
     deliverable +=
       `\n\n---\n${FOOTER_WARNING_HEADER} Job ran with --readonly, ` +
@@ -162,11 +245,11 @@ function finalizeCompletedWorkerJob({
   spec,
   driver,
   started,
-  beforePorcelain,
+  delta,
   runResult,
   root,
+  signal,
 }) {
-  const delta = computePorcelainDelta(beforePorcelain, gitPorcelain(spec.cwd));
   const { deliverable, hasWarnings } = appendWorkspaceDeltaReport(
     (runResult.payload?.response || '').trimEnd(),
     spec,
@@ -185,11 +268,14 @@ function finalizeCompletedWorkerJob({
   const job = finishJob(
     jobId,
     deliverable + '\n',
-    {
-      status: 'done',
-      warnings: hasWarnings,
-      native: runResult.native,
-      ...(runResult.payload?.usage ? { usage: runResult.payload.usage } : {}),
+    (current) => {
+      throwIfWorkerCanceled(signal, current, runResult.native);
+      return {
+        status: 'done',
+        warnings: hasWarnings,
+        native: runResult.native,
+        ...(runResult.payload?.usage ? { usage: runResult.payload.usage } : {}),
+      };
     },
     root
   );
@@ -225,11 +311,20 @@ export async function cmdWorker(jobId) {
   await runWorkerLifecycle(jobId, {
     async run({ job, spec, root, signal }) {
       const driver = getDriver(spec.target);
-      const beforePorcelain = gitPorcelain(spec.cwd);
+      const probeGit = async (probe, native) => {
+        const result = probe(spec.cwd);
+        // A signal queued during spawnSync needs a poll phase. The first immediate may
+        // still run in the current turn, so wait for the next turn before continuing.
+        await setImmediate();
+        await setImmediate();
+        throwIfWorkerCanceled(signal, job, native);
+        return result;
+      };
+      const beforePorcelain = await probeGit(gitPorcelain);
       const wrappedPrompt = wrapPrompt({
         prompt: spec.prompt,
         cwd: spec.cwd,
-        branch: gitBranch(spec.cwd),
+        branch: spec.raw || spec.conversation_id ? null : await probeGit(gitBranch),
         readonly: spec.readonly,
         preExistingPorcelain: beforePorcelain,
         isContinuation: Boolean(spec.conversation_id),
@@ -265,20 +360,19 @@ export async function cmdWorker(jobId) {
         conversation: rememberSession,
       });
       if (runResult.payload?.conversation_id) rememberSession(runResult.payload.conversation_id);
-      if (signal.aborted) {
-        throw Object.assign(new Error('Execution canceled.'), {
-          reason: 'canceled',
-          native: runResult.native,
-        });
-      }
+      throwIfWorkerCanceled(signal, job, runResult.native);
+      const afterPorcelain =
+        beforePorcelain === null ? null : await probeGit(gitPorcelain, runResult.native);
       finalizeCompletedWorkerJob({
         jobId,
         spec,
         driver,
         started,
-        beforePorcelain,
+        delta:
+          afterPorcelain === null ? null : computePorcelainDelta(beforePorcelain, afterPorcelain),
         runResult,
         root,
+        signal,
       });
     },
   });

@@ -8,6 +8,7 @@ import {
   resolveEffectivePermissions,
 } from '../runtime/targets/config.mjs';
 import { DEFAULT_ASK_TIMEOUT, die, durationToMs } from '../runtime/jobs/contract.mjs';
+import { formatFlowRerunCommand } from '../runtime/jobs/diagnostics.mjs';
 import {
   pickExplicitPermission,
   readTaskPrompt,
@@ -379,13 +380,21 @@ function resolveExistingJobCwd(job, fallbackRoot, explicitCwd = null) {
   return targetCwd;
 }
 
+function recoveryAccess(opts, prior) {
+  return {
+    readonly: Boolean(prior.readonly || opts.readonly),
+    permissions: pickExplicitPermission(opts, prior.permissions || null),
+  };
+}
+
 export async function cmdContinue(opts) {
   validatePermissionsFlags(opts);
   validateWaitFlags(opts);
   const root = repoRoot();
   const { job: prev, root: jobRoot } = resolveContinuationSourceJob(opts, root);
   if (liveJobStatus(prev) === 'running') {
-    die(`job ${prev.id} is still running — wait for it or cancel it before continuing`);
+    const session = prev.conversation_id ? ` on conversation ${prev.conversation_id}` : '';
+    die(`job ${prev.id} is still running${session} — wait for it or cancel it before continuing`);
   }
   if (!prev.conversation_id) {
     die(
@@ -404,8 +413,7 @@ export async function cmdContinue(opts) {
   const record = launchDetachedJob({
     target: prev.target,
     prompt,
-    readonly: opts.readonly !== undefined ? Boolean(opts.readonly) : Boolean(prev.readonly),
-    permissions: pickExplicitPermission(opts, prev.permissions || null),
+    ...recoveryAccess(opts, prev),
     explicitConfigPath: opts.config,
     raw: opts.raw !== undefined ? Boolean(opts.raw) : Boolean(prev.raw),
     model: opts.model,
@@ -452,12 +460,8 @@ export async function cmdRestart(opts) {
   const root = repoRoot();
   const { job: prev, root: jobRoot } = resolveJob(prevId, root);
   if (prev.target === 'flow') {
-    const rawTarget = String(prev.flow_specifier || prev.model || '<flow-name>');
-    const flowTarget = /\s/u.test(rawTarget) ? JSON.stringify(rawTarget) : rawTarget;
-    die(
-      `cannot \`restart\` flow job ${prev.id}; ` +
-        `rerun with \`cospan flow ${flowTarget} --prompt "..."\``
-    );
+    const rerun = formatFlowRerunCommand(prev);
+    die(`cannot \`restart\` flow job ${prev.id}; rerun with \`${rerun}\``);
   }
   if (liveJobStatus(prev) === 'running') {
     die(`job ${prev.id} is still running — cancel it before restarting`);
@@ -471,8 +475,7 @@ export async function cmdRestart(opts) {
   const record = launchDetachedJob({
     target: spec.target,
     prompt: spec.prompt,
-    readonly: spec.readonly,
-    permissions: pickExplicitPermission(opts, spec.permissions || null),
+    ...recoveryAccess(opts, spec),
     explicitConfigPath: opts.config,
     raw: spec.raw,
     model: opts.model,

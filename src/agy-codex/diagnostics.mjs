@@ -1,12 +1,26 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { BUILTIN_CONFIG, globalConfigFilePath } from '../runtime/targets/config.mjs';
+import {
+  CODEX_TIERS,
+  compareGenerations,
+  isActiveCodexModel,
+  latestCodexModel,
+  parseGptGeneration,
+  readCodexModelsCache,
+  resolveCodexHome,
+  resolveCodexUpgrade,
+  usesCodexApiKey,
+} from '../runtime/targets/codex-models-cache.mjs';
+import {
+  configCodexContext,
+  globalConfigFilePath,
+  resolveTargetRouting,
+} from '../runtime/targets/config.mjs';
+import { readTomlString, scanTomlKeys } from './codex-toml.mjs';
 import { DEFAULT_PROFILE, PROFILE_DETAILS, validateProfileName } from './rule-profiles.mjs';
 
-function defaultCodexHome() {
-  return process.env.CODEX_HOME || path.join(os.homedir(), '.codex');
-}
+const SUBAGENT_FIELD = '[agents].default_subagent_model';
 
 function readOptionalText(file) {
   try {
@@ -14,14 +28,6 @@ function readOptionalText(file) {
   } catch (error) {
     return { text: null, error: error.code === 'ENOENT' ? null : error.message };
   }
-}
-
-function parseModels(text) {
-  const data = JSON.parse(text);
-  if (!Array.isArray(data?.models)) throw new Error('expected a models array');
-  return data.models
-    .map((model) => ({ slug: model?.slug || model?.id, visibility: model?.visibility ?? null }))
-    .filter(({ slug }) => typeof slug === 'string' && slug.length > 0);
 }
 
 function missingModelWarning(shortcut, slug, profile) {
@@ -33,25 +39,16 @@ function missingModelWarning(shortcut, slug, profile) {
 }
 
 export function inspectCodexModelsCache({
-  codexHome = defaultCodexHome(),
-  config = BUILTIN_CONFIG,
+  config,
+  codexHome,
+  env,
   profile = DEFAULT_PROFILE,
 } = {}) {
   profile = validateProfileName(profile);
-  const file = path.join(codexHome, 'models_cache.json');
-  const { text, error } = readOptionalText(file);
-  const warnings = [];
-  let models = [];
-  let readable = false;
-  if (error) warnings.push(`Could not read ${file}: ${error}`);
-  if (text !== null) {
-    try {
-      models = parseModels(text);
-      readable = true;
-    } catch (cause) {
-      warnings.push(`Could not parse ${file}: ${cause.message}`);
-    }
-  }
+  const context = configCodexContext(config, { codexHome, env });
+  const { path: file, exists, readable, models, error } = readCodexModelsCache(context.codexHome);
+  const warnings = error ? [error] : [];
+  const routing = resolveTargetRouting('codex', config, { codexHome: context.codexHome, env });
 
   const required = new Set(['sol']);
   for (const { model, alternative } of PROFILE_DETAILS[profile].routing) {
@@ -60,8 +57,8 @@ export function inspectCodexModelsCache({
   }
   const slugs = new Set(models.map(({ slug }) => slug));
   const mappings = {};
-  for (const shortcut of ['sol', 'astra', 'terra', 'luna']) {
-    const slug = config.mappings?.codex?.[shortcut] ?? BUILTIN_CONFIG.mappings.codex[shortcut];
+  for (const shortcut of CODEX_TIERS) {
+    const slug = routing.mappings[shortcut];
     const available = readable ? slugs.has(slug) : null;
     mappings[shortcut] = { slug, available, required: required.has(shortcut) };
     if (available === false && required.has(shortcut)) {
@@ -70,68 +67,133 @@ export function inspectCodexModelsCache({
   }
   return {
     path: file,
-    exists: text !== null || error !== null,
+    exists,
     readable,
+    apiKeyMode: context.apiKeyMode,
     models,
     mappings,
     warnings,
   };
 }
 
-function readTomlString(value) {
-  const multi = value.match(/^(?:"""((?:[^"\\]|\\.|"(?!""))*)"""|'''([^']*(?:'(?!'')[^']*)*)''')/u);
-  if (multi) {
-    if (multi[2] !== undefined) return multi[2];
-    try {
-      return JSON.parse(`"${multi[1].replaceAll('"', '\\"')}"`);
-    } catch {
-      return multi[1];
-    }
-  }
-  const match = value.match(/^(?:"((?:[^"\\]|\\.)*)"|'([^']*)')/u);
-  if (!match) return null;
-  if (match[2] !== undefined) return match[2];
-  try {
-    return JSON.parse(`"${match[1]}"`);
-  } catch {
-    return match[1];
-  }
+function driftRecommendation(drift) {
+  const { same_tier_target: target, same_tier_available: available, available_models } = drift;
+  if (available) return `Set ${SUBAGENT_FIELD} to "${target}".`;
+  const notice =
+    available === false
+      ? `${target} is not yet available in models_cache.json.`
+      : `Could not verify whether ${target} is available because models_cache.json is unavailable.`;
+  const alternatives = available_models.length
+    ? ` Try a same-generation cached model (${available_models.join(', ')}) ` +
+      'at low or medium effort where supported.'
+    : '';
+  const keep = `You can keep ${drift.default_subagent_model} until ${target} is available.`;
+  return `${notice}${alternatives} ${keep}`;
 }
 
-function closesMultilineToml(value, delimiter) {
-  const content = delimiter === '"""' ? value.replace(/\\./gu, ' ') : value;
-  return content.includes(delimiter);
-}
+function inspectSubagentModelDrift(settings, cache, apiKeyMode) {
+  const { model, default_subagent_model } = settings;
+  if (!settings.agentsEnabled) return null;
+  const main = parseGptGeneration(model);
+  const subagent = parseGptGeneration(default_subagent_model);
+  if (!main || !subagent || compareGenerations(main, subagent) <= 0) return null;
 
-function scanTomlKeys(text) {
-  const top = new Map();
-  const agents = new Map();
-  let keys = top;
-  let multiline = null;
-  for (const line of text.split(/\r?\n/u)) {
-    const trimmed = line.trim();
-    if (multiline) {
-      if (closesMultilineToml(trimmed, multiline)) multiline = null;
-      continue;
-    }
-    if (/^\[{1,2}[^\]]+\]{1,2}(?:\s*#.*)?$/u.test(trimmed)) {
-      keys = /^\[\s*(?:agents|"agents"|'agents')\s*\](?:\s*#.*)?$/u.test(trimmed) ? agents : null;
-      continue;
-    }
-    const assignment = trimmed.match(/^(?:"(\w+)"|'(\w+)'|(\w+))\s*=\s*(.*)$/u);
-    if (assignment) {
-      const value = assignment[4];
-      keys?.set(assignment[1] ?? assignment[2] ?? assignment[3], value);
-      const opener = value.slice(0, 3);
-      if ((opener === '"""' || opener === "'''") && !closesMultilineToml(value.slice(3), opener)) {
-        multiline = opener;
-      }
-    }
+  const availableModels = new Set();
+  const sameTier = [];
+  for (const entry of cache.models) {
+    const { slug } = entry;
+    const cached = parseGptGeneration(slug);
+    if (!cached || compareGenerations(main, cached) !== 0) continue;
+    if (!isActiveCodexModel(entry, apiKeyMode)) continue;
+    availableModels.add(slug);
+    if (cached.tier === subagent.tier) sameTier.push(slug);
   }
-  return { top, agents };
+  const target = `gpt-${main.version}-${subagent.tier}`;
+  return {
+    code: 'subagent-model-version-drift',
+    model,
+    default_subagent_model,
+    same_tier_target: sameTier.includes(target) ? target : (sameTier.sort()[0] ?? target),
+    same_tier_available: cache.readable ? sameTier.length > 0 : null,
+    available_models: [...availableModels].sort(),
+  };
 }
 
-export function inspectCodexConfigToml({ codexHome = defaultCodexHome() } = {}) {
+function inspectModelAdvisory(field, slug, models, apiKeyMode) {
+  if (!slug) return null;
+  const upgrade = models.find((entry) => entry.slug === slug)?.upgrade;
+  if (upgrade?.model) {
+    const date = upgrade.retirement_at ? ` on ${upgrade.retirement_at}` : '';
+    const target = resolveCodexUpgrade(models, slug, apiKeyMode);
+    const advice = target
+      ? `Set ${field} to "${target}".`
+      : `The upgrade via "${upgrade.model}" has no active destination in this cache.`;
+    return {
+      code: 'codex-model-retirement',
+      field,
+      model: slug,
+      target,
+      ...(upgrade.retirement_at && { retirement_at: upgrade.retirement_at }),
+      message: `${field} (${slug}) is retiring${date} according to models_cache.json. ${advice}`,
+    };
+  }
+  const configured = parseGptGeneration(slug);
+  if (!configured) return null;
+  const target = latestCodexModel(models, configured.tier, apiKeyMode);
+  const latest = parseGptGeneration(target);
+  if (!latest || compareGenerations(latest, configured) <= 0) return null;
+  return {
+    code: 'codex-model-newer-version',
+    field,
+    model: slug,
+    target,
+    message:
+      `models_cache.json lists a newer active ${configured.tier} model (${target}). ` +
+      `Set ${field} to "${target}" to upgrade from ${slug}.`,
+  };
+}
+
+function addModelWarnings(report, modelsCache, codexHome, env) {
+  if (report.model_provider && report.model_provider.toLowerCase() !== 'openai') return;
+  if (!report.model && !(report.agentsEnabled && report.default_subagent_model)) return;
+  const cache = modelsCache ?? readCodexModelsCache(codexHome);
+  const apiKeyMode = cache.apiKeyMode ?? usesCodexApiKey({ codexHome, env });
+  const main = inspectModelAdvisory('model', report.model, cache.models, apiKeyMode);
+  const subagent = report.agentsEnabled
+    ? inspectModelAdvisory(SUBAGENT_FIELD, report.default_subagent_model, cache.models, apiKeyMode)
+    : null;
+  const drift = inspectSubagentModelDrift(report, cache, apiKeyMode);
+  if (drift) {
+    const context =
+      `Codex subagent model version drift. The main model (${report.model}) is newer than ` +
+      `${SUBAGENT_FIELD} (${report.default_subagent_model}).`;
+    if (subagent) subagent.message = `${context} ${subagent.message}`;
+    drift.message = subagent?.message ?? `${context} ${driftRecommendation(drift)}`;
+    report.subagentModelDrift = drift;
+  }
+
+  const advisories = [main, subagent].filter(Boolean);
+  if (advisories.length) {
+    report.modelAdvisories = advisories;
+    report.warnings.push(...advisories.map(({ message }) => message));
+  }
+  if (drift && !subagent) report.warnings.push(drift.message);
+}
+
+function readSubagentSettings(top, agents) {
+  const read = (key) => readTomlString(agents.get(key)) ?? readTomlString(top.get(key));
+  return {
+    default_subagent_model: read('default_subagent_model'),
+    default_subagent_reasoning_effort: read('default_subagent_reasoning_effort'),
+    agentsEnabled: agents.get('enabled') !== 'false',
+  };
+}
+
+export function inspectCodexConfigToml({
+  modelsCache,
+  env = process.env,
+  codexHome = modelsCache?.path ? path.dirname(modelsCache.path) : resolveCodexHome(null, env),
+} = {}) {
   const file = path.join(codexHome, 'config.toml');
   const { text, error } = readOptionalText(file);
   const warnings = [];
@@ -151,20 +213,20 @@ export function inspectCodexConfigToml({ codexHome = defaultCodexHome() } = {}) 
       `Deprecated top-level disable_response_storage in ${file}. Review and remove it.`
     );
   }
-  return {
+  const report = {
     path: file,
     exists: text !== null || error !== null,
     model: readTomlString(top.get('model') ?? ''),
     model_provider: modelProvider,
     openaiApiKeySet: Boolean(process.env.OPENAI_API_KEY),
     model_reasoning_effort: readTomlString(top.get('model_reasoning_effort') ?? ''),
-    default_subagent_model:
-      readTomlString(agents.get('default_subagent_model') ?? '') ??
-      readTomlString(top.get('default_subagent_model') ?? ''),
+    ...readSubagentSettings(top, agents),
     notifyConfigured: top.has('notify'),
     deprecatedDisableResponseStorage,
     warnings,
   };
+  addModelWarnings(report, modelsCache, codexHome, env);
+  return report;
 }
 
 function hasCodexMcpServer(file) {

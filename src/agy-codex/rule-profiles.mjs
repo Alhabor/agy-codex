@@ -3,6 +3,32 @@ import { cliCommandPrefix } from '../runtime/targets/package-bin.mjs';
 export const RULE_PROFILES = Object.freeze(['eco', 'balanced', 'thorough']);
 export const DEFAULT_PROFILE = 'balanced';
 
+export const CODEX_DISPATCH_RULE =
+  '**Never invoke raw `codex exec` directly** or through shell scripts, helper wrappers, ' +
+  'heredocs, or subprocess calls, even if earlier messages did so. This bypasses Cospan’s ' +
+  'sandbox settings, startup gate, job tracking, and default `agy-codex stats` reporting. ' +
+  'Route every headless Codex invocation through `cospan` (`send`, `ask`, or `flow`).';
+
+export function renderQuotaPolicy(cmd) {
+  // Keep the installed command's shell quoting, including escaped PowerShell apostrophes.
+  const script = /cospan\.mjs(?=["']$)/u;
+  const cli = script.test(cmd) ? cmd.replace(script, 'agy-codex.mjs') : 'agy-codex';
+  return [
+    `**Codex quota.** Run \`${cli} quota --json\` (read-only, zero model tokens) when asked ` +
+      'about remaining usage, reset times or reset credits (重置卡), and before heavy ' +
+      'multi-job runs or `astra` bursts at `max` or `ultra`. Check `source` and `advisory`. ' +
+      'Offline snapshots may be stale and cannot show reset credits.',
+    '',
+    '- `abundant`, a reset soon or a credit expiring within 48h allows profile defaults ' +
+      'or higher effort for hard tasks while quota is available. Flag expiring credits.',
+    '- `tight` calls for `sol` with `low` or `medium` effort. Reserve Codex for high-stakes ' +
+      'audits and stuck loops.',
+    '- `exhausted` always takes priority. Pause Codex dispatch and report the reset time ' +
+      'and whether reset credits are available. **Never automatically consume or redeem a ' +
+      'reset credit.**',
+  ].join('\n');
+}
+
 const ROUTING_TASKS = [
   ['Quick sanity check / trade-off Q&A', 'ask'],
   ['Plan or Diff adversarial review', 'send --readonly --restricted'],
@@ -180,9 +206,21 @@ export function renderCollaborationRule({
     'Never rely on ambient `~/.codex/config.toml` defaults (which vary per machine and may ' +
       'default to slow or high-cost tiers). Always route every Codex invocation through ' +
       '`cospan` (`cospan-codex`) with explicit `--model` and `--effort` (avoid `inherit` ' +
-      'unless the user explicitly asks for it). **Never invoke raw `codex exec` ' +
-      'directly**—even in long-lived sessions whose earlier history contains raw `codex exec` ' +
-      'commands.',
+      'unless the user explicitly asks for it).',
+    '',
+    CODEX_DISPATCH_RULE,
+    '',
+    renderQuotaPolicy(cmd),
+    '',
+    'Codex’s local `models_cache.json` supplies new GPT versions for automatic routing ' +
+      'and new reasoning levels without manual config edits. Honor explicit model pins.',
+    '',
+    'When the user says “Update agy-codex” or “帮我更新一下 agy-codex”, first run ' +
+      '`agy-codex doctor`. If the shim is unavailable, run ' +
+      '`node "<path>/bin/agy-codex.mjs" doctor` using the absolute CLI path. Follow the ' +
+      'recommended commands for the installation. Git checkouts use `agy-codex upgrade` ' +
+      'or `node "<path>/bin/agy-codex.mjs" upgrade`. For npm installs, use the package manager ' +
+      'update and reinstall commands that doctor reports. Reload Antigravity after the update.',
     '',
     `**${details.label}.** ${details.summary} ${details.bestFor}`,
     '',
