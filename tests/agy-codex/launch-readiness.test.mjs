@@ -33,6 +33,7 @@ function fixture(t) {
       XDG_CONFIG_HOME: path.join(home, '.config'),
       CODEX_HOME: path.join(home, '.codex'),
       COSPAN_HOME: cospanHome,
+      COSPAN_AGY_PLUGINS_DIR: path.dirname(plugin),
       COSPAN_CONFIG_DIR: cospanHome,
       AGY_CODEX_BIN_DIR: path.join(home, 'bin'),
       COSPAN_NO_UPDATE_CHECK: '1',
@@ -42,7 +43,7 @@ function fixture(t) {
       DSH_BIN: FAKE_FILES.dsh,
       GROK_BIN: FAKE_FILES.grok,
     },
-    ['COSPAN_CONFIG', 'COSPAN_AGY_PLUGINS_DIR']
+    ['COSPAN_CONFIG']
   );
   const run = (nodeArgs, cwd = dir) =>
     spawnSync(process.execPath, nodeArgs, { cwd, env, encoding: 'utf8', windowsHide: true });
@@ -301,6 +302,143 @@ test('doctor reports effective workspace settings from a nested repository direc
   assert.equal(report.globalConfig.model, 'corp-model');
   assert.equal(report.effectiveConfig.permissions, 'unrestricted');
   assert.equal(report.effectiveConfig.model, 'workspace-model');
+});
+
+test('Astra install, profile switches and doctor agree on send and ask defaults', (t) => {
+  const f = fixture(t);
+  const file = path.join(f.cospanHome, 'config.json');
+  const defaults = () => readJson(file).defaults.codex;
+  const install = (...args) => resultJson(f.cli('install', '--no-bin-link', '--json', ...args));
+  const profile = (name) => resultJson(f.cli('profile', name, '--json'));
+  assert.match(f.cli('--help').stdout, /--profile eco\|balanced\|thorough\|astra/u);
+  fs.mkdirSync(f.env.CODEX_HOME, { recursive: true });
+  const cache = path.join(f.env.CODEX_HOME, 'models_cache.json');
+  fs.writeFileSync(cache, JSON.stringify({ models: [{ slug: 'gpt-6.3-astra' }] }));
+  const installed = install('--profile', 'astra');
+  assert.equal(installed.state.profile, 'astra');
+  assert.deepEqual(installed.diagnostics.modelsCache.warnings, []);
+  const { suggestedPrompts } = readJson(path.join(f.plugin, 'plugin.json'));
+  assert.match(suggestedPrompts[1], /active profile/u);
+  assert.doesNotMatch(suggestedPrompts[1], /--model sol/u);
+  const expected = {
+    permissions: 'restricted',
+    disableNotify: true,
+    model: 'astra',
+    askModel: 'astra',
+    effort: 'high',
+    askEffort: 'low',
+  };
+  assert.deepEqual(defaults(), expected);
+  assert.equal(install().configFile.updated, false);
+  assert.equal(resultJson(f.cli('profile', '--show', '--json')).profile, 'astra');
+  const doctor = () => f.cli('doctor', '--check', '--offline');
+  assert.match(doctor().stdout, /Effective .*send gpt-6\.3-astra\/high · ask gpt-6\.3-astra\/low/u);
+  const models = [{ slug: 'gpt-6.4-astra' }, { slug: 'gpt-6.3-sol' }];
+  fs.writeFileSync(cache, JSON.stringify({ models }));
+  assert.match(doctor().stdout, /Effective .*send gpt-6\.4-astra\/high · ask gpt-6\.4-astra\/low/u);
+  for (const name of ['balanced', 'eco', 'thorough']) {
+    if (name === 'eco') install('--profile', name);
+    else profile(name);
+    const effort = name === 'thorough' ? 'high' : 'medium';
+    assert.deepEqual(defaults(), { permissions: 'restricted', disableNotify: true, effort });
+    assert.ok(doctor().stdout.includes(`send gpt-6.3-sol/${effort} · ask gpt-6.3-sol/low`));
+    profile('astra');
+    assert.deepEqual(defaults(), expected);
+  }
+});
+
+test('Astra preserves prior pins and independent manual overrides across reinstalls', (t) => {
+  const f = fixture(t);
+  const file = path.join(f.cospanHome, 'config.json');
+  const run = (...args) => resultJson(f.cli(...args, '--json'));
+  fs.mkdirSync(f.cospanHome, { recursive: true });
+  const codex = { model: 'corp/send', askModel: 'corp/ask', askEffort: 'medium' };
+  fs.writeFileSync(file, JSON.stringify({ defaults: { codex } }));
+  run('install', '--no-bin-link', '--profile', 'astra');
+  run('install', '--model-map', 'astra=corp/astra');
+  const config = readJson(file);
+  assert.equal(config.defaults.codex.model, 'astra');
+  assert.equal(config.defaults.codex.askModel, 'astra');
+  config.defaults.codex.askModel = 'corp/new-ask';
+  fs.writeFileSync(file, JSON.stringify(config));
+  run('install');
+  assert.equal(readJson(file).defaults.codex.askModel, 'corp/new-ask');
+  run('profile', 'balanced');
+  const restored = readJson(file).defaults.codex;
+  assert.equal(restored.model, 'corp/send');
+  assert.equal(restored.askModel, 'corp/new-ask');
+  assert.equal(restored.askEffort, 'medium');
+
+  const args = ['install', '--profile', 'astra', '--model-map', 'astra=corp/astra,sol=corp/sol'];
+  run(...args);
+  assert.equal(run(...args).configFile.updated, false);
+  const doctor = () => run('doctor', '--offline').effectiveConfig;
+  const mapped = doctor();
+  assert.equal(mapped.model, 'corp/astra');
+  assert.equal(mapped.askModel, 'corp/astra');
+  run('profile', 'eco');
+  assert.equal(doctor().model, 'corp/sol');
+});
+
+test('Astra restores raw pins on switch and uninstall before a balanced reinstall', (t) => {
+  const f = fixture(t);
+  const file = path.join(f.cospanHome, 'config.json');
+  const run = (...args) => resultJson(f.cli(...args, '--json'));
+  const install = (codex) => {
+    fs.writeFileSync(file, JSON.stringify({ defaults: { codex } }));
+    const { state } = run('install', '--no-bin-link', '--profile', 'astra');
+    assert.deepEqual(state.preAstraDefaults, codex);
+  };
+  const check = (codex) => {
+    const expected = { ...codex, permissions: 'restricted', disableNotify: true };
+    assert.deepEqual(readJson(file).defaults.codex, expected);
+  };
+  const equal = { model: 'astra', askModel: 'astra', effort: 'high', askEffort: 'low' };
+  run('install', '--no-bin-link', '--profile', 'balanced');
+  install(equal);
+  run('profile', 'balanced');
+  check(equal);
+  const custom = { model: 'corp/custom', askModel: 'corp/ask', effort: 'max', askEffort: 'high' };
+  install(custom);
+  run('install');
+  run('uninstall');
+  check(custom);
+  run('install', '--no-bin-link', '--profile', 'balanced');
+  check(custom);
+});
+
+test('Astra plans rule, defaults and ping against pending custom mappings', (t) => {
+  const f = fixture(t);
+  const run = (...args) => resultJson(f.cli(...args, '--json'));
+  const slug = 'corp/astra';
+  const models = [{ slug, supported_reasoning_levels: ['medium', 'high'] }];
+  fs.mkdirSync(f.env.CODEX_HOME, { recursive: true });
+  fs.writeFileSync(path.join(f.env.CODEX_HOME, 'models_cache.json'), JSON.stringify({ models }));
+  const flags = ['--profile', 'astra', '--model-map', `astra=${slug}`];
+  const install = run('install', '--no-bin-link', ...flags);
+  assert.match(install.diagnostics.modelsCache.warnings.join(' '), /low → medium.*max → high/u);
+  const rule = () => fs.readFileSync(path.join(f.plugin, 'rules', 'AGENTS.md'), 'utf8');
+  assert.match(rule(), /Quick sanity check.*--model astra --effort medium/u);
+  assert.doesNotMatch(rule(), /--model astra --effort (low|max|ultra)/u);
+  const { effectiveConfig, ping } = run('doctor', '--ping');
+  assert.equal(effectiveConfig.askModel, slug);
+  assert.equal(effectiveConfig.askEffort, 'medium');
+  assert.equal(ping.ok, true);
+  assert.equal(ping.model, slug);
+  assert.equal(ping.effort, 'medium');
+  const bin = path.join(ROOT_DIR, 'bin', 'cospan.mjs');
+  const { pings } = resultJson(f.node([bin, 'doctor', '--ping', '--offline', '--json']));
+  assert.equal(pings.codex.ok, true);
+  assert.equal(pings.codex.model, slug);
+  const args = ['install', '--host', 'agy', '--targets', 'codex', '--with-agy-rule'];
+  resultJson(f.node([bin, ...args, '--profile', 'astra', '--json']));
+  assert.match(rule(), /Quick sanity check.*--model astra --effort medium/u);
+  models[0].supported_reasoning_levels = ['persistent', 'high'];
+  fs.writeFileSync(path.join(f.env.CODEX_HOME, 'models_cache.json'), JSON.stringify({ models }));
+  resultJson(f.node([bin, ...args, '--profile', 'astra', '--json']));
+  const { suggestedPrompts } = readJson(path.join(f.plugin, 'plugin.json'));
+  assert.match(suggestedPrompts[1], /--model astra --effort high/u);
+  assert.match(rule(), /Quick sanity check.*--model astra --effort high/u);
 });
 
 test('install upgrades the old Astra shortcut and keeps a later --model-map override', (t) => {

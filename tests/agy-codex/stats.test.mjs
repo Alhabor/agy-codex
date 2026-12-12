@@ -6,9 +6,10 @@ import path from 'node:path';
 import test from 'node:test';
 import zlib from 'node:zlib';
 import { readCodexSessions } from '../../src/agy-codex/codex-sessions.mjs';
-import { collectCodexStats, formatStatsReport } from '../../src/agy-codex/stats.mjs';
+import { collectCodexStats as collect, formatStatsReport } from '../../src/agy-codex/stats.mjs';
 import { buildChildEnv, rmTree, ROOT_DIR } from '../helpers/windows.mjs';
 
+const collectCodexStats = (opts) => collect({ profile: null, ...opts });
 const day = 86_400_000;
 const now = Date.parse('2026-12-10T00:00:00Z');
 const iso = (ms) => new Date(ms).toISOString();
@@ -124,10 +125,8 @@ test('stats aggregate Codex jobs, cache reuse, permissions, effort and duration'
     { label: 'alpha', cwd: workspaceA, jobs: 3, readonly_jobs: 0, writable_jobs: 3, done_jobs: 2 },
     { label: 'beta', cwd: workspaceB, jobs: 3, readonly_jobs: 2, writable_jobs: 1, done_jobs: 2 },
   ]);
-  assert.match(
-    stats.coaching_hints.join('\n'),
-    /High-cost.*\n.*balanced or eco.*\n.*unrestricted/u
-  );
+  const hints = stats.coaching_hints.join('\n');
+  assert.match(hints, /High-cost.*\n.*balanced or eco.*\n.*unrestricted/u);
   assert.match(formatStatsReport(stats), /Continued input 200, cached 150 \(75%\)/u);
 });
 
@@ -250,6 +249,7 @@ function writeState(root, name, jobs) {
 
 function runStats(cwd, env, ...args) {
   const bin = path.join(ROOT_DIR, 'bin', 'agy-codex.mjs');
+  env.COSPAN_AGY_PLUGINS_DIR = path.join(env.COSPAN_HOME, 'plugins');
   const options = { cwd, env, encoding: 'utf8', windowsHide: true };
   const result = spawnSync(process.execPath, [bin, 'stats', ...args], options);
   assert.equal(result.status, 0, result.stderr);

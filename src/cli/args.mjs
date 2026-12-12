@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { RULE_PROFILES } from '../agy-codex/rule-profiles.mjs';
 import {
   DEFAULT_SEND_TIMEOUT,
   die,
@@ -240,7 +241,7 @@ export function printHelp() {
     '  cospan doctor [--check] [--ping] [--offline] [--json]',
     '  cospan install [--host all|agy|codex] [--force] [--no-codex-cli] [--json]',
     '    [--targets <csv>] [--no-flow] [--restricted]',
-    '    [--with-agy-rule [--profile eco|balanced|thorough]]',
+    `    [--with-agy-rule [--profile ${RULE_PROFILES.join('|')}]]`,
     '',
     ...formatHelpEffortLines(),
     '',

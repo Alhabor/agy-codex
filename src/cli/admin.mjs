@@ -1,7 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
-import { renderCollaborationRule } from '../agy-codex/rule-profiles.mjs';
+import { astraEfforts } from '../agy-codex/profile-routing.mjs';
+import { renderCollaborationRule, validateProfileName } from '../agy-codex/rule-profiles.mjs';
 import { checkAllInstalledContracts } from '../runtime/drivers/contract-check.mjs';
 import { getDriver, listActiveTargetIds } from '../runtime/drivers/index.mjs';
 import { runInstall } from '../hosts/install/installer.mjs';
@@ -271,18 +272,23 @@ function parseInstallTargets(csv) {
   return targets;
 }
 
-function installAgyRuleContent(opts, host, platform) {
-  if (!opts.withAgyRule || host === 'codex') return undefined;
+function installAgyRuleOptions(opts, host, platform) {
+  if (!opts.withAgyRule || host === 'codex') return {};
+  const profile = opts.profile === undefined ? undefined : validateProfileName(opts.profile);
+  const config = profile ? loadEffectiveConfig({ workspaceRoot: null }).config : null;
   const permissions =
-    opts.restricted || opts.profile === undefined
-      ? 'restricted'
-      : resolveEffectivePermissions(loadEffectiveConfig({ workspaceRoot: null }).config, 'codex');
-  return renderCollaborationRule({
-    profile: opts.profile,
-    permissions,
-    platform,
-    cospanBin: opts.cospanBin ?? COSPAN_BIN_PATH,
-  });
+    opts.restricted || !profile ? 'restricted' : resolveEffectivePermissions(config, 'codex');
+  const efforts = profile === 'astra' ? astraEfforts(config) : undefined;
+  return {
+    agyRuleEfforts: efforts,
+    agyRuleContent: renderCollaborationRule({
+      profile,
+      efforts,
+      permissions,
+      platform,
+      cospanBin: opts.cospanBin ?? COSPAN_BIN_PATH,
+    }),
+  };
 }
 
 export function cmdInstall(opts) {
@@ -303,7 +309,7 @@ export function cmdInstall(opts) {
     includeFlow: !opts.noFlow,
     restricted: Boolean(opts.restricted),
     withAgyRule: Boolean(opts.withAgyRule),
-    agyRuleContent: installAgyRuleContent(opts, host, platform),
+    ...installAgyRuleOptions(opts, host, platform),
     platform,
   });
 

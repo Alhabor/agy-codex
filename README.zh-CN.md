@@ -104,21 +104,26 @@ node "$HOME/.agy-codex/repo/bin/agy-codex.mjs" doctor --check --offline
 
 ## 装完之后，实际体验会有什么变化？
 
-| 使用场景                                       | 装之前（只用 Antigravity） | 装之后（`agy-codex` 双模型配合）                                                 |
-| ---------------------------------------------- | -------------------------- | -------------------------------------------------------------------------------- |
-| **改文案、小修小补、画网页与美化界面**         | 又快又好看                 | **保持不变** — Antigravity 自己秒做，绝不拖慢速度，也禁止 Codex 乱动你的界面样式 |
-| **写复杂后台逻辑、脚本、自动化测试**           | 反复试错耗时               | Antigravity 先定清规格交给 Codex 后台写完，再由 Antigravity 独立验收并跑测试     |
-| **重要方案与高风险改动（数据库、权限、并发）** | 单模型容易有盲区           | Antigravity 自动派 Codex 只读审一遍，用另一个模型视角把潜在 Bug 提前揪出来       |
-| **同一个 Bug 修了两次还没好**                  | 容易沿着错误思路死磕       | 连续失败 2 次自动刹车，立刻把报错和失败思路发给 Codex 换脑子诊断                 |
-| **界面和后台互不冲突的两件事**                 | 只能一件件排队做           | Antigravity 本地改界面，Codex 后台同步写/审另一块代码，效率翻倍                  |
+| 使用场景                                       | 装之前（只用 Antigravity） | 装之后（`agy-codex` 双模型配合）                                             |
+| ---------------------------------------------- | -------------------------- | ---------------------------------------------------------------------------- |
+| **改文案、小修小补、画网页与美化界面**         | 又快又好看                 | Antigravity 负责视觉设计。Codex 可实现范围明确的交互逻辑，保持原有视觉效果。 |
+| **写复杂后台逻辑、脚本、自动化测试**           | 反复试错耗时               | Antigravity 先定清规格交给 Codex 后台写完，再由 Antigravity 独立验收并跑测试 |
+| **重要方案与高风险改动（数据库、权限、并发）** | 单模型容易有盲区           | Antigravity 自动派 Codex 只读审一遍，用另一个模型视角把潜在 Bug 提前揪出来   |
+| **同一个 Bug 修了两次还没好**                  | 容易沿着错误思路死磕       | 连续失败 2 次自动刹车，立刻把报错和失败思路发给 Codex 换脑子诊断             |
+| **界面和后台互不冲突的两件事**                 | 只能一件件排队做           | Antigravity 本地改界面，Codex 后台同步写/审另一块代码，效率翻倍              |
 
-### 3 套档位怎么选？（随时一键切换，不用重装）
+<a id="3-套档位怎么选随时一键切换不用重装"></a>
 
-| 档位预设                | 适合谁                                      | 快速问答 (`ask`) | 只读查错审计 (`--readonly --restricted`)           | 常规逻辑 / 脚本 / 单测    | 复杂并发 / 算法 / 重构                |
-| ----------------------- | ------------------------------------------- | ---------------- | -------------------------------------------------- | ------------------------- | ------------------------------------- |
-| **`eco`**               | **ChatGPT Plus / 省额度 / 无 `astra` 账号** | `sol` / `low`    | `sol` / `medium`（安全/数据核心用 `sol` / `high`） | `sol` / `low` 或 `medium` | `sol` / `high`                        |
-| **`balanced`** _(默认)_ | **日常主力开发**（综合性价比最高）          | `sol` / `low`    | `sol` / `high`（核心架构/并发用 `astra` / `high`） | `sol` / `medium`          | `sol` / `high`（或 `astra` / `high`） |
-| **`thorough`**          | **ChatGPT Pro / 高可靠项目**                | `sol` / `low`    | `astra` / `high`                                   | `sol` / `high`            | `astra` / `high`                      |
+### 4 套档位怎么选？（随时一键切换，不用重装）
+
+| 档位预设                | 适合谁                                      | 快速问答 (`ask`) | 只读查错审计 (`--readonly --restricted`)           | 常规逻辑 / 脚本 / 单测          | 复杂并发 / 算法 / 重构                |
+| ----------------------- | ------------------------------------------- | ---------------- | -------------------------------------------------- | ------------------------------- | ------------------------------------- |
+| **`eco`**               | **ChatGPT Plus / 省额度 / 无 `astra` 账号** | `sol` / `low`    | `sol` / `medium`（安全/数据核心用 `sol` / `high`） | `sol` / `low` 或 `medium`       | `sol` / `high`                        |
+| **`balanced`** _(默认)_ | **日常主力开发**（综合性价比最高）          | `sol` / `low`    | `sol` / `high`（核心架构/并发用 `astra` / `high`） | `sol` / `medium`                | `sol` / `high`（或 `astra` / `high`） |
+| **`thorough`**          | **ChatGPT Pro / 高可靠项目**                | `sol` / `low`    | `astra` / `high`                                   | `sol` / `high`                  | `astra` / `high`                      |
+| **`astra`**             | 所有委派任务都用 Astra                      | `astra` / `low`  | `astra` / `high`（高风险 `max`）                   | 小范围 `medium` / 跨文件 `high` | `astra` / `max`                       |
+
+安装时用 `agy-codex install --profile astra`，已安装可运行 `agy-codex profile astra` 切换。`astra` 别名随 `models_cache.json` 更新，也可用 `--model-map astra=corp/astra` 固定模型。`send` 的兜底配置为 `astra` / `high`，`ask` 为 `astra` / `low`。如果缓存显示模型不支持某个档位，安装时会改用受支持的档位。大规模只读审计和复杂架构蓝图可用 `ultra`。
 
 ---
 
@@ -131,7 +136,7 @@ node "$HOME/.agy-codex/repo/bin/agy-codex.mjs" doctor --check --offline
 | Shell 裸跑 `codex exec`             |          手动拼脚本           |                  无                  |          无          |      易误烧本机高配默认值      |   易串会话 (`--last`)   |          无          |
 | 同步 MCP 包装壳                     |       长任务易超时断连        |              视实现而定              |          无          |            手动控制            |        较少支持         |          无          |
 | 上游 `cospan`（5×5 通用底座）       |        有（最长 120m）        |     可选（默认 `unrestricted`）      | 手动 `/cospan-codex` |          每次口头指定          |           有            |       仅侧边栏       |
-| **`agy-codex`（AGY → Codex 专版）** | **有（默认 60m，最高 120m）** | **有（`restricted` + `notify=[]`）** | **有（4 信号规范）** | **有（3 档 + `--model-map`）** | **有（精确 `job-id`）** | **侧边栏 + `stats`** |
+| **`agy-codex`（AGY → Codex 专版）** | **有（默认 60m，最高 120m）** | **有（`restricted` + `notify=[]`）** | **有（5 信号规范）** | **有（4 档 + `--model-map`）** | **有（精确 `job-id`）** | **侧边栏 + `stats`** |
 
 ### 协作架构一览
 
@@ -140,7 +145,7 @@ node "$HOME/.agy-codex/repo/bin/agy-codex.mjs" doctor --check --offline
                             │  负责：需求澄清、架构决策、前端审美、
                             │        撰写 Spec、独立审 Diff、跑测试验收
                             │
-                            │  按 rules/AGENTS.md 4 个高 ROI 信号自动派发
+                            │  按 rules/AGENTS.md 5 个高 ROI 信号自动派发
                             │  (后台异步 cospan send / wait / continue)
                             ▼
                    本地 OpenAI Codex CLI
@@ -154,22 +159,27 @@ node "$HOME/.agy-codex/repo/bin/agy-codex.mjs" doctor --check --offline
                   用简洁清晰的语言向你汇报结论（单口译员体验）
 ```
 
-### 4 信号自动触发与防空转红线
+<a id="4-信号自动触发与防空转红线"></a>
 
-多 Agent 实证研究表明，按“改了几个文件”一刀切外包会因协调损耗与上下文切碎导致负收益。`~/.gemini/config/plugins/cospan/rules/AGENTS.md` 采用基于任务结构收益的触发门禁：
+### 5 信号自动触发与防空转红线
+
+`~/.gemini/config/plugins/cospan/rules/AGENTS.md` 根据以下五个信号决定何时委派任务。
 
 1. **高风险只读门禁** — 重要方案或涉及持久化/迁移、并发/锁/状态机、鉴权/安全、支付/外部 API、核心公共模块的改动 → `send --readonly --restricted`，强制要求具体 `file:line` 与触发/复现路径。
-2. **边界清晰的非审美重型施工** — 后端逻辑、CLI/工具、解析器、算法、重构、单元测试，且文件边界清晰、有客观自动化验收命令 → 先写 Spec 再 `send`，完工由 AGY 独立审 `git diff`（非 Git 目录直接核查改动文件）并复跑检查。
+2. **可测试的实现任务** — 额度充足时，需求明确、有自动化验收的非视觉改动，涉及多个文件或至少 40 行即可委派。先写清文件范围和验收命令，再由 AGY 独立检查改动并复跑测试。
 3. **卡壳 2 轮断路器** — 同一 Bug/测试报错/运行异常修 **2 轮仍未收敛** → 停止死磕，派 `send --readonly --restricted` 附上复现命令与 2 种失败假设拿新根因。
 4. **无冲突后台并行扇出** — ≥2 个文件所有权隔离的任务 → 后台异步派发，Antigravity 主会话零轮询自动唤醒（POSIX 用 `wait --timeout 30m`，Windows 用单命令 `--wait`）。
+5. **实证审计** — 用 `send --readonly --restricted` 在后台进行内存实验或模糊测试，回报可复现的发现。
 
-**防空转红线**：AGY 2 分钟内搞定的小改动/文案/重命名；任何前端布局/CSS/样式/动效/交互打磨；未与人对齐的模糊需求；超过 **2 轮** 返工/互审（剩余 P0 分歧直接呈报给人拍板）。
+**防空转红线**：AGY 2 分钟内搞定的小改动/文案/重命名；纯视觉调整（布局、CSS、样式或动效）；未与人对齐的模糊需求；超过 **2 轮** 返工/互审（剩余 P0 分歧直接呈报给人拍板）。
 
-> **诚实边界说明**：4 信号触发、档位与 2 轮上限属于写入 `rules/AGENTS.md` 的**模型协作规范引导**，并非硬性计费拦截；使用 API 按量计费的用户仍请在服务商后台设置预算上限。
+长报告在 `--readonly --restricted` 下先返回摘要，再附全文，由 Cospan 将回复保存到 `<id>.result.md`。可写任务将全文存入指定的临时文件，只返回摘要和文件路径。
+
+> **诚实边界说明**：5 信号触发、档位与 2 轮上限属于写入 `rules/AGENTS.md` 的**模型协作规范引导**，并非硬性计费拦截；使用 API 按量计费的用户仍请在服务商后台设置预算上限。
 
 ### 生产环境安全、兼容与共存保障
 
-- **Codex 专属受限沙盒**：只写 `defaults.codex.permissions: "restricted"` 与 `defaults.codex.effort`，不碰顶层全局权限（绝不影响其他 Cospan Harness）；只读审计始终显式附加 `--readonly --restricted`。
+- **Codex 专属受限沙盒**：设置 `defaults.codex.permissions: "restricted"` 与 `defaults.codex.effort`，不碰顶层全局权限（绝不影响其他 Cospan Harness）；只读审计始终显式附加 `--readonly --restricted`。
 - **绝不改 `~/.codex/config.toml`**：通过每次命令行附加 `-c notify=[]` 静默桌面通知钩子。
 - **Git 卫生保护**：默认点对点协作严禁 `git commit`、`git push`、`git reset --hard`、`git checkout --` _(若显式启用可选 `--with-flow`，则以对应流水线定义为准)_。
 - **禁裸调回退与精准续聊**：长会话禁止回退到裸 `codex exec`，返工按精确 `job-id` 走 `continue --id <job-id>` _(作者在 ChatGPT Pro 实测场景中常见 95%+ 提示词缓存命中，具体取决于服务商与缓存窗口)_。
@@ -186,7 +196,7 @@ _(Windows PowerShell 或未将 `~/.local/bin` 加入 `PATH` 的环境，请用 `
 | 命令                                                                 | 说明                                                                                                                                                                                                                                                                                                                                                 |
 | -------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `agy-codex install [选项]`                                           | 安装精简 AGY 插件、协作规则、Codex 专属受限与静默默认、可选模型映射及 POSIX 软链（支持 `--profile`、`--model-map`、`--with-flow`、`--no-flow`、`--unrestricted`、`--restricted`、`--keep-notify`、`--silent-notify`、`--force`、`--no-bin-link`、`--bin-link`、`--json`）                                                                            |
-| `agy-codex profile [eco\|balanced\|thorough]`                        | 查看或切换档位预设（原子重写受管 `rules/AGENTS.md` 并同步 `defaults.codex.effort`）                                                                                                                                                                                                                                                                  |
+| `agy-codex profile [eco\|balanced\|thorough\|astra]`                 | 查看或切换档位预设（原子重写受管 `rules/AGENTS.md` 并同步 Codex 默认模型与推理档位）                                                                                                                                                                                                                                                                 |
 | `agy-codex doctor [--check] [--ping] [--quota] [--offline] [--json]` | 体检 Node、`codex` 契约、受管插件和规则及 `cospan-codex` 就绪状态、本地 `models_cache.json`、`config.toml`（`model_provider` 与 `OPENAI_API_KEY` 状态）、全局与工作区配置覆写及潜在冲突。显示插件更新状态。就绪或契约检查失败时，`--check` 返回非零退出码。`--offline` 跳过联网检查和探测。 加上 `--quota` 可查看额度摘要，不影响 `--check` 的结果。 |
 | `agy-codex quota [--offline] [--json]`                               | 只读查询剩余额度、重置时间和重置卡，不消耗模型 Token。实时查询失败或指定 `--offline` 时，读取最近可用的会话快照。重置卡仅在实时查询时可见。                                                                                                                                                                                                          |
 | `agy-codex stats [--days N] [--workspace 路径]`                      | 离线零 Token 审计 `~/.cospan/trajectories/` 中保留的 Codex 后台任务（每工作区保留最近 50 条已完结记录；前台 `ask` 不落盘）：次数、审计/施工比、模型×档位、合规率、缓存命中率、时长与调优建议                                                                                                                                                         |
@@ -197,7 +207,7 @@ _(Windows PowerShell 或未将 `~/.local/bin` 加入 `PATH` 的环境，请用 `
 
 `agy-codex stats --days 7 --include-codex-sessions` 会额外扫描 `$CODEX_HOME/sessions`（默认 `~/.codex/sessions`，可用 `--codex-sessions-dir <路径>` 指定）。找不到对应 Cospan 线程的 `codex exec` 会标为疑似绕行，删除过任务记录也可能导致误报。子代理按独立线程计入其他会话。合计时会用会话累计值核对续跑用量，并计入计数器重置前的用量。缺少会话记录时，连续不减的续跑计数按累计值处理。会话按开始时间筛选。加 `--json` 可在 `codex_sessions` 中查看跳过的压缩文件数和缺少线程 ID 的用量。
 
-`doctor` 会提示模型退役、同档新版、子代理版本落后、软件包更新和已安装插件版本不一致。可用 `--offline` 跳过联网检查。未固定的默认模型随 `models_cache.json` 中最新可用的 Sol 更新。将映射或默认值设为 `auto` 可恢复自动选择。未标记的旧版全局默认值会自动迁移，如需固定旧值，可运行 `agy-codex install --model-map astra=<slug>`。推理档位随缓存更新，模型支持时可用 `--model astra --effort persistent`。
+`doctor` 会提示模型退役、同档新版、子代理版本落后、软件包更新和已安装插件版本不一致。可用 `--offline` 跳过联网检查。未固定的别名随 `models_cache.json` 中同系列最新可用模型更新。将映射或默认值设为 `auto` 可恢复自动选择。未标记的旧版全局默认值会自动迁移，如需固定旧值，可运行 `agy-codex install --model-map astra=<slug>`。推理档位随缓存更新，常规 `send` 任务禁用 `--model astra --effort persistent`。
 
 ---
 

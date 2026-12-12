@@ -88,6 +88,34 @@ test('Antigravity target filter prunes existing skills and updates suggested pro
   });
 });
 
+test('direct Antigravity installs suggest the rule profile’s scoped build tier', () => {
+  withTempDir((dir) => {
+    const { run } = cliFixture(dir);
+    for (const [profile, tier] of [
+      ['astra', '--model astra --effort medium'],
+      ['thorough', '--model sol --effort high'],
+      ['eco', '--model sol --effort low'],
+    ]) {
+      const result = run(
+        'install',
+        '--host',
+        'agy',
+        '--targets',
+        'codex',
+        '--with-agy-rule',
+        '--profile',
+        profile,
+        '--json'
+      );
+      assert.equal(result.code, 0, result.stderr);
+      const [bundle] = JSON.parse(result.stdout).results;
+      const prompts = readPrompts(bundle.pluginDir);
+      assert.ok(prompts[1].includes(tier), prompts[1]);
+      if (profile === 'astra') assert.doesNotMatch(prompts.join('\n'), /--model sol/u);
+    }
+  });
+});
+
 test('Antigravity force mounts undiscovered targets within the allowlist', () => {
   withTempDir((pluginsRoot) => {
     const opts = {
@@ -135,6 +163,9 @@ test('Antigravity slim reinstall drops flow and bundles or removes the rule', ()
       assert.match(text, /quota --json` \(read-only, zero model tokens\)/u);
       assert.match(text, /Never automatically consume or redeem a reset credit/u);
       assert.match(text, /Pause Codex dispatch.*reset time.*reset credits/u);
+      assert.match(text, /30–60m.*120m.*NEVER pass `--effort persistent`.*24h/u);
+      assert.match(text, /`ultra`.*cannot write workspace files.*\.result\.md/u);
+      assert.match(text, /scratch file.*stdout.*<= 2 KB.*P0\/P1.*full report path/u);
     }
     assert.match(skill, /`persistent`/u);
     const readme = path.join(pluginDir, 'README.md');
@@ -173,7 +204,10 @@ test('localized audit docs and the packaged Codex skill use the supported CLI op
       'codex_sessions',
       'models_cache.json',
       '`auto`',
+      'agy-codex install --profile astra',
+      'agy-codex profile astra',
       '--model astra --effort persistent',
+      '<id>.result.md',
     ]) {
       assert.ok(readme.includes(option), `${file} is missing ${option}`);
     }

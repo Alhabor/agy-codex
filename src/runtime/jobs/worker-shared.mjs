@@ -4,8 +4,19 @@ import { spawn } from 'node:child_process';
 import { JOB_EXIT_CODES } from './contract.mjs';
 import { resolveCospanBinPath } from '../targets/package-bin.mjs';
 import { diagnosticPacket, isTimeoutReason, readObservation } from './diagnostics.mjs';
-import { finishJob, liveJobStatus, loadState, pidAlive, repoRoot, updateJob } from './store.mjs';
-import { isProcessIdentityAlive, processIdentity } from './process-tree.mjs';
+import {
+  committedJobStatus,
+  finishJob,
+  loadState,
+  pidAlive,
+  repoRoot,
+  updateJob,
+} from './store.mjs';
+import {
+  isProcessIdentityAlive,
+  observedProcessIdentity,
+  processIdentity,
+} from './process-tree.mjs';
 
 export const DEFAULT_CANCEL_GRACE_MS = process.platform === 'win32' ? 10000 : 3000;
 
@@ -75,8 +86,8 @@ export function throwIfWorkerCanceled(signal, job, native) {
 }
 
 function preserveCommittedResult(job) {
-  const committed = liveJobStatus(job);
-  if (!['done', 'attention', 'canceled', 'error'].includes(committed)) return false;
+  const committed = committedJobStatus(job);
+  if (!committed) return false;
   process.exitCode = JOB_EXIT_CODES[committed];
   process.stderr.write(`cospan warning: preserving committed ${committed} result for ${job.id}.\n`);
   return true;
@@ -133,12 +144,13 @@ export async function waitForJobRecord(jobId, root, timeoutMs = 10000) {
 
 export function publishWorkerStartup(jobId, root) {
   const identity = processIdentity(process.pid);
-  updateJob(
+  const started = updateJob(
     jobId,
     { pid: process.pid, worker_identity: identity, worker_started_at: new Date().toISOString() },
     root
   );
   process.stderr.write(`[cospan] worker started ${jobId} pid=${process.pid}\n`);
+  return started;
 }
 
 export function wireWorkerCancelSignal(specFile, onAbort = null, opts = {}) {
@@ -146,7 +158,7 @@ export function wireWorkerCancelSignal(specFile, onAbort = null, opts = {}) {
   const ownerIdentity = opts.ownerIdentity || null;
   const pollMs = opts.pollMs || 100;
   const isPidAlive = opts.isPidAlive || pidAlive;
-  const getProcessIdentity = opts.getProcessIdentity || processIdentity;
+  const getProcessIdentity = opts.getProcessIdentity || observedProcessIdentity;
   const controller = new AbortController();
   let ticks = 0;
   const triggerAbort = () => {
@@ -200,7 +212,7 @@ export async function runWorkerLifecycle(
     { ownerPid: spec.owner_pid || null, ownerIdentity: spec.owner_identity || null }
   );
   try {
-    publishWorkerStartup(jobId, root);
+    Object.assign(job, publishWorkerStartup(jobId, root));
     cancelGuard.checkCancel();
     throwIfWorkerCanceled(cancelGuard.controller.signal, job);
     await run({ job, spec, root, signal: cancelGuard.controller.signal });

@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { pathToFileURL } from 'node:url';
-import { runAgyCodexDoctor } from '../../src/agy-codex/lifecycle.mjs';
+import { installAgyCodex, runAgyCodexDoctor } from '../../src/agy-codex/lifecycle.mjs';
 import { inspectCodexModelsCache } from '../../src/agy-codex/diagnostics.mjs';
 import { listTools } from '../../src/mcp/tools.mjs';
 import { launchDetachedJob } from '../../src/runtime/jobs/worker.mjs';
@@ -16,6 +16,7 @@ import {
   getTargetEffortValues,
   loadEffectiveConfig,
   resolveJobModelAndEffort,
+  resolveTargetRouting,
   TARGET_EFFORTS,
 } from '../../src/runtime/targets/config.mjs';
 import { COSPAN_BIN, FAKE_FILES, rmTree, runCospan } from '../helpers/windows.mjs';
@@ -99,6 +100,64 @@ test('Codex tiers and defaults advance without changing built-ins or config file
   assert.equal(BUILTIN_CONFIG.mappings.codex.astra, 'gpt-6.3-astra');
   assert.equal(fs.existsSync(f.globalConfig), false);
   assert.equal(fs.existsSync(f.workspaceConfig), false);
+});
+
+test('unqualified send and ask resolve saved shortcuts through the live catalog and pins', (t) => {
+  const f = fixture(t);
+  const defaults = { codex: { model: 'astra', askModel: 'astra' } };
+  fs.writeFileSync(f.globalConfig, JSON.stringify({ defaults }));
+  const verify = (slug) => {
+    const config = f.config();
+    assert.equal(config.defaults.codex.model, slug);
+    assert.equal(config.defaults.codex.askModel, slug);
+    for (const kind of ['send', 'ask']) {
+      assert.equal(resolveCodexModelAndEffort({ kind, config }).model, slug);
+      const flags = kind === 'send' ? ['--wait'] : [];
+      const result = f.run(kind, '--to', 'codex', ...flags, '--prompt', 'verify routing');
+      assert.equal(result.code, 0, result.stderr || result.stdout);
+      assert.ok(result.stdout.includes(`codex_model=${slug}`), result.stdout);
+    }
+  };
+  f.write([{ slug: 'gpt-6.3-astra' }]);
+  verify('gpt-6.3-astra');
+  f.write(future);
+  verify('gpt-6.4-astra');
+  const sparse = { defaults: { codex: { model: 'astra', askModel: 'sol' } } };
+  const routing = resolveTargetRouting('codex', sparse);
+  assert.equal(routing.defaults.model, 'gpt-6.4-astra');
+  assert.equal(routing.defaults.askModel, 'gpt-6.3-sol');
+
+  for (const [name, file] of Object.entries(FAKE_FILES)) {
+    process.env[`${name.toUpperCase()}_BIN`] = file;
+  }
+  installAgyCodex({
+    profile: 'astra',
+    modelMap: 'astra=corp/astra',
+    noBinLink: true,
+    binDir: path.join(f.home, 'bin'),
+    pluginsRoot: path.join(f.home, 'plugins'),
+    homeDir: f.home,
+  });
+  verify('corp/astra');
+  fs.writeFileSync(f.workspaceConfig, JSON.stringify({ mappings: { codex: { astra: 'auto' } } }));
+  assert.equal(f.config().defaults.codex.model, 'gpt-6.4-astra');
+});
+
+test('Codex defaults resolve exactly one mapping even if the slug is also an alias', (t) => {
+  const f = fixture(t);
+  const sparse = {
+    defaults: { codex: { model: 'astra', askModel: 'custom' } },
+    mappings: { codex: { astra: 'corp/astra', custom: 'corp/ask', 'corp/astra': 'other' } },
+  };
+  fs.writeFileSync(f.globalConfig, JSON.stringify(sparse));
+  const effective = f.config();
+  assert.equal(effective.defaults.codex.model, 'corp/astra');
+  assert.equal(effective.defaults.codex.askModel, 'corp/ask');
+  for (const config of [sparse, effective]) {
+    assert.equal(resolveCodexModelAndEffort({ config }).model, 'corp/astra');
+    assert.equal(resolveCodexModelAndEffort({ config, kind: 'ask' }).model, 'corp/ask');
+    assert.equal(resolveCodexModelAndEffort({ config, model: 'corp/astra' }).model, 'other');
+  }
 });
 
 test('tiers rank numeric version components before priority and guard upgrade chains', (t) => {

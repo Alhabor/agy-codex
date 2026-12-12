@@ -209,14 +209,12 @@ test('doctor reports a custom provider and API key presence without exposing the
 
 test('Windows install skips POSIX shims and retains the plugin', (t) => {
   const f = fixture(t);
-  const report = json(
-    f.local(
-      [
-        "import { installAgyCodex } from './src/agy-codex/lifecycle.mjs';",
-        "console.log(JSON.stringify(installAgyCodex({ platform: 'win32' })));",
-      ].join('\n')
-    )
-  );
+  const script = [
+    "import { installAgyCodex } from './src/agy-codex/lifecycle.mjs';",
+    'const binDir = process.env.AGY_CODEX_BIN_DIR;',
+    "console.log(JSON.stringify(installAgyCodex({ binDir, platform: 'win32' })));",
+  ].join('\n');
+  const report = json(f.local(script));
   assert.equal(report.shims.skipped, true);
   assert.equal(report.shims.reason, 'windows');
   assert.match(report.shims.hint, /node bin\/agy-codex.mjs/u);
@@ -453,7 +451,8 @@ test('a late bundle write failure leaves global config and install state absent'
       "  if (String(file).endsWith('README.md')) throw new Error('bundle write failed');",
       '  return write(file, ...args);',
       '};',
-      "installAgyCodex({ noBinLink: true, modelMap: 'sol=my-fast' });",
+      'const binDir = process.env.AGY_CODEX_BIN_DIR;',
+      "installAgyCodex({ binDir, noBinLink: true, modelMap: 'sol=my-fast' });",
     ].join('\n')
   );
   assert.equal(result.status, 1);

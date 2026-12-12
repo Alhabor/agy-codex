@@ -30,7 +30,7 @@ import {
 import { launchDetachedJob } from '../runtime/jobs/worker.mjs';
 import { createActivityTracker } from '../runtime/observation.mjs';
 import { loadEffectiveConfig, resolveEffectivePermissions } from '../runtime/targets/config.mjs';
-import { isProcessIdentityAlive, processIdentity } from '../runtime/jobs/process-tree.mjs';
+import { createIdentityLookup, isProcessIdentityAlive } from '../runtime/jobs/process-tree.mjs';
 import { isInSameRepoFamily } from '../runtime/jobs/repo-family.mjs';
 import {
   buildJobArtifactPaths,
@@ -187,7 +187,8 @@ async function executeFlowInProcess({ flowJobId, job, spec, root, guard, trace }
     checkDeadline: check,
     closed: false,
     ownerPid: process.pid,
-    ownerIdentity: processIdentity(process.pid),
+    // The runner thread shares its PID with the worker that just published this identity.
+    ownerIdentity: job.worker_identity,
     tracker: createActivityTracker(),
     rosterFiles: new Set(),
     trace,
@@ -362,8 +363,8 @@ function cmdFlowList(opts) {
   }
 }
 
-function verifyActiveJob(job, label) {
-  if (!job || liveJobStatus(job) !== 'running') {
+function verifyActiveJob(job, label, getProcessIdentity) {
+  if (!job || liveJobStatus(job, { checkIdentity: false }) !== 'running') {
     return `cannot spawn worker: ${label} is no longer running`;
   }
   if (job.cancel_requested_at || (job.spec_file && fs.existsSync(`${job.spec_file}.cancel`))) {
@@ -372,7 +373,7 @@ function verifyActiveJob(job, label) {
   if (
     Number.isInteger(job.pid) &&
     job.pid > 1 &&
-    !isProcessIdentityAlive(job.pid, job.worker_identity || null)
+    !isProcessIdentityAlive(job.pid, job.worker_identity || null, { getProcessIdentity })
   ) {
     return `cannot spawn worker: ${label} process (pid ${job.pid}) is no longer active`;
   }
@@ -380,22 +381,28 @@ function verifyActiveJob(job, label) {
 }
 
 function checkRosterOwnerActive(roster, lookupRoot) {
+  const getProcessIdentity = createIdentityLookup();
   if (roster.flow_id) {
     const err = verifyActiveJob(
       lookupJob(roster.flow_id, lookupRoot)?.job,
-      `owning flow "${roster.flow_id}"`
+      `owning flow "${roster.flow_id}"`,
+      getProcessIdentity
     );
     if (err) return err;
   }
   const leadId = process.env.COSPAN_PARENT_JOB_ID || null;
   if (leadId && leadId !== roster.flow_id) {
-    const err = verifyActiveJob(lookupJob(leadId, lookupRoot)?.job, `owning lead job "${leadId}"`);
+    const err = verifyActiveJob(
+      lookupJob(leadId, lookupRoot)?.job,
+      `owning lead job "${leadId}"`,
+      getProcessIdentity
+    );
     if (err) return err;
   }
   if (
     Number.isInteger(roster.owner_pid) &&
     roster.owner_pid > 1 &&
-    !isProcessIdentityAlive(roster.owner_pid, roster.owner_identity || null)
+    !isProcessIdentityAlive(roster.owner_pid, roster.owner_identity || null, { getProcessIdentity })
   ) {
     return `cannot spawn worker: owning flow process (pid ${roster.owner_pid}) is no longer active`;
   }

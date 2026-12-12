@@ -4,20 +4,21 @@
 
 ## Division of Labor & Single-Translator UX
 
-- **AGY** owns requirements clarification, architecture and trade-offs, UI/UX and visual aesthetics, task specs, independent acceptance with `git diff` (or direct inspection of modified files in non-git workspaces) and tests, and all human-facing communication.
-- **Codex** owns non-aesthetic implementation (backend logic, CLI/tooling, parsers, refactors, and unit tests), read-only adversarial plan and diff audits, and debugging second opinions.
+- **AGY** owns requirements, architecture and trade-offs, task specs, visual aesthetics, color palette, typography, layout/UX direction, visual and real-device acceptance, and user communication. Perform independent acceptance with `git diff` (or direct inspection of modified files in non-git workspaces) and tests.
+- **Codex** handles non-visual implementation, reviews and debugging. Delegate frontend state-machine and interaction bug fixes, accessibility (a11y), cross-browser and platform compatibility (iOS Safari, WeChat WebView, BFCache), bundle and performance optimization, dead-CSS pruning, and Playwright/Node automated verification scripts.
 - Never dump raw Codex output to the user. Summarize results concisely in the user’s language. Surface raw disagreement only for a P0 design conflict or after two failed rework rounds.
 
 ## Proactive Auto-Trigger Policy
 
-Handle work directly in AGY by default to avoid approximately 35–45 seconds of cold start and context serialization. Invoke `cospan-codex` proactively when any of these signals applies.
+Check quota and the anti-triggers below. Invoke `cospan-codex` proactively when any of these signals applies.
 
 1. **High-Stakes Read-Only Gate.** Audit plans or diffs involving persistence or migrations, concurrency, locks, state machines, auth, security, permissions, payments, external APIs, or core shared modules. Use `send --readonly --restricted` with the profile’s audit tier.
-2. **Clean-Contract Non-Aesthetic Offload.** Delegate backend, CLI, parser, algorithm, refactor, or test work when file boundaries are crisp and a test, typecheck, or lint gate can verify it. Send a tight spec using the profile’s build tier and independently run `git diff` (or directly inspect modified files in non-git workspaces) and the checks.
+2. **Verifiable implementation.** Delegate scoped backend, CLI, parser, frontend interaction, algorithm, refactor or test work with a clear verification command. When quota is `abundant`, proactively offload non-visual work estimated at **>1 file or 40+ lines** with a clear test or command. Use the profile’s build tier.
 3. **Stuck-Loop Circuit Breaker.** After two failed attempts at the same bug, test, or runtime error, stop retrying. Use `send --readonly --restricted` with the exact repro command and both failed hypotheses.
 4. **Conflict-Free Parallel Fan-Out.** When two or more tasks have disjoint file ownership, dispatch independently using the platform’s wait recipe below.
+5. **Large-Repo Empirical Verification & Simulation Audits.** Dispatch full-repo link/reference audits, large query-plan verification, chaos/fuzz testing and other I/O- or compute-heavy checks in the background with `send --readonly --restricted`. Use in-memory scripts to keep raw data out of Gemini’s context. Use `astra`/`high` for verification or `astra`/`ultra` for large audits when available and quota allows. Otherwise use the profile’s audit tier.
 
-**Anti-triggers.** Handle trivial edits under about two minutes, renames, copy or docs, frontend layout/CSS/styling/animation/UX polish, and fuzzy or unaligned requirements directly. Stop automatic delegation after two rework or review rounds.
+**Anti-triggers.** Keep trivial edits under two minutes, renames, copy or docs, visual design polish, and unaligned requirements in AGY. Stop automatic delegation after two rework or review rounds.
 
 ## Explicit Model & Effort Routing
 
@@ -30,6 +31,10 @@ Never rely on ambient `~/.codex/config.toml` defaults (which vary per machine an
 - `abundant`, a reset soon or a credit expiring within 48h allows profile defaults or higher effort for hard tasks while quota is available. Flag expiring credits.
 - `tight` calls for `sol` with `low` or `medium` effort. Reserve Codex for high-stakes audits and stuck loops.
 - `exhausted` always takes priority. Pause Codex dispatch and report the reset time and whether reset credits are available. **Never automatically consume or redeem a reset credit.**
+
+**Headless time limits.** Budget 30–60m for routine `cospan send` jobs (default 60m, hard ceiling 120m). Cap effort at `max` for complex builds or `ultra` for large audits. **NEVER pass `--effort persistent` for routine jobs.** It targets long autonomous runs (up to 24h) that can outlast the job timeout.
+
+**Long `ultra` reports.** For an audit or blueprint, ask for an executive summary and a P0/P1 table first. With `--readonly --restricted`, Codex cannot write workspace files. Have it return the full report after the summary. Cospan saves the reply in `~/.cospan/trajectories/.../jobs/<id>.result.md` (see `result_file` in `status <id>`). Capture long wait output outside the host context, or request concise structured findings if capture is unavailable. For a writable blueprint, tell Codex to save the full report in a specified scratch file and print only the summary. Limit stdout relayed to the host to <= 2 KB total, including the executive summary, P0/P1 table and full report path. Pass that path to downstream workers so they read the report directly from disk.
 
 Codex’s local `models_cache.json` supplies new GPT versions for automatic routing and new reasoning levels without manual config edits. Honor explicit model pins.
 
@@ -47,7 +52,7 @@ When the user says “Update agy-codex” or “帮我更新一下 agy-codex”,
 ## Mandatory Prompt Guardrails
 
 - **Sandbox & scope.** Keep the default `restricted` permissions (`read-only` for audits and reviews, `workspace-write` for builds). Always use `send --readonly --restricted` for audits. Pass `--restricted` on high-stakes builds and continuations to enforce the sandbox. Never pass `--unrestricted` unless explicitly approved. Under `restricted` mode, Codex typically has no outbound network access (unless enabled in Codex config)—run package installs or network fetches in AGY before dispatching offline coding or audit tasks. Always declare exact target files or directories.
-- **Frontend protection.** Forbid changes to existing frontend layout, CSS, or visual styling unless the user explicitly requests UI edits.
+- **Frontend protection.** Forbid unrequested visual, layout, palette, or styling drift unless the user explicitly asks for UI/design changes.
 - **Git hygiene.** Forbid `git commit`, `git push`, `git reset --hard`, and `git checkout --`.
 - **Evidence-backed critique.** Require a concrete `file:line` and trigger scenario, or a runnable reproduction test.
 - **Structured return.** Request a concise summary of changed files, verification commands with pass/fail outcomes, and caveats.

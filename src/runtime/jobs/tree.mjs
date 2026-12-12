@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import { liveJobStatus, loadState, loadTrajectoryJobs, repoRoot, updateState } from './store.mjs';
-import { compareProcessIdentity, processIdentity } from './process-tree.mjs';
+import { compareProcessIdentity, createIdentityLookup, processIdentity } from './process-tree.mjs';
 import { resolveFamilyTrajectories } from './repo-family.mjs';
 import { DEFAULT_CANCEL_GRACE_MS } from './worker-shared.mjs';
 
@@ -23,8 +23,9 @@ export function requestSafeJobCancellation(
   { getProcessIdentity = processIdentity } = {}
 ) {
   const preJob = (loadState(root).jobs || []).find((j) => j.id === id) || null;
+  const check = { checkIdentity: process.platform !== 'win32' };
   const preChecked =
-    preJob?.worker_identity && liveJobStatus(preJob) === 'running'
+    preJob?.worker_identity && liveJobStatus(preJob, check) === 'running'
       ? {
           pid: preJob.pid,
           identity: getProcessIdentity(preJob.pid, { expectedBorn: preJob.worker_identity.born }),
@@ -40,7 +41,8 @@ export function requestSafeJobCancellation(
         error: `no job "${id}" in this repository`,
       };
     }
-    const status = liveJobStatus(targetJob);
+    // Compare the pre-lock identity below without running PowerShell under state.lock.
+    const status = liveJobStatus(targetJob, check);
     if (status !== 'running') {
       return { ok: true, changed: false, job: targetJob, status };
     }
@@ -132,9 +134,20 @@ export function cancelFlowDescendants(parentOrFlowId, root = repoRoot(), opts) {
 function cancelScannedDescendants({ running, readErrors }, opts) {
   const canceled = [];
   const failed = [...readErrors];
+  const lookup = opts?.getProcessIdentity ?? createIdentityLookup();
   for (const { job, wsRoot } of running) {
     try {
-      const res = requestSafeJobCancellation(job.id, wsRoot, opts);
+      // Windows cancellation is file-based. Settlement polls need only observe
+      // the worker once the marker has been delivered.
+      if (
+        process.platform === 'win32' &&
+        job.cancel_requested_at &&
+        job.spec_file &&
+        fs.existsSync(job.spec_file + '.cancel')
+      ) {
+        continue;
+      }
+      const res = requestSafeJobCancellation(job.id, wsRoot, { getProcessIdentity: lookup });
       if (!res.ok) {
         failed.push({ id: job.id, error: res.error || 'Unable to cancel descendant job.' });
       } else if (res.changed) {

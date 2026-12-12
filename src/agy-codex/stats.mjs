@@ -5,6 +5,7 @@ import { MAX_RETAINED_JOBS } from '../runtime/jobs/contract.mjs';
 import { liveJobStatus } from '../runtime/jobs/store.mjs';
 import { cospanHomeDir } from '../runtime/targets/config.mjs';
 import { readCodexSessions } from './codex-sessions.mjs';
+import { readInstalledRuleHeader } from './lifecycle.mjs';
 import {
   addUsage,
   emptyUsage,
@@ -17,6 +18,7 @@ import {
 const DAY_MS = 86_400_000;
 const TOKEN_FORMAT = new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 });
 const HIGH_EFFORTS = new Set(['high', 'max', 'ultra']);
+const SHORT_BUILD_MS = 120_000;
 
 function readRecord(file) {
   try {
@@ -337,8 +339,30 @@ function summarizeDurations(durations) {
   };
 }
 
-function coachingHints(stats, unrestricted) {
-  if (!stats.total_jobs) return ['No matching jobs. After installing, reload Antigravity.'];
+function installedProfile() {
+  try {
+    return readInstalledRuleHeader()?.profile ?? null;
+  } catch {
+    return null;
+  }
+}
+
+function countShortBuild(builds, job, duration) {
+  if (job.readonly || job.status !== 'done' || duration === null || duration >= SHORT_BUILD_MS) {
+    return;
+  }
+  builds.total += 1;
+  if (explicitDimension(job.effort, job.effort_inherit) === 'ultra') builds.ultra += 1;
+}
+
+function effortHints(stats, builds, profile = installedProfile()) {
+  if (profile === 'astra' || profile === 'thorough') {
+    if (builds.total < 4 || builds.ultra <= builds.total / 2) return [];
+    return [
+      `${builds.ultra}/${builds.total} writable builds under two minutes used ultra. ` +
+        'Try medium for small routine builds and reserve ultra for large audits.',
+    ];
+  }
   const hints = [];
   if (stats.compliance.max_or_ultra_count) {
     hints.push('High-cost max or ultra effort detected. Reserve it for tasks that need it.');
@@ -349,6 +373,12 @@ function coachingHints(stats, unrestricted) {
   if (stats.writable_jobs >= 4 && high === stats.writable_jobs) {
     hints.push('All writable builds used high, max, or ultra effort. Try balanced or eco.');
   }
+  return hints;
+}
+
+function coachingHints(stats, unrestricted, builds, profile) {
+  if (!stats.total_jobs) return ['No matching jobs. After installing, reload Antigravity.'];
+  const hints = effortHints(stats, builds, profile);
   if (unrestricted > 0) {
     hints.push(`${unrestricted} run(s) used unrestricted permissions.`);
   }
@@ -383,6 +413,7 @@ function emptyStats() {
 
 export function collectCodexStats({
   cospanHome = cospanHomeDir(),
+  profile,
   days = null,
   workspace = null,
   includeCodexSessions = false,
@@ -399,6 +430,7 @@ export function collectCodexStats({
   const workspaces = new Map();
   const statuses = new Map();
   const durations = [];
+  const builds = { total: 0, ultra: 0 };
   const filter = workspaceFilter(workspace);
   const index = includeCodexSessions
     ? { tracked: new Set(), jobs: new Map(), unattributed: [] }
@@ -414,6 +446,7 @@ export function collectCodexStats({
     if (job.permissions === 'unrestricted') unrestricted += 1;
     if (duration !== null) durations.push(duration);
     countCompliance(compliance, job);
+    countShortBuild(builds, job, duration);
     addModelEffort(models, job, duration);
     addWorkspace(workspaces, job);
     addTokenUsage(tokens, job);
@@ -439,7 +472,7 @@ export function collectCodexStats({
   stats.workspaces = [...workspaces.values()].sort(
     (a, b) => b.jobs - a.jobs || a.label.localeCompare(b.label)
   );
-  stats.coaching_hints = coachingHints(stats, unrestricted);
+  stats.coaching_hints = coachingHints(stats, unrestricted, builds, profile);
   if (index) stats.codex_sessions = sessionReport(index, codexSessionsDir, cutoff, filter);
   return stats;
 }

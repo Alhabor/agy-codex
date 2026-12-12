@@ -14,10 +14,14 @@ import {
 } from '../runtime/targets/codex-models-cache.mjs';
 import {
   configCodexContext,
+  getTargetEffortValues,
+  resolveCodexDisableNotify,
+  resolveEffectivePermissions,
   globalConfigFilePath,
   resolveTargetRouting,
 } from '../runtime/targets/config.mjs';
 import { readTomlString, scanTomlKeys } from './codex-toml.mjs';
+import { planAstraEfforts } from './profile-routing.mjs';
 import { DEFAULT_PROFILE, PROFILE_DETAILS, validateProfileName } from './rule-profiles.mjs';
 
 const SUBAGENT_FIELD = '[agents].default_subagent_model';
@@ -38,6 +42,65 @@ function missingModelWarning(shortcut, slug, profile) {
   );
 }
 
+// Report invalid settings too, so doctor can explain them even when dispatch would fail.
+export function codexDispatchSettings(config) {
+  const { model, askModel, effort, askEffort } = config.defaults.codex;
+  const explicit = (value) => (value === 'inherit' ? null : value);
+  const normalized = (value, fallback) =>
+    explicit(
+      String(value ?? '')
+        .trim()
+        .toLowerCase() || fallback
+    );
+  return {
+    permissions: resolveEffectivePermissions(config, 'codex'),
+    disableNotify: resolveCodexDisableNotify(config),
+    model: explicit(model),
+    effort: normalized(effort, 'high'),
+    askModel: explicit(askModel || model),
+    askEffort: normalized(askEffort, 'low'),
+  };
+}
+
+function effortWarnings(routing, catalog, profile) {
+  const settings = codexDispatchSettings({ defaults: { codex: routing.defaults } });
+  const levelsFor = (slug) =>
+    catalog.models.find((model) => model.slug === slug)?.supported_reasoning_levels;
+  const warnings = [];
+  for (const [modelKey, key] of [
+    ['model', 'effort'],
+    ['askModel', 'askEffort'],
+  ]) {
+    const slug = settings[modelKey];
+    const effort = settings[key];
+    const levels = levelsFor(slug) ?? getTargetEffortValues('codex', undefined, catalog);
+    if (!effort || levels.includes(effort)) continue;
+    warnings.push(
+      `defaults.codex.${key} "${effort}" is unsupported for ${slug}. ` +
+        `Set defaults.codex.${key} to one of ${levels.join(', ')} in your Cospan config.`
+    );
+  }
+  if (profile === 'astra') {
+    const slug = routing.mappings.astra;
+    const plan = planAstraEfforts(levelsFor(slug));
+    if (!plan) {
+      warnings.push(
+        `${slug} only advertises persistent. Remap Astra with --model-map astra=<slug>.`
+      );
+      return warnings;
+    }
+    const changes = Object.entries(plan).filter(([level, replacement]) => level !== replacement);
+    if (changes.length) {
+      const substitutions = changes.map(([from, to]) => `${from} → ${to}`).join(', ');
+      warnings.push(
+        `Astra (${slug}) lacks some profile effort tiers. Use ${substitutions}. ` +
+          'Run `agy-codex profile astra` to refresh an outdated rule.'
+      );
+    }
+  }
+  return warnings;
+}
+
 export function inspectCodexModelsCache({
   config,
   codexHome,
@@ -46,11 +109,12 @@ export function inspectCodexModelsCache({
 } = {}) {
   profile = validateProfileName(profile);
   const context = configCodexContext(config, { codexHome, env });
-  const { path: file, exists, readable, models, error } = readCodexModelsCache(context.codexHome);
+  const catalog = readCodexModelsCache(context.codexHome);
+  const { path: file, exists, readable, models, error } = catalog;
   const warnings = error ? [error] : [];
   const routing = resolveTargetRouting('codex', config, { codexHome: context.codexHome, env });
 
-  const required = new Set(['sol']);
+  const required = new Set();
   for (const { model, alternative } of PROFILE_DETAILS[profile].routing) {
     required.add(model);
     if (alternative?.includes('`astra`')) required.add('astra');
@@ -65,6 +129,7 @@ export function inspectCodexModelsCache({
       warnings.push(missingModelWarning(shortcut, slug, profile));
     }
   }
+  warnings.push(...effortWarnings(routing, catalog, profile));
   return {
     path: file,
     exists,

@@ -11,11 +11,20 @@ import {
 } from '../../src/agy-codex/rule-profiles.mjs';
 
 test('each profile renders its routing and a round-trippable header', () => {
-  assert.deepEqual(RULE_PROFILES, ['eco', 'balanced', 'thorough']);
+  assert.deepEqual(RULE_PROFILES, ['eco', 'balanced', 'thorough', 'astra']);
   const expected = {
     eco: ['sol/low', 'sol/medium', 'sol/low', 'sol/high'],
     balanced: ['sol/low', 'sol/high', 'sol/medium', 'sol/high'],
     thorough: ['sol/low', 'astra/high', 'sol/high', 'astra/high'],
+    astra: [
+      'astra/low',
+      'astra/medium',
+      'astra/high',
+      'astra/high',
+      'astra/max',
+      'astra/max',
+      'astra/ultra',
+    ],
   };
   for (const profile of RULE_PROFILES) {
     const rule = renderCollaborationRule({ profile });
@@ -26,8 +35,7 @@ test('each profile renders its routing and a round-trippable header', () => {
       [...rule.matchAll(/`--model (\w+) --effort (\w+)`/gu)].map((m) => `${m[1]}/${m[2]}`),
       expected[profile]
     );
-    assert.equal(PROFILE_DETAILS[profile].routing.length, 4);
-    assert.equal((rule.match(/`send --readonly --restricted`/gu) ?? []).length, 4);
+    assert.equal(PROFILE_DETAILS[profile].routing.length, expected[profile].length);
     assert.match(rule, /Never invoke raw `codex exec` directly/u);
     assert.match(rule, /shell scripts, helper wrappers, heredocs, or subprocess calls/u);
     assert.match(
@@ -51,6 +59,40 @@ test('each profile renders its routing and a round-trippable header', () => {
     assert.match(rule, /WaitMsBeforeAsync: 500/u);
     assert.match(rule, /NotificationTimeoutSeconds: 300/u);
     assert.doesNotMatch(rule, /gpt-\d|local config defaults to max/iu);
+  }
+});
+
+test('Astra separates writable implementation tiers from restricted reviews and audits', () => {
+  const rule = renderCollaborationRule({ profile: ' Astra ' });
+  assert.match(rule, /Quick sanity check.*`ask`.*--model astra --effort low/u);
+  assert.match(rule, /Scoped logic.*interaction fixes.*`send` \(writable\).*--effort medium/u);
+  assert.match(rule, /Multi-file.*default.*`send` \(writable\).*--effort high/u);
+  assert.match(rule, /Adversarial.*empirical.*`send --readonly --restricted`.*--effort high/u);
+  assert.match(rule, /architecture.*security.*persistence.*--readonly --restricted.*--effort max/u);
+  assert.match(rule, /Concurrency.*state machines.*`send` \(writable\).*--effort max/u);
+  assert.match(
+    rule,
+    /Repo-wide.*chaos\/fuzz.*blueprints.*--readonly --restricted.*--effort ultra/u
+  );
+  assert.equal(parseRuleHeader(rule.replace('profile: astra', 'profile: unknown')), null);
+});
+
+test('profiles delegate verifiable frontend work and keep large reports out of context', () => {
+  for (const profile of RULE_PROFILES) {
+    const rule = renderCollaborationRule({ profile });
+    assert.match(rule, /color palette, typography, layout\/UX direction.*real-device acceptance/u);
+    assert.match(rule, /interaction bug fixes.*a11y.*iOS Safari.*WeChat WebView.*BFCache/u);
+    assert.match(rule, /performance.*dead-CSS pruning.*Playwright\/Node/u);
+    assert.match(rule, /Forbid unrequested visual, layout, palette, or styling drift unless/u);
+    assert.match(rule, /`abundant`.*non-visual.*>1 file or 40\+ lines.*test or command/u);
+    assert.match(rule, /trivial edits under two minutes.*renames.*docs.*unaligned requirements/u);
+    assert.match(rule, /^5\. .*link\/reference.*query-plan.*chaos\/fuzz.*I\/O-.*compute-heavy/mu);
+    assert.match(rule, /^5\. .*background.*`send --readonly --restricted`.*in-memory scripts/mu);
+    if (profile === 'eco') assert.match(rule, /^5\. .*Sol audit tier/mu);
+    else assert.match(rule, /^5\. .*`astra`\/`high`.*`astra`\/`ultra`/mu);
+    assert.match(rule, /`ultra`.*cannot write workspace files.*jobs\/<id>\.result\.md/u);
+    assert.match(rule, /writable blueprint.*scratch file.*<= 2 KB.*P0\/P1.*report path/u);
+    assert.match(rule, /30–60m.*`cospan send`.*120m.*NEVER pass `--effort persistent`.*24h/u);
   }
 });
 

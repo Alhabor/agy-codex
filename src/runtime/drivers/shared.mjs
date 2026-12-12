@@ -41,7 +41,9 @@ export function resolveDriverModelAndEffort({
   const { defaults, mappings } = resolveTargetRouting(targetId, effective, { codexHome });
   const sendModel = defaults.model || defaults.sendModel || defaultSendModel;
   const rawModel = model || (kind === 'ask' && defaults.askModel) || sendModel;
-  const mapped = Object.hasOwn(mappings, rawModel) ? mappings[rawModel] : rawModel;
+  // Codex defaults have already had their single lookup in resolveTargetRouting.
+  const needsMapping = targetId !== 'codex' || Boolean(model);
+  const mapped = needsMapping && Object.hasOwn(mappings, rawModel) ? mappings[rawModel] : rawModel;
   const mappedModel = rawModel === 'inherit' ? null : mapped;
   const defaultEffort =
     kind === 'ask'

@@ -1,0 +1,105 @@
+import { readCodexModelsCache } from '../runtime/targets/codex-models-cache.mjs';
+import { configCodexHome, resolveTargetRouting } from '../runtime/targets/config.mjs';
+import { PROFILE_DETAILS } from './rule-profiles.mjs';
+
+const legacyAstra = { model: 'astra', askModel: 'astra', effort: 'high', askEffort: 'low' };
+
+// Evaluate a pending --model-map before installing either the rule or the defaults.
+export function astraEfforts(config, pending) {
+  const codexHome = configCodexHome(config);
+  const slug =
+    pending === undefined
+      ? config.mappings.codex.astra
+      : resolveTargetRouting('codex', { mappings: { codex: { astra: pending } } }, { codexHome })
+          .mappings.astra;
+  const { models } = readCodexModelsCache(codexHome);
+  const levels = models.find((entry) => entry.slug === slug)?.supported_reasoning_levels;
+  const efforts = planAstraEfforts(levels);
+  if (!efforts) {
+    throw new Error(
+      `${slug} only advertises persistent. Choose a model with a routine effort via ` +
+        '`--model-map astra=<slug>`.'
+    );
+  }
+  return efforts;
+}
+
+export function planAstraEfforts(advertised) {
+  const levels = advertised?.filter((level) => level !== 'persistent');
+  if (advertised?.length && !levels.length) return null;
+  const desired = ['low', 'medium', 'high', 'max', 'ultra'];
+  return Object.fromEntries(
+    desired.map((level, index) => {
+      if (!levels?.length || levels.includes(level)) return [level, level];
+      const lower = desired
+        .slice(0, index)
+        .reverse()
+        .find((candidate) => levels.includes(candidate));
+      const fallback = levels.includes('medium') ? 'medium' : levels[0];
+      return [level, lower ?? fallback];
+    })
+  );
+}
+
+// Only fields that still match the last write remain under plugin control.
+function ownedAstraFields(saved, current) {
+  const managed = saved.managedAstraDefaults ?? legacyAstra;
+  return Object.keys(legacyAstra).filter(
+    (key) => Object.hasOwn(managed, key) && current[key] === managed[key]
+  );
+}
+
+export function restoreAstraDefaults(saved, current) {
+  const restore = {};
+  for (const key of ownedAstraFields(saved, current)) {
+    const model = key === 'model' || key === 'askModel';
+    restore[key] =
+      model && saved.astraSolDefault ? saved.astraSolDefault : saved.preAstraDefaults?.[key];
+  }
+  return restore;
+}
+
+function enterAstra(state, saved, current, efforts, mappedSol) {
+  const continuing = saved?.profile === 'astra';
+  const keys = continuing ? ownedAstraFields(saved, current) : Object.keys(legacyAstra);
+  const desired = { ...legacyAstra, effort: efforts.high, askEffort: efforts.low };
+  state.managedAstraDefaults = Object.fromEntries(keys.map((key) => [key, desired[key]]));
+  state.preAstraDefaults = continuing
+    ? { ...saved.preAstraDefaults }
+    : Object.fromEntries(
+        keys.filter((key) => Object.hasOwn(current, key)).map((key) => [key, current[key]])
+      );
+  if (
+    continuing
+      ? saved.preAstraProfileEffort
+      : saved && current.effort === PROFILE_DETAILS[saved.profile]?.defaultEffort
+  ) {
+    state.preAstraProfileEffort = true;
+  }
+  const sol = mappedSol ?? (continuing ? saved.astraSolDefault : undefined);
+  if (sol) state.astraSolDefault = sol;
+  return state.managedAstraDefaults;
+}
+
+export function profileRouting(state, saved, current, efforts, mappedSol) {
+  if (state.profile === 'astra') return enterAstra(state, saved, current, efforts, mappedSol);
+  delete state.preAstraDefaults;
+  delete state.astraSolDefault;
+  delete state.managedAstraDefaults;
+  delete state.preAstraProfileEffort;
+  const effort = PROFILE_DETAILS[state.profile].defaultEffort;
+  if (saved?.profile !== 'astra') {
+    const managed =
+      current.effort === undefined ||
+      current.effort === PROFILE_DETAILS[saved?.profile]?.defaultEffort;
+    return managed ? { effort } : {};
+  }
+  const restore = restoreAstraDefaults(saved, current);
+  if (
+    Object.hasOwn(restore, 'effort') &&
+    (restore.effort === undefined || saved.preAstraProfileEffort)
+  ) {
+    restore.effort = effort;
+  }
+  return restore;
+}

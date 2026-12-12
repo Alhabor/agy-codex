@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { CODEX_DISPATCH_RULE, renderQuotaPolicy } from '../../agy-codex/rule-profiles.mjs';
+import { renderCodexPolicy } from '../../agy-codex/rule-profiles.mjs';
 import {
   cliCommandPrefix,
   COSPAN_BIN_PATH,
@@ -285,7 +285,7 @@ export function renderAgyHostTargetSkill({
     `rely on hidden role personas—state what you want inspected, reviewed, or changed directly ` +
     `in \`--prompt\`, and choose workspace write intent explicitly (\`--readonly\` vs default ` +
     `writable).\n\n` +
-    (targetId === 'codex' ? `${CODEX_DISPATCH_RULE}\n\n${renderQuotaPolicy(cmd)}\n\n` : '') +
+    (targetId === 'codex' ? `${renderCodexPolicy(cmd)}\n\n` : '') +
     renderAgyLaunchAndWaitSections(targetId, cmd, doc, useInlineWait, defaultPermissions) +
     `## 3. Multi-Turn Continuation & Result Discipline\n\n` +
     `- **Follow up in the exact same ${targetId} session:**\n` +
@@ -451,7 +451,7 @@ export function renderCodexHostTargetSkill({ targetId, cospanBin }) {
     `(research/review/verification) vs \`readonly: false\` (default writable workspace edits). ` +
     `Runs \`unrestricted\` by default unless \`restricted: true\` or \`config.json\` opts into ` +
     `OS sandboxing.\n\n` +
-    (targetId === 'codex' ? `${CODEX_DISPATCH_RULE}\n\n${renderQuotaPolicy(cmd)}\n\n` : '') +
+    (targetId === 'codex' ? `${renderCodexPolicy(cmd)}\n\n` : '') +
     renderCodexMcpDetails(targetId, doc, cmd) +
     `4. **Result Handling & Evidence Boundaries:**\n` +
     `   - Preserve ${targetId}'s \`file:line\` citations, observed facts vs inferences, ` +

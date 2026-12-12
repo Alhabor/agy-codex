@@ -3,6 +3,7 @@ import { spawn } from 'node:child_process';
 import { createParser, excerpt, boundSnapshot } from '../observation.mjs';
 import { acquireStartupGate } from './startup-gate.mjs';
 import { atomicJSON } from './state-lock.mjs';
+import { pidAlive } from './store.mjs';
 import { throwIfWorkerCanceled } from './worker-shared.mjs';
 import {
   compareProcessIdentity,
@@ -274,7 +275,12 @@ function wireChildOutputPipes({
 }) {
   const parser = createParser((event) => {
     onEvent?.(event);
-    if (session.acceptEvent(event) && state.child?.exitCode === null) procTracker.track();
+    // On Windows a short-lived CLI can exit while its output is queued behind
+    // the initial CIM scan. Exit cleanup still performs its own fresh inspection.
+    const rescan = session.acceptEvent(event) && state.child?.exitCode === null;
+    if (rescan && (process.platform !== 'win32' || pidAlive(state.child.pid))) {
+      procTracker.track();
+    }
     if (Date.now() - state.lastPublish >= 100) publish();
     else if (!state.publishTimer) {
       state.publishTimer = setTimeout(() => {

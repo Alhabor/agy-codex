@@ -6,7 +6,6 @@ import { randomUUID } from 'node:crypto';
 import { pingTarget } from '../cli/admin.mjs';
 import { assertSafeAgyPluginDestination, runInstall } from '../hosts/install/installer.mjs';
 import { checkTargetCliContract } from '../runtime/drivers/contract-check.mjs';
-import { resolveCodexModelAndEffort } from '../runtime/drivers/codex.mjs';
 import { replaceFile } from '../runtime/jobs/state-lock.mjs';
 import { repoRoot } from '../runtime/jobs/store.mjs';
 import {
@@ -18,7 +17,7 @@ import {
   resolveEffectivePermissions,
   TARGET_MODEL_SHORTCUTS,
   targetsFilePath,
-  updateGlobalCodexEffort,
+  updateGlobalCodexRouting,
   updateGlobalCodexMappings,
   updateGlobalCodexSettings,
   validateGlobalCodexConfig,
@@ -30,16 +29,17 @@ import {
   resolveTargetBinary,
 } from '../runtime/targets/registry.mjs';
 import {
+  codexDispatchSettings,
   inspectCodexConfigToml,
   inspectCodexModelsCache,
   scanAgyConflicts,
 } from './diagnostics.mjs';
+import { astraEfforts, profileRouting, restoreAstraDefaults } from './profile-routing.mjs';
 import { inspectPluginUpdate } from './plugin-update.mjs';
 import { readCodexQuota } from './quota.mjs';
 import {
   DEFAULT_PROFILE,
   parseRuleHeader,
-  PROFILE_DETAILS,
   renderCollaborationRule,
   RULE_PROFILES,
   validateProfileName,
@@ -270,17 +270,8 @@ function globalSettings(codexHome) {
   };
 }
 
-function codexDispatchSettings(config, codexHome) {
-  const { model, effort } = resolveCodexModelAndEffort({ kind: 'send', config, codexHome });
-  const ask = resolveCodexModelAndEffort({ kind: 'ask', config, codexHome });
-  return {
-    permissions: resolveEffectivePermissions(config, 'codex'),
-    disableNotify: resolveCodexDisableNotify(config),
-    model,
-    effort,
-    askModel: ask.model,
-    askEffort: ask.effort,
-  };
+export function readInstalledRuleHeader({ pluginsRoot, homeDir } = {}) {
+  return readPlugin(path.resolve(pluginsDir(pluginsRoot, homeDir), 'cospan'), null).header;
 }
 
 export function readAgyCodexProfile({ pluginsRoot, homeDir, codexHome } = {}) {
@@ -394,8 +385,13 @@ export function installAgyCodex(opts = {}) {
     );
   }
   const mappings = opts.modelMap === undefined ? null : parseModelMap(opts.modelMap);
-  validateGlobalCodexConfig({ includeMappings: Boolean(mappings) });
-  const content = renderCollaborationRule({ ...state, platform, cospanBin });
+  const current = validateGlobalCodexConfig({ includeMappings: Boolean(mappings) });
+  const efforts =
+    state.profile === 'astra'
+      ? astraEfforts(globalSettings(opts.codexHome).config, mappings?.astra)
+      : undefined;
+  const routing = profileRouting(state, saved, current, efforts, mappings?.sol);
+  const content = renderCollaborationRule({ ...state, platform, cospanBin, efforts });
   const outcome = runInstall({
     host: 'agy',
     force: state.force,
@@ -409,11 +405,10 @@ export function installAgyCodex(opts = {}) {
     platform,
     syncDsh: false,
   });
-  const { updated } = updateGlobalCodexSettings({
-    ...state,
-    effort: PROFILE_DETAILS[state.profile].defaultEffort,
-  });
-  const mappingsUpdated = mappings ? updateGlobalCodexMappings(mappings).updated : false;
+  const { updated } = updateGlobalCodexSettings(state, routing);
+  const mappingsUpdated = mappings
+    ? updateGlobalCodexMappings(mappings, { setSolDefaults: state.profile !== 'astra' }).updated
+    : false;
   writeInstallState(state);
   const shims = linkCliShims({
     binDir: opts.binDir,
@@ -464,30 +459,43 @@ export function switchAgyCodexProfile({
     withFlow:
       saved?.withFlow ?? fs.existsSync(path.join(plugin.pluginDir, 'skills', 'cospan-flow')),
   };
-  validateGlobalCodexConfig();
-  writeTextAtomic(plugin.rulePath, renderCollaborationRule({ ...state, platform, cospanBin }));
-  updateGlobalCodexEffort(PROFILE_DETAILS[profile].defaultEffort);
+  const current = validateGlobalCodexConfig();
+  const efforts = profile === 'astra' ? astraEfforts(config) : undefined;
+  const routing = profileRouting(state, saved, current, efforts);
+  writeTextAtomic(
+    plugin.rulePath,
+    renderCollaborationRule({ ...state, platform, cospanBin, efforts })
+  );
+  updateGlobalCodexRouting(routing);
   writeInstallState(state);
   return {
     ...state,
     rulePath: plugin.rulePath,
-    modelsCache: inspectCodexModelsCache({ codexHome, config, profile }),
+    modelsCache: inspectCodexModelsCache({
+      codexHome,
+      config: globalSettings(codexHome).config,
+      profile,
+    }),
   };
 }
 
 export function uninstallAgyCodex({ purgeConfig = false, pluginsRoot, binDir, repoRoot } = {}) {
   const pluginDir = path.resolve(pluginsDir(pluginsRoot), 'cospan');
-  const plugin = readPlugin(pluginDir, readInstallState());
-  const pluginRemoved = plugin.exists && plugin.managed;
-  if (pluginRemoved) fs.rmSync(pluginDir, { recursive: true });
-  const shimsRemoved = unlinkCliShims({ binDir, repoRoot });
-  const statePath = installStateFilePath();
-  fs.rmSync(statePath, { force: true });
+  const saved = readInstallState();
+  const plugin = readPlugin(pluginDir, saved);
   const otherCospanHost = hasDirectoryEntries(path.join(cospanHomeDir(), 'codex-marketplace'));
   const preserveShared =
     otherCospanHost ||
     (!plugin.managed && (plugin.installed || hasDirectoryEntries(plugin.pluginDir)));
   const purged = purgeConfig && !preserveShared ? [globalConfigFilePath(), targetsFilePath()] : [];
+  if (!purged.length && saved?.profile === 'astra') {
+    updateGlobalCodexRouting(restoreAstraDefaults(saved, validateGlobalCodexConfig()));
+  }
+  const pluginRemoved = plugin.exists && plugin.managed;
+  if (pluginRemoved) fs.rmSync(pluginDir, { recursive: true });
+  const shimsRemoved = unlinkCliShims({ binDir, repoRoot });
+  const statePath = installStateFilePath();
+  fs.rmSync(statePath, { force: true });
   for (const file of purged) fs.rmSync(file, { force: true });
   return {
     pluginDir,
@@ -571,9 +579,9 @@ export async function runAgyCodexDoctor({
   const binary = resolveTargetBinary('codex', { ignorePinned: false });
   const version = probeTargetVersion(binary);
   const plugin = readAgyCodexProfile({ pluginsRoot, homeDir, codexHome });
-  const globalConfig = codexDispatchSettings(globalSettings(codexHome).config, codexHome);
+  const globalConfig = codexDispatchSettings(globalSettings(codexHome).config);
   const { config, sources } = loadEffectiveConfig({ workspaceRoot: repoRoot(), codexHome });
-  const effectiveConfig = codexDispatchSettings(config, codexHome);
+  const effectiveConfig = codexDispatchSettings(config);
   const workspaceConfigOverridden = sources.some(
     ({ scope, keys }) =>
       scope === 'workspace' &&
@@ -599,11 +607,12 @@ export async function runAgyCodexDoctor({
     else {
       const routing = {
         codexHome,
-        model: 'sol',
+        model: profile === 'astra' ? 'astra' : 'sol',
         effort: 'low',
         permissions: 'restricted',
       };
       try {
+        if (profile === 'astra') routing.effort = astraEfforts(config).low;
         report.ping = {
           ...(await pingTarget('codex', binary, config, routing)),
           effort: routing.effort,

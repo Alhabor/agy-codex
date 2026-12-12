@@ -334,7 +334,10 @@ function nonWorkspaceConfigCandidates(workspaceRoot) {
 export function resolveTargetRouting(targetId, config, { overrides, codexHome, env } = {}) {
   const defaults = { ...BUILTIN_CONFIG.defaults[targetId], ...config?.defaults?.[targetId] };
   const mappings = { ...BUILTIN_CONFIG.mappings[targetId], ...config?.mappings?.[targetId] };
-  if (targetId !== 'codex') return { defaults, mappings };
+  // A loaded config already contains resolved slugs. A slug may itself be a mapping key.
+  if (targetId !== 'codex' || (!overrides && codexContexts.has(config))) {
+    return { defaults, mappings };
+  }
 
   let baseline;
   function resolve(group, field, tier) {
@@ -342,6 +345,10 @@ export function resolveTargetRouting(targetId, config, { overrides, codexHome, e
     const pin = overrides?.[key];
     const value = overrides ? pin?.value : config?.[group]?.codex?.[field];
     if (value !== undefined && value !== 'auto' && !isLegacyDefault(key, pin)) {
+      // Resolve defaults only after all shortcut mappings (including user pins) are known.
+      if (group === 'defaults' && value !== 'inherit' && Object.hasOwn(mappings, value)) {
+        return mappings[value];
+      }
       return value;
     }
     if (value === undefined && group === 'defaults') return mappings.sol;
@@ -450,19 +457,20 @@ export function validateGlobalCodexConfig({ includeMappings = false } = {}) {
       throw new Error(`mappings.codex in global config ${file} must be an object`);
     }
   }
+  return config.defaults?.codex ?? {};
 }
 
-export function updateGlobalCodexSettings({ permissions, disableNotify, effort }) {
+export function updateGlobalCodexSettings({ permissions, disableNotify, effort }, routing = {}) {
   if (!isPermissionMode(permissions) || typeof disableNotify !== 'boolean') {
     throw new Error('Expected restricted or unrestricted permissions and a boolean disableNotify');
   }
-  const settings = { permissions, disableNotify };
+  const settings = { ...routing, permissions, disableNotify };
   if (typeof effort === 'string' && effort.trim()) settings.effort = effort.trim();
   return writeGlobalCodexSettings(settings);
 }
 
-export function updateGlobalCodexEffort(effort) {
-  return writeGlobalCodexSettings({ effort });
+export function updateGlobalCodexRouting(routing) {
+  return writeGlobalCodexSettings(routing);
 }
 
 // A --model-map value identical to an old global default needs explicit provenance on reload.
@@ -482,7 +490,16 @@ function updateModelPins(config, entries) {
   return true;
 }
 
-export function updateGlobalCodexMappings(codexMappings) {
+function updateSolDefaults(config, sol) {
+  if (!sol) return false;
+  const { defaults = {} } = config;
+  const { codex = {} } = defaults;
+  if (codex.model === sol && codex.askModel === sol) return false;
+  config.defaults = { ...defaults, codex: { ...codex, model: sol, askModel: sol } };
+  return true;
+}
+
+export function updateGlobalCodexMappings(codexMappings, { setSolDefaults = true } = {}) {
   if (
     !isConfigObject(codexMappings) ||
     ![Object.prototype, null].includes(Object.getPrototypeOf(codexMappings))
@@ -509,18 +526,7 @@ export function updateGlobalCodexMappings(codexMappings) {
   }
   const overrides = Object.fromEntries(entries);
   const mappingsChanged = entries.some(([key, value]) => codex[key] !== value);
-  let defaultsChanged = false;
-  if (overrides.sol) {
-    const { defaults = {} } = config;
-    const { codex = {} } = defaults;
-    defaultsChanged = codex.model !== overrides.sol || codex.askModel !== overrides.sol;
-    if (defaultsChanged) {
-      config.defaults = {
-        ...defaults,
-        codex: { ...codex, model: overrides.sol, askModel: overrides.sol },
-      };
-    }
-  }
+  const defaultsChanged = setSolDefaults && updateSolDefaults(config, overrides.sol);
   const pinsChanged = updateModelPins(config, entries);
   if (!mappingsChanged && !defaultsChanged && !pinsChanged) return { updated: false };
   if (mappingsChanged) config.mappings = { ...mappings, codex: { ...codex, ...overrides } };

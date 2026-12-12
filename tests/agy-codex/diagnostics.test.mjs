@@ -21,6 +21,27 @@ function write(file, content) {
   fs.writeFileSync(file, content);
 }
 
+test('cached model levels diagnose resolved effort fields and missing Astra tiers', (t) => {
+  const codexHome = tempDir(t);
+  const models = [
+    { slug: 'corp/build', supported_reasoning_levels: ['medium'] },
+    { slug: 'corp/ask', supported_reasoning_levels: ['high'] },
+  ];
+  write(path.join(codexHome, 'models_cache.json'), JSON.stringify({ models }));
+  const config = {
+    mappings: { codex: { astra: 'corp/build' } },
+    defaults: { codex: { model: 'astra', effort: 'max', askModel: 'corp/ask', askEffort: 'low' } },
+  };
+  const { warnings } = inspectCodexModelsCache({ codexHome, config, profile: 'astra' });
+  assert.match(warnings[0], /defaults.codex.effort.*max.*corp\/build.*medium/u);
+  assert.match(warnings[1], /defaults.codex.askEffort.*low.*corp\/ask.*high/u);
+  assert.match(warnings[2], /high → medium.*ultra → medium.*agy-codex profile astra/u);
+  models[0].supported_reasoning_levels = ['persistent'];
+  write(path.join(codexHome, 'models_cache.json'), JSON.stringify({ models }));
+  const unsupported = inspectCodexModelsCache({ codexHome, config, profile: 'astra' });
+  assert.match(unsupported.warnings.at(-1), /only advertises persistent.*--model-map astra/u);
+});
+
 test('model cache reports mapped slugs and warns only for missing profile models', (t) => {
   const codexHome = tempDir(t);
   const config = { mappings: { codex: { sol: 'custom-sol', astra: 'custom-astra' } } };

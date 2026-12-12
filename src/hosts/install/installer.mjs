@@ -3,6 +3,11 @@ import os from 'node:os';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
+import {
+  DEFAULT_PROFILE,
+  parseRuleHeader,
+  PROFILE_DETAILS,
+} from '../../agy-codex/rule-profiles.mjs';
 import { replaceFile } from '../../runtime/jobs/state-lock.mjs';
 import {
   buildSpawnCommand,
@@ -69,7 +74,9 @@ function agySuggestedPrompts(
   includeFlow,
   hasTargetFilter,
   defaultPermissions,
-  enforceRestrictedAudit = false
+  managedBundle,
+  profile = DEFAULT_PROFILE,
+  efforts
 ) {
   const codexReview = 'Use cospan-codex in --readonly mode to review our current git diff';
   const flow = 'Use cospan-flow to list or run saved cross-harness workflows in this workspace';
@@ -83,11 +90,18 @@ function agySuggestedPrompts(
 
   const prompts = [];
   if (mountedTargets.includes('codex')) {
+    const { model, effort: tier } = PROFILE_DETAILS[profile].routing.find(
+      ({ command }) => command === 'send'
+    );
+    const effort = efforts?.[tier] ?? tier;
     prompts.push(
-      hasTargetFilter && (defaultPermissions === 'restricted' || enforceRestrictedAudit)
+      hasTargetFilter && (defaultPermissions === 'restricted' || managedBundle)
         ? 'Use cospan-codex in --readonly --restricted mode to review our current git diff'
         : codexReview,
-      'Use cospan-codex with --model sol --effort medium to implement a scoped backend task'
+      managedBundle
+        ? 'Use cospan-codex at the active profile’s build tier to implement a scoped backend task'
+        : `Use cospan-codex with --model ${model} --effort ${effort} ` +
+            'to implement a scoped backend task'
     );
   }
   for (const target of mountedTargets) {
@@ -218,6 +232,7 @@ export function installForAgyHost({
   withAgyRule = false,
   agyRuleSource,
   agyRuleContent,
+  agyRuleEfforts,
   pluginMeta,
 }) {
   const pluginDir = path.join(pluginsRoot, 'cospan');
@@ -262,7 +277,9 @@ export function installForAgyHost({
     includeFlow,
     Boolean(targetAllowSet),
     defaultPermissions,
-    Boolean(pluginMeta)
+    Boolean(pluginMeta),
+    parseRuleHeader(ruleContent)?.profile,
+    agyRuleEfforts
   );
   const manifest = renderAgyManifest(pluginMeta, hasIconSvg, prompts);
   writeJsonFileAtomic(path.join(pluginDir, 'plugin.json'), manifest);
@@ -522,6 +539,7 @@ export function runInstall({
   withAgyRule = false,
   agyRuleSource,
   agyRuleContent,
+  agyRuleEfforts,
   pluginMeta,
   pluginsRoot,
   syncDsh,
@@ -550,6 +568,7 @@ export function runInstall({
         withAgyRule,
         agyRuleSource,
         agyRuleContent,
+        agyRuleEfforts,
         pluginMeta,
         pluginsRoot,
         platform,

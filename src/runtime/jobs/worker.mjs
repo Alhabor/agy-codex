@@ -82,17 +82,16 @@ export function launchDetachedJob(opts) {
   // Serialize CLI and flow resumes through registration. updateState takes state.lock,
   // so release the read lock before spawning and keep only continue.lock across both.
   return withStateLock(path.join(dir, 'continue.lock'), () => {
-    withStateLock(path.join(dir, 'state.lock'), () => {
-      const running = loadState(root).jobs?.find(
-        (job) =>
-          job.target === driver.id &&
-          job.conversation_id === conversationId &&
-          liveJobStatus(job) === 'running'
-      );
-      if (running) {
-        die(`job ${running.id} is already running on ${driver.id} conversation ${conversationId}`);
-      }
-    });
+    const { jobs } = withStateLock(path.join(dir, 'state.lock'), () => loadState(root));
+    const running = jobs?.find(
+      (job) =>
+        job.target === driver.id &&
+        job.conversation_id === conversationId &&
+        liveJobStatus(job) === 'running'
+    );
+    if (running) {
+      die(`job ${running.id} is already running on ${driver.id} conversation ${conversationId}`);
+    }
     return spawnAndRegisterJob(opts, driver, root);
   });
 }

@@ -92,7 +92,11 @@ test('explicit --model-map pins survive reload even when matching old global def
   const astra = 'gpt-6.2-astra';
   const sol = 'gpt-6.1-sol';
   fs.writeFileSync(f.global, JSON.stringify({ mappings: { codex: { astra } } }));
-  const opts = { modelMap: `astra=${astra},sol=${sol}`, noBinLink: true };
+  const opts = {
+    binDir: process.env.AGY_CODEX_BIN_DIR,
+    modelMap: `astra=${astra},sol=${sol}`,
+    noBinLink: true,
+  };
   assert.equal(installAgyCodex(opts).diagnostics.modelsCache.mappings.astra.slug, astra);
   assert.equal(installAgyCodex(opts).configFile.updated, false);
   const { config, overrides } = f.load();
@@ -169,7 +173,7 @@ test('CLI rejects malformed defaults before launching Codex', (t) => {
 
 test('profile changes only effort and ignores temporary dispatch settings', (t) => {
   const f = fixture(t);
-  installAgyCodex({ noBinLink: true, profile: 'thorough' });
+  installAgyCodex({ binDir: process.env.AGY_CODEX_BIN_DIR, noBinLink: true, profile: 'thorough' });
   const global = {
     permissions: 'restricted',
     defaults: { codex: { model: 'private-model', effort: 'high', disableNotify: true } },

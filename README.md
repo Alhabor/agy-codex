@@ -106,21 +106,26 @@ node "$HOME/.agy-codex/repo/bin/agy-codex.mjs" doctor --check --offline
 
 | Situation                                         | Before (Antigravity alone)           | After (`agy-codex`)                                                                                                |
 | ------------------------------------------------- | ------------------------------------ | ------------------------------------------------------------------------------------------------------------------ |
-| **Quick edits, docs, UI & visual design**         | Fast & aesthetic                     | **Unchanged** — Antigravity handles these directly so it stays fast and Codex never touches your UI/CSS            |
+| **Quick edits, docs, UI & visual design**         | Fast & aesthetic                     | Antigravity handles visual design. Codex can fix interaction logic while preserving the existing appearance.       |
 | **Heavy backend logic, scripts & tests**          | Multiple slow edit-test loops        | Antigravity writes a tight spec, hands the build to Codex in the background, then independently reviews & tests it |
 | **Risky plans & changes (auth, DB, concurrency)** | Single-model blind spots             | Antigravity automatically runs a read-only sandboxed Codex review to catch real bugs before shipping               |
 | **Stuck on the same bug twice**                   | Easy to loop on the same wrong guess | After 2 failed attempts, Antigravity automatically asks Codex for a fresh root-cause diagnosis                     |
 | **Independent tasks (e.g. UI + backend)**         | Sequential                           | Antigravity works on UI locally while Codex builds/audits the backend in parallel                                  |
 
-### Choose a Profile (`eco` / `balanced` / `thorough`)
+<a id="choose-a-profile-eco--balanced--thorough"></a>
+
+### Choose a Profile (`eco` / `balanced` / `thorough` / `astra`)
 
 Switch anytime without reinstalling (`agy-codex profile eco` or just ask Antigravity):
 
-| Profile                    | Best For                                               | Quick Q&A (`ask`) | Read-Only Audit (`--readonly --restricted`)                  | Standard Build / Tests    | Complex Logic / Concurrency          |
-| -------------------------- | ------------------------------------------------------ | ----------------- | ------------------------------------------------------------ | ------------------------- | ------------------------------------ |
-| **`eco`**                  | **ChatGPT Plus** / quota-conscious / no `astra` access | `sol` / `low`     | `sol` / `medium` (`sol` / `high` for critical security/data) | `sol` / `low` or `medium` | `sol` / `high`                       |
-| **`balanced`** _(default)_ | **Everyday development** (best quality-to-cost ratio)  | `sol` / `low`     | `sol` / `high` (`astra` / `high` for critical architecture)  | `sol` / `medium`          | `sol` / `high` (or `astra` / `high`) |
-| **`thorough`**             | **ChatGPT Pro** / high-stakes engineering              | `sol` / `low`     | `astra` / `high`                                             | `sol` / `high`            | `astra` / `high`                     |
+| Profile                    | Best For                                               | Quick Q&A (`ask`) | Read-Only Audit (`--readonly --restricted`)                  | Standard Build / Tests              | Complex Logic / Concurrency          |
+| -------------------------- | ------------------------------------------------------ | ----------------- | ------------------------------------------------------------ | ----------------------------------- | ------------------------------------ |
+| **`eco`**                  | **ChatGPT Plus** / quota-conscious / no `astra` access | `sol` / `low`     | `sol` / `medium` (`sol` / `high` for critical security/data) | `sol` / `low` or `medium`           | `sol` / `high`                       |
+| **`balanced`** _(default)_ | **Everyday development** (best quality-to-cost ratio)  | `sol` / `low`     | `sol` / `high` (`astra` / `high` for critical architecture)  | `sol` / `medium`                    | `sol` / `high` (or `astra` / `high`) |
+| **`thorough`**             | **ChatGPT Pro** / high-stakes engineering              | `sol` / `low`     | `astra` / `high`                                             | `sol` / `high`                      | `astra` / `high`                     |
+| **`astra`**                | All delegated tasks on Astra                           | `astra` / `low`   | `astra` / `high` (high stakes `max`)                         | scoped `medium` / multi-file `high` | `astra` / `max`                      |
+
+Install with `agy-codex install --profile astra` or switch with `agy-codex profile astra`. The `astra` shortcut follows `models_cache.json` unless pinned with `--model-map astra=corp/astra`. The fallback for `send` is `astra` / `high`, and for `ask` it’s `astra` / `low`. If the cached model lacks a tier, the installer selects a supported effort. Reserve `ultra` for large read-only audits and architecture blueprints.
 
 ---
 
@@ -133,7 +138,7 @@ Frontier models perform best inside their native harnesses (`Model × Harness`),
 | Raw `codex exec` in shell       |              Manual               |                  No                  |           No            |        Easy to burn defaults        |  Fragile (`--last` races)   |             No             |
 | Sync Codex MCP wrapper          |      Times out on long runs       |                Varies                |           No            |               Manual                |           Rarely            |             No             |
 | Upstream `cospan` (5×5 general) |         Yes (up to 120m)          |   Opt-in (`unrestricted` default)    | Manual `/cospan-codex`  |          Manual per prompt          |             Yes             |        Sidebar only        |
-| **`agy-codex` (AGY → Codex)**   | **Yes (default 60m, up to 120m)** | **Yes (`restricted` + `notify=[]`)** | **Yes (4-signal rule)** | **Yes (3 presets + `--model-map`)** |  **Yes (exact `job-id`)**   |   **Sidebar + `stats`**    |
+| **`agy-codex` (AGY → Codex)**   | **Yes (default 60m, up to 120m)** | **Yes (`restricted` + `notify=[]`)** | **Yes (5-signal rule)** | **Yes (4 presets + `--model-map`)** |  **Yes (exact `job-id`)**   |   **Sidebar + `stats`**    |
 
 ### Architecture at a Glance
 
@@ -142,7 +147,7 @@ Frontier models perform best inside their native harnesses (`Model × Harness`),
                                      │  Owns: requirements, architecture, UI/UX,
                                      │        specs, diff review, test gates
                                      │
-                                     │  Guided by 4 high-ROI signals in rules/AGENTS.md
+                                     │  Guided by 5 high-ROI signals in rules/AGENTS.md
                                      │  (async cospan send / wait / continue)
                                      ▼
                             OpenAI Codex CLI (local)
@@ -156,22 +161,27 @@ Frontier models perform best inside their native harnesses (`Model × Harness`),
                       Concise summary back to you (Single-Translator UX)
 ```
 
-### 4-Signal Auto-Trigger Policy & Anti-Triggers
+<a id="4-signal-auto-trigger-policy--anti-triggers"></a>
 
-Instead of naive size rules (like "delegate whenever ≥3 files change", which research shows degrades sequential tasks via coordination overhead), `~/.gemini/config/plugins/cospan/rules/AGENTS.md` uses structural ROI signals:
+### 5-Signal Auto-Trigger Policy & Anti-Triggers
+
+The routing rules in `~/.gemini/config/plugins/cospan/rules/AGENTS.md` use five signals.
 
 1. **High-Stakes Read-Only Gate** — Consequential plans or diffs touching persistence/migrations, concurrency/locks/state machines, auth/security, payments/APIs, or core shared modules → `send --readonly --restricted` requiring concrete `file:line` + trigger/repro.
-2. **Clean-Contract Non-Aesthetic Offload** — Backend logic, CLI/tooling, parsers, algorithms, refactors, or test suites with crisp file boundaries and automated verification → spec + `send` + independent diff & test check.
+2. **Testable implementation** — When quota is abundant, delegate well-specified nonvisual work spanning more than one file or at least 40 lines. Specify file boundaries and automated checks, then independently review the diff and rerun the checks.
 3. **Stuck-Loop Circuit Breaker** — Same bug, failing test, or runtime error unresolved after **2 attempts** → stop looping, dispatch `send --readonly --restricted` with repro command and both failed hypotheses.
 4. **Conflict-Free Parallel Fan-Out** — ≥2 tasks with disjoint file ownership → async dispatch + host-level zero-polling wakeup (`wait --timeout 30m` on POSIX, single-command `--wait` on Windows).
+5. **Empirical audits** — Run background experiments or fuzz tests in memory with `send --readonly --restricted` and report reproducible findings.
 
-**Anti-triggers:** Trivial `< ~2 min` edits/docs/renames; any frontend layout/CSS/styling/animation/UX polish; ambiguous/unaligned requirements; past **2 rework/review rounds** (escalate remaining P0 disagreements to the human).
+**Anti-triggers:** Trivial `< ~2 min` edits/docs/renames; purely visual polish (layout, CSS, styling or animation); ambiguous/unaligned requirements; past **2 rework/review rounds** (escalate remaining P0 disagreements to the human).
+
+For long reports with `--readonly --restricted`, return the summary followed by the full report. Cospan saves the reply in `<id>.result.md`. For writable tasks, save the report in the designated scratch file and return the summary and file path.
 
 > **Honest boundary check:** Triggers, profiles, and the 2-round cap are **prompt-level rules** in `rules/AGENTS.md`, not hard API billing blockers. Pay-as-you-go API users should still set provider spend limits.
 
 ### Production Safety, Compatibility & Coexistence Guarantees
 
-- **Codex-scoped sandbox**: Writes only `defaults.codex.permissions: "restricted"` and `defaults.codex.effort`—never widens or overwrites top-level `permissions` for other Cospan harnesses; audits always pass `--readonly --restricted`.
+- **Codex-scoped sandbox**: Sets `defaults.codex.permissions: "restricted"` and `defaults.codex.effort`—never widens or overwrites top-level `permissions` for other Cospan harnesses; audits always pass `--readonly --restricted`.
 - **Zero edits to `~/.codex/config.toml`**: Suppresses desktop notification hooks per invocation via `-c notify=[]`.
 - **No unauthorized git mutations**: Default point-to-point mode forbids `git commit`, `git push`, `git reset --hard`, and `git checkout --` _(optional `--with-flow` workflows follow their own stage definitions)_.
 - **No silent fallback & exact continuation**: Forbids falling back to raw `codex exec` in long sessions and resumes exact `job-id`s via `continue --id <job-id>` _(in author testing on ChatGPT Pro sessions, this commonly achieved 95%+ prompt cache hits, depending on provider and cache window)_.
@@ -188,7 +198,7 @@ _(On Windows PowerShell or shells without `~/.local/bin` on `PATH`, run `node "$
 | Command                                                              | What It Does                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | -------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `agy-codex install [flags]`                                          | Install slim AGY plugin, active profile rule, Codex-scoped restricted+silent defaults, optional shortcut mappings, and POSIX shims (`--profile`, `--model-map`, `--with-flow`, `--no-flow`, `--unrestricted`, `--restricted`, `--keep-notify`, `--silent-notify`, `--force`, `--no-bin-link`, `--bin-link`, `--json`)                                                                                                             |
-| `agy-codex profile [eco\|balanced\|thorough]`                        | Show or switch the active profile (atomically rewrites managed `rules/AGENTS.md` and aligns `defaults.codex.effort`)                                                                                                                                                                                                                                                                                                              |
+| `agy-codex profile [eco\|balanced\|thorough\|astra]`                 | Show or switch the active profile (atomically rewrites managed `rules/AGENTS.md` and aligns Codex model and effort defaults)                                                                                                                                                                                                                                                                                                      |
 | `agy-codex doctor [--check] [--ping] [--quota] [--offline] [--json]` | Verify Node, `codex` contracts, managed plugin/rule/`cospan-codex` readiness, local `models_cache.json`, `config.toml` (`model_provider` and `OPENAI_API_KEY` presence), global vs workspace overrides, and competing routers. Reports plugin updates. `--check` exits non-zero if readiness or contracts fail. `--offline` skips the network check and ping. Add `--quota` for an advisory summary that never affects `--check`. |
 | `agy-codex quota [--offline] [--json]`                               | Show remaining quota, reset times and reset credits without using model tokens. Read-only. If the live query fails, or with `--offline`, read the latest usable session snapshot. Only a live query can show reset credits.                                                                                                                                                                                                       |
 | `agy-codex stats [--days N] [--workspace P]`                         | Offline zero-token audit of retained Codex background jobs in `~/.cospan/trajectories/` (up to 50 recent finished jobs/workspace): counts, audit/build split, model×effort breakdown, compliance, provider-reported cache hits, duration, and coaching hints                                                                                                                                                                      |
@@ -199,7 +209,7 @@ Runtime commands (`send`, `ask`, `wait`, `continue`, `observe`, `result`, `cance
 
 `agy-codex stats --days 7 --include-codex-sessions` also scans `$CODEX_HOME/sessions` (default `~/.codex/sessions`, override with `--codex-sessions-dir <path>`). A direct `codex exec` run without a matching Cospan thread ID is a possible bypass. Deleted job records can also explain a missing match. Subagents count separately under other sessions. Combined totals reconcile continuations with cumulative rollout usage, including counter resets. Without a rollout, nondecreasing continuation counters are treated as cumulative. Rollouts are filtered by start time. Use `--json` for the `codex_sessions` breakdown, including skipped compressed files and usage without thread IDs.
 
-`doctor` reports retirements, newer models in the same tier, subagent version drift, package updates and installed plugin version mismatches. Use `--offline` to skip network checks. Unpinned defaults follow the latest eligible Sol in `models_cache.json`. Set a mapping or default to `auto` to track new versions. Old unmarked global defaults migrate automatically. Use `agy-codex install --model-map astra=<slug>` to pin a former default. Effort choices follow the cache. Use `--model astra --effort persistent` only when the model supports it.
+`doctor` reports retirements, newer models in the same tier, subagent version drift, package updates and installed plugin version mismatches. Use `--offline` to skip network checks. Unpinned shortcuts follow the latest eligible model in `models_cache.json`. Set a mapping or default to `auto` to track new versions. Old unmarked global defaults migrate automatically. Use `agy-codex install --model-map astra=<slug>` to pin a former default. Effort choices follow the cache. Never use `--model astra --effort persistent` for routine `send` jobs.
 
 ---
 

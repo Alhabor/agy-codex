@@ -3,7 +3,7 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { workspaceTrajectoryDir } from '../targets/config.mjs';
 import { sh } from './envelope.mjs';
-import { isProcessIdentityAlive } from './process-tree.mjs';
+import { isProcessIdentityAlive, observedProcessIdentity } from './process-tree.mjs';
 import { registerRepoTrajectory, resolveFamilyTrajectories } from './repo-family.mjs';
 import {
   atomicJSON,
@@ -75,8 +75,11 @@ export function pidAlive(pid) {
   }
 }
 
-export function isJobAlive(job) {
-  return isProcessIdentityAlive(job?.pid, job?.worker_identity);
+export function isJobAlive(job, { checkIdentity = true } = {}) {
+  return isProcessIdentityAlive(job?.pid, job?.worker_identity, {
+    checkIdentity,
+    getProcessIdentity: observedProcessIdentity,
+  });
 }
 
 function readFinalStatusMeta(job, { strict = false } = {}) {
@@ -90,11 +93,16 @@ function readFinalStatusMeta(job, { strict = false } = {}) {
   }
 }
 
-export function liveJobStatus(job) {
+export function committedJobStatus(job) {
   if (TERMINAL_STATUSES.has(job.status)) return job.status;
   const final = readFinalStatusMeta(job);
-  if (final && TERMINAL_STATUSES.has(final.status)) return final.status;
-  if (isJobAlive(job)) return 'running';
+  return TERMINAL_STATUSES.has(final?.status) ? final.status : null;
+}
+
+export function liveJobStatus(job, options) {
+  const committed = committedJobStatus(job);
+  if (committed) return committed;
+  if (isJobAlive(job, options)) return 'running';
   return !job.spec_file && fileExistsRetry(job.result_file) ? 'done' : 'crashed';
 }
 
@@ -157,9 +165,13 @@ function terminalCompletedSeq(job) {
 
 function pruneOldJobs(jobs, evicted) {
   if (!Array.isArray(jobs)) return [];
+  if (jobs.length <= MAX_RETAINED_JOBS) return jobs;
+  // Never launch PowerShell under state.lock. Conservatively retain a live
+  // Windows PID without a completion marker until a subsequent prune.
+  const options = { checkIdentity: process.platform !== 'win32' };
   const terminal = [];
   for (let i = 0; i < jobs.length; i++) {
-    if (liveJobStatus(jobs[i]) !== 'running') {
+    if (liveJobStatus(jobs[i], options) !== 'running') {
       terminal.push({
         job: jobs[i],
         idx: i,

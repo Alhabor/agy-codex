@@ -94,6 +94,8 @@ export function windowsProcessTable(runner = spawnSync) {
 }
 
 let inspectionUnavailable = false;
+const WINDOWS_OBSERVATION_MS = 5000;
+let windowsObservation;
 
 export function isInspectionUnavailable() {
   return inspectionUnavailable;
@@ -118,6 +120,13 @@ export function processTable({
 } = {}) {
   if (platform === 'win32') {
     const rows = windowsProcessTable(runner);
+    if (process.platform === 'win32' && runner === spawnSync) {
+      // Record completion time. A single CIM query can take seconds on a busy host.
+      windowsObservation = {
+        until: performance.now() + WINDOWS_OBSERVATION_MS,
+        rows: new Map(rows?.map((row) => [row.pid, row])),
+      };
+    }
     return rows?.length ? rows : markInspectionUnavailable();
   }
   // A Linux wall-clock identity can only be verified against ps.
@@ -241,6 +250,29 @@ export function processIdentity(
   return rows?.find((row) => row.pid === pid) || null;
 }
 
+// Passive polling still probes kill(0) every time. A recent positive match may
+// delay noticing PID reuse, but can never authorize a signal or a new worker.
+// Cleanup, cancellation and admission always use fresh processIdentity/processTable.
+export function observedProcessIdentity(pid, lookup) {
+  if (process.platform === 'win32' && windowsObservation?.until > performance.now()) {
+    const row = windowsObservation.rows.get(pid);
+    if (!row || compareBorn(row.born, lookup.expectedBorn) !== 'mismatch') return row;
+    // A different birth time could be from a snapshot taken before this job started.
+  }
+  return processIdentity(pid, lookup);
+}
+
+// Group related admission or cancellation checks into one fresh Windows query.
+// The snapshot belongs to this operation only. Never share it with signaling.
+export function createIdentityLookup() {
+  if (process.platform !== 'win32') return processIdentity;
+  let rows;
+  return (pid) => {
+    rows ??= processTable() ?? [];
+    return rows.find((row) => row.pid === pid) ?? null;
+  };
+}
+
 function compareBorn(a, b) {
   if (isTickBorn(a) || isTickBorn(b)) {
     const pa = parseBornTicks(a);
@@ -273,8 +305,8 @@ export function isProcessIdentityAlive(
 ) {
   if (!Number.isSafeInteger(pid) || pid <= 1) return false;
   if (!isPidAlive(pid)) return false;
-  if (!checkIdentity) return true;
   if (identity?.pid != null && identity.pid !== pid) return false;
+  if (!checkIdentity) return true;
   if (!identity?.born && process.platform !== 'linux') return true;
   let current;
   try {

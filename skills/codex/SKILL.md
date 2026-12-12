@@ -15,6 +15,10 @@ description: Point-to-point headless delegation to OpenAI Codex (`codex`) via co
 - `tight` calls for `sol` with `low` or `medium` effort. Reserve Codex for high-stakes audits and stuck loops.
 - `exhausted` always takes priority. Pause Codex dispatch and report the reset time and whether reset credits are available. **Never automatically consume or redeem a reset credit.**
 
+**Headless time limits.** Budget 30–60m for routine `cospan send` jobs (default 60m, hard ceiling 120m). Cap effort at `max` for complex builds or `ultra` for large audits. **NEVER pass `--effort persistent` for routine jobs.** It targets long autonomous runs (up to 24h) that can outlast the job timeout.
+
+**Long `ultra` reports.** For an audit or blueprint, ask for an executive summary and a P0/P1 table first. With `--readonly --restricted`, Codex cannot write workspace files. Have it return the full report after the summary. Cospan saves the reply in `~/.cospan/trajectories/.../jobs/<id>.result.md` (see `result_file` in `status <id>`). Capture long wait output outside the host context, or request concise structured findings if capture is unavailable. For a writable blueprint, tell Codex to save the full report in a specified scratch file and print only the summary. Limit stdout relayed to the host to <= 2 KB total, including the executive summary, P0/P1 table and full report path. Pass that path to downstream workers so they read the report directly from disk.
+
 ## 1. Preferred Path: Bundled `cospan` MCP Tools
 
 Always prefer the bundled `cospan` MCP tools over raw shell command calls—they run outside host command sandboxing and block cleanly inside a single tool call without polling overhead:
