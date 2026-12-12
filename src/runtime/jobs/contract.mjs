@@ -3,6 +3,8 @@ export const MAX_BACKGROUND_TIMEOUT = '120m';
 export const DEFAULT_FLOW_TIMEOUT = MAX_BACKGROUND_TIMEOUT;
 export const MAX_RETAINED_JOBS = 50;
 export const DEFAULT_SEND_TIMEOUT = '60m';
+export const DEFAULT_PERSISTENT_TIMEOUT = '4h';
+export const PERSISTENT_MAX_TIMEOUT_MS = 12 * 60 * 60 * 1000;
 export const DEFAULT_ASK_TIMEOUT = '2m';
 export const DEFAULT_WAIT_TIMEOUT = '100s';
 
@@ -37,14 +39,19 @@ export function durationToMs(raw) {
 
 export const MAX_BACKGROUND_MS = durationToMs(MAX_BACKGROUND_TIMEOUT);
 
-export function parseValidSendTimeout(rawTimeout, fallback = DEFAULT_SEND_TIMEOUT) {
+export function parseValidSendTimeout(
+  rawTimeout,
+  fallback = DEFAULT_SEND_TIMEOUT,
+  persistent = false
+) {
   const timeout = rawTimeout === undefined || rawTimeout === null ? fallback : rawTimeout;
   const ms = durationToMs(timeout);
   if (!Number.isFinite(ms) || ms <= 0) {
     throw new Error(`invalid timeout "${timeout}" (examples: 10m, 60m, 300s)`);
   }
-  if (ms > MAX_BACKGROUND_MS) {
-    throw new Error(`timeout "${timeout}" exceeds maximum ${MAX_BACKGROUND_TIMEOUT} ceiling`);
+  if (ms > (persistent ? PERSISTENT_MAX_TIMEOUT_MS : MAX_BACKGROUND_MS)) {
+    const limit = persistent ? '12h' : MAX_BACKGROUND_TIMEOUT;
+    throw new Error(`timeout "${timeout}" exceeds maximum ${limit} ceiling`);
   }
   return typeof timeout === 'number' ? `${timeout}ms` : String(timeout).trim();
 }

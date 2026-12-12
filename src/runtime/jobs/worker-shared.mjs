@@ -3,7 +3,12 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { JOB_EXIT_CODES } from './contract.mjs';
 import { resolveCospanBinPath } from '../targets/package-bin.mjs';
-import { diagnosticPacket, isTimeoutReason, readObservation } from './diagnostics.mjs';
+import {
+  diagnosticPacket,
+  interactiveResumeLine,
+  isTimeoutReason,
+  readObservation,
+} from './diagnostics.mjs';
 import {
   committedJobStatus,
   finishJob,
@@ -113,7 +118,8 @@ export function recordWorkerFailure(jobId, error, root) {
         };
         const heading = completed.status === 'attention' ? 'Job needs attention' : 'Job failed';
         const detail = completed.reason === 'canceled' ? 'Execution canceled.' : error.message;
-        return `${heading}:\n${detail}\n\n${JSON.stringify(report, null, 2)}\n`;
+        const takeover = interactiveResumeLine(completed);
+        return `${heading}:\n${detail}\n${takeover}\n${JSON.stringify(report, null, 2)}\n`;
       },
       (current) => ({
         ...(!keepExplicitError && cancelRequested(current)

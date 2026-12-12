@@ -1561,6 +1561,24 @@ ol.cospan-md-list {
   flex: none;
 }
 
+.cospan-continue-bar:has(.cospan-resume-btn:not([hidden])) {
+  flex-wrap: wrap;
+}
+
+.cospan-footer-actions:has(.cospan-resume-btn:not([hidden])) {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  margin-left: auto;
+  max-width: 100%;
+}
+
+.cospan-resume-fallback {
+  width: 100%;
+  color: var(--cospan-ink);
+  background: var(--cospan-surface);
+  border: 1px solid var(--cospan-border);
+}
+
 .cospan-btn,
 .cospan-cancel-btn,
 .cospan-delete-btn,

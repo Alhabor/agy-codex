@@ -55,13 +55,13 @@ function runCospan(args, { cwd, env = {}, input } = {}) {
 test('claude foreground ask + detached send -> wait -> continue lifecycle', () => {
   const repo = makeTempGitRepo();
   try {
-    const askUnres = runCospan(['ask', '--to', 'claude', '--prompt', 'hello claude'], {
+    const askDefault = runCospan(['ask', '--to', 'claude', '--prompt', 'hello claude'], {
       cwd: repo,
     });
-    assert.equal(askUnres.code, 0, askUnres.stderr);
+    assert.equal(askDefault.code, 0, askDefault.stderr);
     assert.match(
-      askUnres.stdout,
-      /claude_model=sonnet effort=low.*skip_perms=true.*disallowed=Edit,Write,NotebookEdit/
+      askDefault.stdout,
+      /claude_model=sonnet effort=low.*perm_mode=plan skip_perms=false restricted=true/
     );
 
     const askRes = runCospan(
@@ -121,7 +121,7 @@ test('dsh foreground ask + detached send -> wait -> continue lifecycle stays cle
     assert.equal(askInherit.code, 0, askInherit.stderr);
     assert.match(
       askInherit.stdout,
-      /dsh_model=deepseek-flash.*patched=false perm=danger-full-access approval=never/
+      /dsh_model=deepseek-flash.*patched=false perm=read-only approval=never/
     );
 
     // Explicit model + effort + restricted applies --patch and workspace-write

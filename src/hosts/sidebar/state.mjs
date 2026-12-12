@@ -8,7 +8,7 @@ import {
   settleFlowDescendants,
 } from '../../runtime/jobs/tree.mjs';
 import { readFlowGraph } from '../../runtime/flow/board-graph.mjs';
-import { diagnosticPacket, readTail } from '../../runtime/jobs/diagnostics.mjs';
+import { diagnosticPacket, humanResumeCommand, readTail } from '../../runtime/jobs/diagnostics.mjs';
 import {
   isJobAlive,
   liveJobStatus,
@@ -169,6 +169,8 @@ function buildBoardJobItem(job, normalizedCallerSessionId, familyEntry) {
   const callerSession = callerSessionFor(job);
   return {
     ...card.item,
+    conversation_id: job.conversation_id || null,
+    resume_command: humanResumeCommand(job),
     caller_session_id: callerSession,
     ...extractFlowSummary(job, familyEntry),
     caller_match: Boolean(normalizedCallerSessionId && callerSession === normalizedCallerSessionId),
@@ -193,7 +195,6 @@ function hydrateCard(job, status, hasResult) {
     caller_host: job.caller_host || specMeta?.caller_host || null,
     prompt_preview: specMeta?.prompt_preview || '',
     ...extractBoardProgressSummary(progress),
-    conversation_id: job.conversation_id || null,
     continued_from: job.continued_from || null,
     restarted_from: job.restarted_from || null,
     reason,

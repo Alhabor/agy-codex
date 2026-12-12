@@ -131,12 +131,12 @@ node "$HOME/.agy-codex/repo/bin/agy-codex.mjs" doctor --check --offline
 
 前沿模型只有跑在各自原生 Harness（`Model × Harness`）中才能发挥完整实力，而非塞进裸 API 代理。`agy-codex` 基于 MIT 协议的 `keli-wen/cospan`，针对 **AGY → Codex** 场景做了开箱即用的工程收口：
 
-| 方案                                |         后台异步运行          |         默认沙盒 + 静默通知          |   规范引导自动触发   |        成本 / 档位护栏         |  缓存续聊 (`continue`)  | 进度面板 + 调用体检  |
-| ----------------------------------- | :---------------------------: | :----------------------------------: | :------------------: | :----------------------------: | :---------------------: | :------------------: |
-| Shell 裸跑 `codex exec`             |          手动拼脚本           |                  无                  |          无          |      易误烧本机高配默认值      |   易串会话 (`--last`)   |          无          |
-| 同步 MCP 包装壳                     |       长任务易超时断连        |              视实现而定              |          无          |            手动控制            |        较少支持         |          无          |
-| 上游 `cospan`（5×5 通用底座）       |        有（最长 120m）        |     可选（默认 `unrestricted`）      | 手动 `/cospan-codex` |          每次口头指定          |           有            |       仅侧边栏       |
-| **`agy-codex`（AGY → Codex 专版）** | **有（默认 60m，最高 120m）** | **有（`restricted` + `notify=[]`）** | **有（5 信号规范）** | **有（4 档 + `--model-map`）** | **有（精确 `job-id`）** | **侧边栏 + `stats`** |
+| 方案                                |           后台异步运行            |         默认沙盒 + 静默通知          |   规范引导自动触发   |        成本 / 档位护栏         |  缓存续聊 (`continue`)  | 进度面板 + 调用体检  |
+| ----------------------------------- | :-------------------------------: | :----------------------------------: | :------------------: | :----------------------------: | :---------------------: | :------------------: |
+| Shell 裸跑 `codex exec`             |            手动拼脚本             |                  无                  |          无          |      易误烧本机高配默认值      |   易串会话 (`--last`)   |          无          |
+| 同步 MCP 包装壳                     |         长任务易超时断连          |              视实现而定              |          无          |            手动控制            |        较少支持         |          无          |
+| 上游 `cospan`（5×5 通用底座）       |          有（最长 120m）          |     可选（默认 `unrestricted`）      | 手动 `/cospan-codex` |          每次口头指定          |           有            |       仅侧边栏       |
+| **`agy-codex`（AGY → Codex 专版）** | **常规最长 120m，长任务最长 12h** | **有（`restricted` + `notify=[]`）** | **有（5 信号规范）** | **有（4 档 + `--model-map`）** | **有（精确 `job-id`）** | **侧边栏 + `stats`** |
 
 ### 协作架构一览
 
@@ -204,6 +204,14 @@ _(Windows PowerShell 或未将 `~/.local/bin` 加入 `PATH` 的环境，请用 `
 | `agy-codex uninstall [--purge-config]`                               | 安全移除由 `agy-codex` 管理的插件与本仓库软链，保护上游插件/共享配置与 `~/.cospan/trajectories/`                                                                                                                                                                                                                                                     |
 
 底层调度命令（`send`、`ask`、`wait`、`continue`、`observe`、`result`、`cancel`、`restart`、`status`、`config`、`flow`）在 `cospan` 和 `agy-codex` 下均可直接使用。需要可编程多步工作流时安装加 `--with-flow` 即可。
+
+**Codex 任务与交互接管**
+
+- **附原图**。在 `send`、`continue` 和 `ask` 中，每张原图单独传一次 `--image <path>`，例如 `--image front.png --image side.png`。续接只附本轮指定的图片，`restart` 会复用原路径和授权。
+- **创意探索**。常规工程由 AGY 决定架构、文件范围、验收命令和视觉细节。做三维重建、模拟或原型时，用 `send --restricted --creative`（别名 `--goal-only`，与 `--raw` 互斥），只给 Astra 原图、目标和验收标准，让它在工作区反复渲染、看图比对并改进。
+- **沙盒授权**。保留 `--restricted`。Codex 的 `ask` 始终只读，支持 `--image`，不接受 `--add-dir` 或 `--allow-network`。如获准写入工作区外的目录，在可写的 `send` 中为每个目录传一次 `--add-dir <dir>`。后续要追加目录，需重新发起 `send`。仅在需要联网时给可写的 `send` 或 `continue` 加 `--allow-network`。两项授权均不能与 `--readonly` 共用。
+- **运行时限**。常规任务默认 60m，最长 120m。只有用户明确要求长时间探索且模型支持时，才在每次 `send` 或 `continue` 时传入 `--effort persistent --timeout 4h`，默认 4h，最长 12h。
+- **手动接管**。Codex 返回会话 ID 后，任务运行中也可在侧栏点「复制 codex resume」。为避免同时写入，请等任务结束或暂停，或先运行 `cospan cancel <job-id>` 并确认任务已停止，再到终端执行 `codex resume <id>`。`cospan status <job-id> --json` 和 `observe` 的 `resume_command` 也会给出这条命令。
 
 `agy-codex stats --days 7 --include-codex-sessions` 会额外扫描 `$CODEX_HOME/sessions`（默认 `~/.codex/sessions`，可用 `--codex-sessions-dir <路径>` 指定）。找不到对应 Cospan 线程的 `codex exec` 会标为疑似绕行，删除过任务记录也可能导致误报。子代理按独立线程计入其他会话。合计时会用会话累计值核对续跑用量，并计入计数器重置前的用量。缺少会话记录时，连续不减的续跑计数按累计值处理。会话按开始时间筛选。加 `--json` 可在 `codex_sessions` 中查看跳过的压缩文件数和缺少线程 ID 的用量。
 

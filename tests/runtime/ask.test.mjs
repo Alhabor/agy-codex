@@ -97,7 +97,7 @@ async function withAskRepo(fn) {
   }
 }
 
-test('ask foreground works for agy and codex (unrestricted default + --restricted)', () =>
+test('ask keeps agy and codex restricted even under unrestricted defaults', () =>
   withAskRepo(({ repo, baseEnv }) => {
     const agyRes = runCospan(['ask', '--to', 'agy', '--prompt', 'hello agy'], {
       cwd: repo,
@@ -106,7 +106,7 @@ test('ask foreground works for agy and codex (unrestricted default + --restricte
     assert.equal(agyRes.code, 0, agyRes.stderr);
     assert.match(
       agyRes.stdout,
-      /AGY_ASK_OK model=gemini-4-hydrogen-medium mode=plan skip_perms=true sandbox=false/
+      /AGY_ASK_OK model=gemini-4-hydrogen-medium mode=plan skip_perms=false sandbox=true/
     );
 
     const codexRes = runCospan(['ask', '--to', 'codex', '--prompt', 'hello codex'], {
@@ -115,7 +115,7 @@ test('ask foreground works for agy and codex (unrestricted default + --restricte
     });
     assert.equal(codexRes.code, 0, codexRes.stderr);
     assert.match(codexRes.stdout, /codex_model=gpt-6\.2-sol/);
-    assert.match(codexRes.stdout, /bypass=true/);
+    assert.match(codexRes.stdout, /bypass=false sandbox=read-only/);
 
     const restrictedCodex = runCospan(
       ['ask', '--to', 'codex', '--restricted', '--prompt', 'hello restricted'],

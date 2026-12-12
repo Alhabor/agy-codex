@@ -89,17 +89,36 @@ const ITEM_PROJECTORS = {
   },
 };
 
-function buildRestrictedExecPermFlags(readonly, isResume) {
-  if (isResume) {
-    const mode = readonly ? 'sandbox_mode="read-only"' : 'sandbox_mode="workspace-write"';
-    return ['-c', mode, '-c', 'approval_policy="never"'];
+function buildPermissionFlags({ permissions, readonly, allowNetwork, addDirs, isResume, isAsk }) {
+  if (isResume && addDirs.length) {
+    throw new Error(
+      'codex exec resume does not support --add-dir. Start a new cospan send instead.'
+    );
   }
-  return ['-s', readonly ? 'read-only' : 'workspace-write', '-c', 'approval_policy="never"'];
+  const writableGrant = allowNetwork === true || addDirs.length > 0;
+  if (isAsk && writableGrant) {
+    throw new Error('ask is read-only. Use cospan send for --allow-network or --add-dir.');
+  }
+  if (readonly && writableGrant) {
+    throw new Error('--readonly cannot be combined with --allow-network or --add-dir');
+  }
+  if (!isAsk && permissions !== 'restricted') {
+    return ['--dangerously-bypass-approvals-and-sandbox'];
+  }
+  // Resume only accepts config overrides for the sandbox, never -s.
+  const mode = readonly || isAsk ? 'read-only' : 'workspace-write';
+  const flags = isResume ? ['-c', `sandbox_mode="${mode}"`] : ['-s', mode];
+  flags.push('-c', 'approval_policy="never"');
+  if (allowNetwork === true) flags.push('-c', 'sandbox_workspace_write.network_access=true');
+  return flags;
 }
 
 export const codexDriver = {
   id: 'codex',
   displayName: 'OpenAI Codex CLI',
+  supportsImages: true,
+  supportsAddDir: true,
+  supportsAllowNetwork: true,
   installHint:
     'Codex CLI was not found. Install `@openai/codex` or Codex.app ' +
     'and verify with `codex --version`.',
@@ -119,64 +138,38 @@ export const codexDriver = {
     effort = 'high',
     workspace,
     readonly = false,
+    images = [],
+    addDirs = [],
+    allowNetwork = false,
     permissions = 'unrestricted',
     conversationId = null,
     disableNotify = false,
   }) {
-    const unrestricted = permissions !== 'restricted';
-    const modelFlags = [
+    const isAsk = kind === 'ask';
+    const isResume = !isAsk && Boolean(conversationId);
+    const permFlags = buildPermissionFlags({
+      permissions,
+      readonly,
+      allowNetwork,
+      addDirs,
+      isResume,
+      isAsk,
+    });
+    const args = [
+      'exec',
+      ...(isResume ? ['resume'] : []),
+      ...addDirs.flatMap((dir) => ['--add-dir', dir]),
+      // --image is variadic on exec. Always terminate the last pair with --json.
+      ...images.flatMap((file) => ['--image', file]),
+      '--json',
+      ...(isAsk ? ['--ephemeral'] : []),
+      ...(isResume ? [] : ['-C', workspace]),
+      '--skip-git-repo-check',
+      ...permFlags,
       ...(model ? ['-m', model] : []),
       ...(effort ? ['-c', `model_reasoning_effort="${effort}"`] : []),
       ...(disableNotify ? ['-c', 'notify=[]'] : []),
-    ];
-
-    if (kind === 'ask') {
-      const permFlags = unrestricted
-        ? ['--dangerously-bypass-approvals-and-sandbox']
-        : ['-s', 'read-only', '-c', 'approval_policy="never"'];
-      const args = [
-        'exec',
-        '--json',
-        '--ephemeral',
-        '-C',
-        workspace,
-        '--skip-git-repo-check',
-        ...permFlags,
-        ...modelFlags,
-        '-',
-      ];
-      return { args, stdinText: prompt, cwd: workspace };
-    }
-
-    if (conversationId) {
-      // IMPORTANT: `codex exec resume` does NOT accept `-C` or `-s` flags!
-      const permFlags = unrestricted
-        ? ['--dangerously-bypass-approvals-and-sandbox']
-        : buildRestrictedExecPermFlags(readonly, true);
-      const args = [
-        'exec',
-        'resume',
-        '--json',
-        '--skip-git-repo-check',
-        ...permFlags,
-        ...modelFlags,
-        conversationId,
-        '-',
-      ];
-      return { args, stdinText: prompt, cwd: workspace };
-    }
-
-    const permFlags = unrestricted
-      ? ['--dangerously-bypass-approvals-and-sandbox']
-      : buildRestrictedExecPermFlags(readonly, false);
-    const args = [
-      'exec',
-      '--json',
-      '-C',
-      workspace,
-      '--skip-git-repo-check',
-      ...permFlags,
-      ...modelFlags,
+      ...(isResume ? [conversationId] : []),
       '-',
     ];
     return { args, stdinText: prompt, cwd: workspace };

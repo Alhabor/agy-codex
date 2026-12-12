@@ -124,8 +124,20 @@ export function wrapPrompt({
   preExistingPorcelain,
   isContinuation = false,
   raw = false,
+  creative = false,
 }) {
   if (raw) return prompt;
+  if (creative) {
+    const context = [
+      `Workspace: ${cwd}`,
+      formatDirtyContext(preExistingPorcelain),
+      readonly
+        ? 'Read-only exploration. Choose your approach and self-verify without modifying files.'
+        : 'You have full creative and architectural autonomy within the granted workspace. ' +
+          'Iterate and self-verify. For visual work, render and inspect against the originals.',
+    ];
+    return `${context.filter(Boolean).join('\n')}\n\n[Goal]\n${prompt}`;
+  }
   if (isContinuation) {
     const modeNote = readonly
       ? '[cospan follow-up | mode: readonly — do not create, edit, or delete files]'

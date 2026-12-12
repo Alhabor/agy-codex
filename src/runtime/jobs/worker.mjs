@@ -161,6 +161,9 @@ function spawnAndRegisterJob(opts, driver, root) {
   const disableNotify = driver.id === 'codex' && resolveCodexDisableNotify(config);
   const effectivePermissions = permissions || resolveEffectivePermissions(config, driver.id);
   const resolvedCfg = resolveJobModelAndEffort({ driver, model, effort, config, prior, codexHome });
+  if (opts.persistentLane && (driver.id !== 'codex' || resolvedCfg.effort !== 'persistent')) {
+    die('The persistent timeout lane requires a Codex model supporting --effort persistent.');
+  }
   const id = makeJobId(driver.id);
   const paths = buildJobArtifactPaths(path.join(workspaceStateDir(root), 'jobs'), id);
 
@@ -168,6 +171,11 @@ function spawnAndRegisterJob(opts, driver, root) {
     readonly: Boolean(readonly),
     permissions: effectivePermissions,
     raw: Boolean(raw),
+    images: opts.images ?? [],
+    add_dirs: opts.addDirs ?? [],
+    allow_network: opts.allowNetwork === true,
+    creative: opts.creative === true,
+    persistent_lane: opts.persistentLane === true,
     model: resolvedCfg.model,
     effort: resolvedCfg.effort,
     model_inherit: resolvedCfg.model === null,
@@ -323,11 +331,13 @@ export async function cmdWorker(jobId) {
       const wrappedPrompt = wrapPrompt({
         prompt: spec.prompt,
         cwd: spec.cwd,
-        branch: spec.raw || spec.conversation_id ? null : await probeGit(gitBranch),
+        branch:
+          spec.raw || spec.creative || spec.conversation_id ? null : await probeGit(gitBranch),
         readonly: spec.readonly,
         preExistingPorcelain: beforePorcelain,
         isContinuation: Boolean(spec.conversation_id),
         raw: spec.raw,
+        creative: spec.creative,
       });
       const inv = driver.buildInvocation({
         kind: 'send',
@@ -339,6 +349,9 @@ export async function cmdWorker(jobId) {
         readonly: spec.readonly,
         permissions: spec.permissions || 'unrestricted',
         conversationId: spec.conversation_id,
+        images: spec.images,
+        addDirs: spec.add_dirs,
+        allowNetwork: spec.allow_network,
         disableNotify: Boolean(spec.disable_notify),
       });
       const spawnCmd = buildSpawnCommand(spec.binary, inv.args);

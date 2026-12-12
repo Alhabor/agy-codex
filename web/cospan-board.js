@@ -51,6 +51,10 @@ const CospanBoard = (function () {
       expandText: '展开阅读',
       collapseText: '收起',
       copyText: '复制',
+      resumeCopy: '复制 codex resume',
+      resumeTip:
+        '运行中也可复制。为避免同时写入，请等任务结束或暂停，或先用 cospan cancel <job-id> ' +
+        '取消并确认已停止，再在终端执行 codex resume <id>。',
       copiedInline: '已复制',
       insertedInline: '已填入',
       loadingDetail: '正在读取记录…',
@@ -136,6 +140,11 @@ const CospanBoard = (function () {
       expandText: 'Expand',
       collapseText: 'Collapse',
       copyText: 'Copy',
+      resumeCopy: 'Copy codex resume',
+      resumeTip:
+        'Copy even while running. To avoid concurrent writes, wait for the job to finish or ' +
+        'pause, or run cospan cancel <job-id> and wait for it to stop before running ' +
+        'codex resume <id> in a terminal.',
       copiedInline: 'Copied',
       insertedInline: 'Inserted',
       loadingDetail: 'Loading record…',
@@ -731,10 +740,12 @@ const CospanBoard = (function () {
       ta.style.position = 'fixed';
       ta.style.opacity = '0';
       document.body.appendChild(ta);
-      ta.select();
-      const ok = document.execCommand('copy');
-      document.body.removeChild(ta);
-      return Boolean(ok);
+      try {
+        ta.select();
+        return Boolean(document.execCommand('copy'));
+      } finally {
+        ta.remove();
+      }
     } catch {
       return false;
     }
@@ -1479,6 +1490,26 @@ const CospanBoard = (function () {
 
       const contBtn = el('button', 'cospan-continue-btn');
       contBtn.type = 'button';
+      const resumeBtn = el('button', 'cospan-btn cospan-resume-btn');
+      resumeBtn.type = 'button';
+      resumeBtn.setAttribute('aria-live', 'polite');
+      resumeBtn.addEventListener('click', async (ev) => {
+        ev.stopPropagation();
+        const command = resumeBtn.value;
+        if (!command) return;
+        const copied = await copyTextSafe(command);
+        if (state.destroyed || resumeBtn.value !== command) return;
+        if (copied) return markCopied(`resume:${jobId}`);
+        // Some embedded hosts deny both clipboard APIs. Offer a selected manual copy.
+        const field = el('input', 'cospan-resume-fallback cospan-mono');
+        field.readOnly = true;
+        field.value = command;
+        field.setAttribute('aria-label', t().resumeCopy);
+        field.addEventListener('blur', () => field.remove());
+        wrap.appendChild(field);
+        field.focus();
+        field.select();
+      });
 
       const detailRec = {
         wrap,
@@ -1496,6 +1527,7 @@ const CospanBoard = (function () {
         meta,
         cancelBtn,
         deleteBtn,
+        resumeBtn,
         contBtn,
         chipsSig: '',
         liveSig: '',
@@ -1513,7 +1545,7 @@ const CospanBoard = (function () {
         void triggerDraftOrCopy(detailRec.contDraft, detailRec.contKey);
       });
 
-      footerActions.append(cancelBtn, deleteBtn, contBtn);
+      footerActions.append(cancelBtn, deleteBtn, resumeBtn, contBtn);
       footer.append(meta, footerActions);
       wrap.append(chips, extras, qaStack, filesWrap, spawned, footer);
       return detailRec;
@@ -1622,6 +1654,16 @@ const CospanBoard = (function () {
             detailRec.deleteBtn.appendChild(svgNode(VEC.trash));
           }
         }
+      }
+
+      const { resumeBtn } = detailRec;
+      resumeBtn.value = job.target === 'codex' ? job.resume_command || '' : '';
+      resumeBtn.hidden = !resumeBtn.value;
+      if (!resumeBtn.hidden) {
+        const copied = state.copiedKeys.has(`resume:${job.id}`);
+        resumeBtn.dataset.done = String(copied);
+        resumeBtn.title = `${tr.resumeTip}\n${resumeBtn.value}`;
+        setText(resumeBtn, copied ? tr.copiedInline + '!' : tr.resumeCopy);
       }
 
       detailRec.contBtn.hidden = isRunning;

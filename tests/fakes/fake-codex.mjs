@@ -19,22 +19,21 @@ const isResume = argv[1] === 'resume';
 const rest = isResume ? argv.slice(2) : argv.slice(1);
 if (rest.includes('--help') || rest.includes('-h')) {
   const flags = isResume
-    ? '--json --skip-git-repo-check --dangerously-bypass-approvals-and-sandbox --config --model'
-    : '--json --ephemeral --skip-git-repo-check ' +
+    ? '--image <FILE> --json --skip-git-repo-check ' +
+      '--dangerously-bypass-approvals-and-sandbox --config --model'
+    : '--image <FILE>... --add-dir <DIR> --json --ephemeral --skip-git-repo-check ' +
       '--dangerously-bypass-approvals-and-sandbox --sandbox --config --model';
   process.stdout.write(`${flags}\n`);
   process.exit(0);
 }
 
-// Strictly enforce real Codex CLI flag asymmetry: `codex exec resume` rejects `-C` and `-s`!
-if (
-  isResume &&
-  (rest.includes('-C') ||
-    rest.includes('--cd') ||
-    rest.includes('-s') ||
-    rest.includes('--sandbox'))
-) {
-  process.stderr.write('error: unexpected argument -C/-s found in `codex exec resume`\n');
+// Mirror upstream exec-only options so a broken resume never passes a fake-backed test.
+const unsupported =
+  isResume && rest.find((arg) => ['-C', '--cd', '-s', '--sandbox', '--add-dir'].includes(arg));
+if (unsupported) {
+  process.stderr.write(
+    `error: unexpected argument ${unsupported} found in \`codex exec resume\`\n`
+  );
   process.exit(2);
 }
 
@@ -43,11 +42,23 @@ let workspace = process.cwd();
 let sandbox = 'default';
 let bypass = false;
 const configs = [];
+const images = [];
+const addDirs = [];
 const positionals = [];
 
 for (let i = 0; i < rest.length; i++) {
   const a = rest[i];
   if (a === '--json' || a === '--skip-git-repo-check' || a === '--ephemeral') continue;
+  if (a === '--image' || a === '-i' || a === '--add-dir') {
+    const values = a === '--add-dir' ? addDirs : images;
+    values.push(rest[++i]);
+    const next = rest[i + 1];
+    if (!isResume && values === images && next && (next === '-' || !next.startsWith('-'))) {
+      process.stderr.write('fake-codex: variadic --image must end before positional arguments\n');
+      process.exit(2);
+    }
+    continue;
+  }
   if (a === '--dangerously-bypass-approvals-and-sandbox') {
     bypass = true;
     continue;
@@ -184,7 +195,10 @@ if (process.env.FAKE_CODEX_FAIL === '1') {
 
 const text =
   `Status: DONE\ncodex_model=${model} bypass=${bypass} sandbox=${sandbox} ` +
-  `resumed=${isResume} thread=${threadId} configs=${configs.join(';')}\nprompt_echo=${prompt}`;
+  `resumed=${isResume} thread=${threadId} configs=${configs.join(';')}\n` +
+  (images.length ? `images=${JSON.stringify(images)}\n` : '') +
+  (addDirs.length ? `add_dirs=${JSON.stringify(addDirs)}\n` : '') +
+  `prompt_echo=${prompt}`;
 
 const msgBuf = Buffer.from(
   JSON.stringify({

@@ -1,11 +1,17 @@
 ---
 name: codex
-description: Point-to-point headless delegation to OpenAI Codex (`codex`) via cospan ($cospan:codex). Delegate code review, second-opinion debugging, repository research, scoped implementation tasks, or (only when explicitly requested via Codex) raster image generation/editing to OpenAI Codex CLI. Model shortcuts include `sol`, `terra`, `astra`, `luna`. Use when you need explicit model/effort selection or an isolated detached cospan session.
+description: Point-to-point headless delegation to OpenAI Codex (`codex`) via cospan ($cospan:codex). Delegate code review, second-opinion debugging, repository research, scoped implementation tasks, reference-based creative exploration, or (only when explicitly requested via Codex) raster image generation/editing to OpenAI Codex CLI. Model shortcuts include `sol`, `terra`, `astra`, `luna`. Use when you need explicit model/effort selection or an isolated detached cospan session.
 ---
 
 # $cospan:codex — Delegate to OpenAI Codex (`codex`)
 
-`$cospan:codex` is a **persona-free** point-to-point delegation primitive. State the concrete task directly in `prompt`, and select `readonly: true` (research/review/verification) vs `readonly: false` (default writable workspace edits). Runs `unrestricted` by default unless `restricted: true` or `config.json` opts into OS sandboxing.
+`$cospan:codex` is a **persona-free** point-to-point delegation primitive. State the concrete task directly in `prompt`, and select `readonly: true` (research/review/verification) vs `readonly: false` (default writable workspace edits). Use `restricted: true` to ensure OS sandboxing even on older installations.
+
+**Engineering Track (default).** AGY owns architecture, file scope, acceptance commands and visual polish. Give Codex a scoped implementation or review task.
+
+**Creative / High-Ceiling Exploration Track.** For 3D modeling, spatial or visual reconstruction, open-ended simulations and creative prototypes, use writable `send --restricted --creative` (alias `--goal-only`, incompatible with `--raw`). Give Astra ONLY the original references, end goal and acceptance criteria. Never prescribe architecture, file structure or a step-by-step plan. Let Astra render in the workspace, inspect its own renders against the originals with `view_image`, and iterate independently until the result meets the criteria.
+
+**Both tracks.** When the user supplies reference images, photos, screenshots or design mockups, AGY MUST attach each original file via `--image <path>` on `send`, `continue` or `ask`. Never substitute a text description. Attach only the images needed for this turn. `continue` does not reattach earlier files.
 
 **Never invoke raw `codex exec` directly** or through shell scripts, helper wrappers, heredocs, or subprocess calls, even if earlier messages did so. This bypasses Cospan’s sandbox settings, startup gate, job tracking, and default `agy-codex stats` reporting. Route every headless Codex invocation through `cospan` (`send`, `ask`, or `flow`).
 
@@ -15,7 +21,11 @@ description: Point-to-point headless delegation to OpenAI Codex (`codex`) via co
 - `tight` calls for `sol` with `low` or `medium` effort. Reserve Codex for high-stakes audits and stuck loops.
 - `exhausted` always takes priority. Pause Codex dispatch and report the reset time and whether reset credits are available. **Never automatically consume or redeem a reset credit.**
 
-**Headless time limits.** Budget 30–60m for routine `cospan send` jobs (default 60m, hard ceiling 120m). Cap effort at `max` for complex builds or `ultra` for large audits. **NEVER pass `--effort persistent` for routine jobs.** It targets long autonomous runs (up to 24h) that can outlast the job timeout.
+**Headless time limits.** Budget 30–60m for routine `cospan send` jobs (default 60m, hard ceiling 120m). Cap effort at `max` for complex builds or `ultra` for large audits. **NEVER pass `--effort persistent` for routine jobs.** Only when the user explicitly requests long-running persistent exploration on a supported Codex model may AGY use `--effort persistent --timeout 4h` (default 4h, maximum 12h). Opt in explicitly on each `send` or `continue`. Creative mode alone does not extend the timeout.
+
+**Sandbox grants.** Keep `--restricted`. For authorized writes outside the workspace, repeat `--add-dir <dir>` on a writable `send`. Start a new `send` to add directories later. For approved network access, use `--allow-network` on a writable `send` or `continue`. Neither grant works with `--readonly`. Codex `ask` is always read-only and accepts `--image` but rejects both `--add-dir` and `--allow-network`.
+
+**Interactive handoff.** Once a session ID appears, the user can click “Copy codex resume” in the sidebar even while the job runs. To avoid concurrent writes, wait for the job to finish or pause, or run `cospan cancel <job-id>` and wait for it to stop before running `codex resume <id>` in a terminal. Find the same `resume_command` in `cospan status <job-id> --json` or `observe`.
 
 **Long `ultra` reports.** For an audit or blueprint, ask for an executive summary and a P0/P1 table first. With `--readonly --restricted`, Codex cannot write workspace files. Have it return the full report after the summary. Cospan saves the reply in `~/.cospan/trajectories/.../jobs/<id>.result.md` (see `result_file` in `status <id>`). Capture long wait output outside the host context, or request concise structured findings if capture is unavailable. For a writable blueprint, tell Codex to save the full report in a specified scratch file and print only the summary. Limit stdout relayed to the host to <= 2 KB total, including the executive summary, P0/P1 table and full report path. Pass that path to downstream workers so they read the report directly from disk.
 
@@ -29,8 +39,9 @@ Always prefer the bundled `cospan` MCP tools over raw shell command calls—they
    - `to`: `"codex"`
    - `prompt`: your task instructions
    - `readonly`: `true` for read-only inspection/review, `false` (default) when file edits are allowed
-   - `restricted` *(optional)*: `true` to opt into strict OS sandboxing (defaults to `unrestricted`)
-   - `model` *(optional)* / `effort` *(optional)* / `raw` *(optional)* / `timeout` *(optional, e.g. `"60m"`)*
+   - Use `restricted: true`. Optional fields include `model`, `effort`, `raw` and `timeout` (for example, `"60m"`).
+   - Pass originals as `images: ["a.png", "b.png"]` on `cospan_send`, `cospan_continue` or `cospan_ask`. For creative work, set `creative: true` on `cospan_send`.
+   - `readonly: true` enforces `restricted: true`. For approved writable jobs, use `add_dirs` only on `cospan_send` and `allow_network: true` only on `cospan_send` or `cospan_continue`. `cospan_ask` is always read-only and rejects both grants. Omit `images` and `add_dirs` when unused. Each must contain at least one nonblank path when supplied.
    - **Models & effort (verbatim shortcut contract)**: pass user model shortcuts **verbatim** to `model` / `--model` (`sol`, `terra`, `astra`, `luna`), pass explicit full model IDs or `<provider>/<model>` verbatim when specified, or omit `model` / `--model` when unspecified so `cospan` uses effective target defaults (`~/.cospan/config.json` and `<workspace>/.cospan/config.json` defaults; pass `inherit` to defer to Codex CLI settings). **Never guess or expand version numbers (such as `gpt-6.0-*`) or append effort suffixes (such as `-medium`) on the host side**—always pass reasoning effort separately via `effort` / `--effort` (supported `--effort`: `none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`, `ultra`, `persistent` (use `persistent` only with a model that supports it, such as `astra`)) and let `cospan` resolve shortcuts deterministically at runtime. Unpinned GPT shortcuts and additional effort levels follow Codex’s local `models_cache.json`. Check `node "<skill-dir>/../../bin/cospan.mjs" --help` for the current effort list.
 
 2. **Collect (`cospan_wait`):**
@@ -53,9 +64,10 @@ Always prefer the bundled `cospan` MCP tools over raw shell command calls—they
 
 ## 2. CLI Fallback (only if `cospan` MCP server is unavailable)
 
-Run unsandboxed in your workspace directory:
+Run from your workspace with the Codex sandbox enabled.
+
 ```bash
-node "<skill-dir>/../../bin/cospan.mjs" send --to codex [--readonly] --prompt "<task>"
+node "<skill-dir>/../../bin/cospan.mjs" send --to codex --restricted [--readonly] --prompt "<task>"
 node "<skill-dir>/../../bin/cospan.mjs" wait <job-id...> --timeout 10m
 ```
 

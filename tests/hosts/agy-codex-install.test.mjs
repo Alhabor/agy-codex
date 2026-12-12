@@ -163,7 +163,9 @@ test('Antigravity slim reinstall drops flow and bundles or removes the rule', ()
       assert.match(text, /quota --json` \(read-only, zero model tokens\)/u);
       assert.match(text, /Never automatically consume or redeem a reset credit/u);
       assert.match(text, /Pause Codex dispatch.*reset time.*reset credits/u);
-      assert.match(text, /30–60m.*120m.*NEVER pass `--effort persistent`.*24h/u);
+      assert.match(text, /30–60m.*120m.*NEVER pass `--effort persistent`.*--timeout 4h.*12h/u);
+      assert.match(text, /--creative.*--goal-only.*view_image/u);
+      assert.match(text, /MUST attach each original file via `--image <path>`/u);
       assert.match(text, /`ultra`.*cannot write workspace files.*\.result\.md/u);
       assert.match(text, /scratch file.*stdout.*<= 2 KB.*P0\/P1.*full report path/u);
     }

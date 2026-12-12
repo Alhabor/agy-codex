@@ -6,6 +6,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import {
   boundBatchRunningSummary,
+  buildBatchRunningSummary,
   collectUniqueWaitIds,
   computeBatchExitCode,
   waitForBatchJobs,
@@ -74,6 +75,7 @@ test('batch wait helpers: deduplication, severity precedence, and <= 8 KiB summa
     target: 'agy',
     readonly: true,
     status: i % 2 === 0 ? 'running' : 'done',
+    resume_command: `agy --conversation session-${i}`,
     started_at: new Date().toISOString(),
     elapsed_seconds: 42,
     phase: 'responding',
@@ -89,6 +91,23 @@ test('batch wait helpers: deduplication, severity precedence, and <= 8 KiB summa
   assert.equal(bounded.status, 'running');
   assert.equal(bounded.truncated, true);
   assert.ok(Buffer.byteLength(JSON.stringify(bounded) + '\n', 'utf8') <= 8192);
+});
+
+test('batch timeout includes exact resume commands only for known conversations', () => {
+  const entries = [
+    { job: { id: 'a', target: 'codex', conversation_id: 'live-id' }, status: 'running' },
+    { job: { id: 'b', target: 'codex', conversation_id: 'done-id' }, status: 'done' },
+    { job: { id: 'c', target: 'codex' }, status: 'running' },
+  ];
+  const summary = buildBatchRunningSummary(entries);
+  assert.equal(summary.jobs[0].resume_command, 'codex resume live-id');
+  assert.equal(summary.jobs[1].resume_command, 'codex resume done-id');
+  assert.ok(!Object.hasOwn(summary.jobs[2], 'resume_command'));
+  summary.jobs[0].phase = 'render'.repeat(2000);
+  const compact = boundBatchRunningSummary(summary);
+  assert.equal(compact.truncated, true);
+  assert.equal(compact.jobs[0].resume_command, 'codex resume live-id');
+  assert.ok(Buffer.byteLength(JSON.stringify(compact) + '\n') <= 8192);
 });
 
 test('batch WaitAll orders slow+fast outputs, deduplicates IDs, fails fast on unknown', () => {
@@ -173,6 +192,10 @@ test('batch WaitAll partial timeout returns bounded <= 8 KiB JSON (exit 2) witho
     assert.deepEqual(summary.completed_ids, [fastId]);
     assert.deepEqual(summary.pending_ids, [hangId]);
     assert.equal(summary.jobs.find((j) => j.job_id === fastId).status, 'done');
+    assert.match(
+      summary.jobs.find((j) => j.job_id === fastId).resume_command,
+      /^agy --conversation /
+    );
     assert.equal(summary.jobs.find((j) => j.job_id === hangId).status, 'running');
 
     // Cancel hanging job -> subsequent batch wait settles with canceled precedence (exit 4)

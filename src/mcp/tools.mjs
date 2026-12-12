@@ -49,6 +49,33 @@ function effortDescription(codex) {
 }
 
 const EFFORT_PARAM_DESC = effortDescription(CODEX_EFFORTS);
+const IMAGES = {
+  type: 'array',
+  minItems: 1,
+  items: { type: 'string' },
+  description: 'Original image files for this Codex turn, absolute or relative to cwd.',
+};
+const TURN_PROPERTIES = {
+  images: IMAGES,
+  allow_network: {
+    type: 'boolean',
+    description:
+      'Explicitly enable network access inside Codex workspace-write for this turn. ' +
+      'Incompatible with readonly.',
+  },
+};
+const ADD_DIRS = {
+  type: 'array',
+  minItems: 1,
+  items: { type: 'string' },
+  description: 'Additional writable Codex directories relative to cwd. Incompatible with readonly.',
+};
+const WORKER_TIMEOUT = {
+  type: 'string',
+  description:
+    'Worker time limit (default 60m, max 120m). Only for user-requested long exploration, ' +
+    'explicit Codex effort persistent on a supported model defaults to 4h, max 12h.',
+};
 
 export const TOOLS = [
   {
@@ -66,10 +93,18 @@ export const TOOLS = [
         readonly: {
           type: 'boolean',
           description:
-            'Set true for read-only inspection/review/research; ' +
-            'false (default) allows workspace edits.',
+            'Set true for restricted read-only inspection. Incompatible with unrestricted. ' +
+            'False (default) allows workspace edits.',
         },
         ...PERMISSION_PROPERTIES,
+        ...TURN_PROPERTIES,
+        add_dirs: ADD_DIRS,
+        creative: {
+          type: 'boolean',
+          description:
+            'Goal-only delegation with autonomous iteration. Pass only original images, ' +
+            'the goal and acceptance criteria. Incompatible with raw.',
+        },
         raw: {
           type: 'boolean',
           description: 'Set true to skip the cospan protocol envelope and send raw prompt text.',
@@ -80,7 +115,7 @@ export const TOOLS = [
           enum: EFFORT_ENUM,
           description: EFFORT_PARAM_DESC,
         },
-        timeout: { type: 'string', description: 'Optional worker hard limit (e.g. "60m", "30m").' },
+        timeout: WORKER_TIMEOUT,
       },
       required: ['cwd', 'to', 'prompt'],
     },
@@ -154,6 +189,8 @@ export const TOOLS = [
         },
         prompt: { type: 'string', description: 'Delta follow-up prompt for the resumed session.' },
         ...PERMISSION_PROPERTIES,
+        ...TURN_PROPERTIES,
+        readonly: { type: 'boolean', description: 'Enforce restricted, read-only access.' },
         restricted: {
           type: 'boolean',
           description:
@@ -162,7 +199,7 @@ export const TOOLS = [
         },
         model: { type: 'string', description: MODEL_PARAM_DESC },
         effort: { type: 'string', enum: EFFORT_ENUM, description: EFFORT_PARAM_DESC },
-        timeout: { type: 'string', description: 'Optional worker hard limit (e.g. "60m").' },
+        timeout: WORKER_TIMEOUT,
       },
       required: ['cwd', 'prompt'],
     },
@@ -205,16 +242,17 @@ export const TOOLS = [
   },
   {
     name: 'cospan_ask',
-    description:
-      'Run a fast, synchronous, read-only foreground Q&A check against ' +
-      '`agy`, `codex`, `claude`, `dsh`, or `grok`.',
+    description: 'Run restricted, read-only foreground Q&A. Use cospan_send for writable tasks.',
     inputSchema: {
       type: 'object',
       properties: {
         cwd: CWD_PROP,
         to: { type: 'string', enum: TARGET_ENUM, description: 'Target harness ID.' },
         prompt: { type: 'string', description: 'Short question to ask.' },
-        ...PERMISSION_PROPERTIES,
+        images: IMAGES,
+        readonly: { type: 'boolean', description: 'Ask is always read-only.' },
+        restricted: { type: 'boolean', description: 'Ask always runs restricted.' },
+        unrestricted: { type: 'boolean', description: 'Must be false or omitted for ask.' },
         model: { type: 'string', description: MODEL_PARAM_DESC },
         effort: { type: 'string', enum: EFFORT_ENUM, description: EFFORT_PARAM_DESC },
         timeout: { type: 'string', description: 'Optional timeout (default "2m").' },
@@ -265,8 +303,55 @@ const EXIT_STATUS_LABELS = {
   5: 'attention',
 };
 
+function turnError(text) {
+  return { isError: true, content: [{ type: 'text', text }] };
+}
+
+function appendPaths(cliArgs, args) {
+  for (const [key, flag] of [
+    ['images', '--image'],
+    ['add_dirs', '--add-dir'],
+  ]) {
+    const paths = args[key];
+    if (paths === undefined) continue;
+    if (
+      !Array.isArray(paths) ||
+      paths.length === 0 ||
+      paths.some((p) => typeof p !== 'string' || !p.trim())
+    ) {
+      return turnError(`\`${key}\` must be a non-empty array of non-empty path strings.`);
+    }
+    for (const p of paths) cliArgs.push(flag, p);
+  }
+}
+
+function appendTurnFlags(cliArgs, args) {
+  const isAsk = cliArgs[0] === 'ask';
+  if (isAsk && (Object.hasOwn(args, 'add_dirs') || Object.hasOwn(args, 'allow_network'))) {
+    return turnError('cospan_ask is read-only. Use cospan_send for add_dirs or allow_network.');
+  }
+  if (cliArgs[0] === 'continue' && Object.hasOwn(args, 'add_dirs')) {
+    return turnError(
+      'cospan_continue cannot add writable directories. Use cospan_send with add_dirs.'
+    );
+  }
+  if (args.readonly !== undefined && typeof args.readonly !== 'boolean') {
+    return turnError('`readonly` must be a boolean.');
+  }
+  const readonly = isAsk || args.readonly === true;
+  if (readonly && (args.unrestricted === true || args.permissions === 'unrestricted')) {
+    return turnError(
+      'Read-only calls (readonly: true) require restricted access and conflict with unrestricted.'
+    );
+  }
+  if (readonly) cliArgs.push('--readonly');
+  if (args.allow_network === true) cliArgs.push('--allow-network');
+  if (args.creative === true) cliArgs.push('--creative');
+  return appendPermissionFlags(cliArgs, readonly ? { restricted: true } : args);
+}
+
 async function runExecTool(cospanBin, cliArgs, args, cwd, env) {
-  const error = appendPermissionFlags(cliArgs, args);
+  const error = appendPaths(cliArgs, args) || appendTurnFlags(cliArgs, args);
   if (error) return error;
   if (args.model) cliArgs.push('--model', String(args.model));
   if (args.effort) cliArgs.push('--effort', String(args.effort));
@@ -299,7 +384,6 @@ function parseWaitIds(args) {
 const TOOL_HANDLERS = {
   async cospan_send(cospanBin, args, cwd, env) {
     const cliArgs = ['send', '--to', String(args.to || ''), '--stdin', '--json'];
-    if (args.readonly) cliArgs.push('--readonly');
     if (args.raw) cliArgs.push('--raw');
     return runExecTool(cospanBin, cliArgs, args, cwd, env);
   },
@@ -350,7 +434,7 @@ const TOOL_HANDLERS = {
   },
 
   async cospan_status(cospanBin, args, cwd, env) {
-    const cliArgs = args.id ? ['status', String(args.id)] : ['status'];
+    const cliArgs = args.id ? ['status', String(args.id), '--json'] : ['status'];
     const res = await runCliAsync(cospanBin, cliArgs, { cwd, env });
     return formatTextOutcome(res, res.exitCode === 1);
   },

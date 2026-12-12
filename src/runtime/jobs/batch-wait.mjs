@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { die, JOB_EXIT_CODES } from './contract.mjs';
-import { writeSettledJobResponse } from './diagnostics.mjs';
+import { humanResumeCommand, writeSettledJobResponse } from './diagnostics.mjs';
 import { resolveFamilyTrajectories } from './repo-family.mjs';
 import {
   listBatchCaches,
@@ -69,12 +69,14 @@ function computeElapsedSeconds(startedAt, endMs) {
 }
 
 function summarizeBatchJob(job, status) {
+  const command = humanResumeCommand(job);
   const base = {
     job_id: job.id,
     target: job.target,
     readonly: Boolean(job.readonly),
     status,
     started_at: job.started_at || null,
+    ...(command ? { resume_command: command } : {}),
   };
   if (status === 'running') {
     const progress = readJsonSafe(job.progress_file);
@@ -112,6 +114,7 @@ export function boundBatchRunningSummary(summary) {
       job_id: excerpt(j.job_id || '', 128).text,
       target: excerpt(j.target || '', 32).text,
       status: j.status,
+      ...(j.resume_command ? { resume_command: j.resume_command } : {}),
     }));
   }
   if (bytes(out) + 1 <= BATCH_SUMMARY_MAX_BYTES) return out;

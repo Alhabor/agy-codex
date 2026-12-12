@@ -6,6 +6,7 @@ import {
   durationToMs,
   JOB_EXIT_CODES,
   MAX_BACKGROUND_MS,
+  PERSISTENT_MAX_TIMEOUT_MS,
 } from './contract.mjs';
 import { findJob, liveJobStatus, repoRoot, resolveJob } from './store.mjs';
 import { fileExistsRetry, readTextRetry } from './state-lock.mjs';
@@ -17,6 +18,22 @@ export const CRASH_SANDBOX_HINT =
 
 export function isTimeoutReason(reason) {
   return reason === 'response_timeout' || reason === 'hard_timeout';
+}
+
+export function humanResumeCommand(job) {
+  // A copied command may end up in a shell. Session IDs originate in harness output.
+  if (!job.conversation_id || !/^[\w][\w.:@+-]*$/u.test(job.conversation_id)) return null;
+  try {
+    const driver = getDriver(job.target);
+    return driver.humanResumeCommand?.(job.conversation_id, job.id) || null;
+  } catch {
+    return null;
+  }
+}
+
+export function interactiveResumeLine(job) {
+  const command = humanResumeCommand(job);
+  return command ? `Take over interactively: ${command}\n` : '';
 }
 
 export function readTail(file, limit = 8192) {
@@ -36,7 +53,11 @@ export function readTail(file, limit = 8192) {
 
 function computeSuggestedTimeout(job) {
   const previous = durationToMs(job.timeout) || durationToMs(DEFAULT_SEND_TIMEOUT);
-  const next = Math.min(previous * 2, MAX_BACKGROUND_MS);
+  const ceiling = job.persistent_lane ? PERSISTENT_MAX_TIMEOUT_MS : MAX_BACKGROUND_MS;
+  const next = Math.min(previous * 2, ceiling);
+  if (job.persistent_lane && next % 3600000 === 0) {
+    return { suggested: `${next / 3600000}h`, atCeiling: next <= previous };
+  }
   const suggested =
     next % 60000 === 0 ? `${next / 60000}m` : next % 1000 === 0 ? `${next / 1000}s` : `${next}ms`;
   return { suggested, atCeiling: next <= previous };
@@ -149,13 +170,14 @@ export function timeoutRecovery(job) {
   if (job.target === 'flow') return buildFlowRecoveryHint(job);
   const { suggested, atCeiling } = computeSuggestedTimeout(job);
   const hasConv = Boolean(job.conversation_id);
+  const effort = job.persistent_lane ? ' --effort persistent' : '';
   return {
     inspect: 'git status --short; git diff; git diff --cached',
     requires_user_confirmation: true,
     suggested_timeout: suggested,
     at_timeout_ceiling: atCeiling,
     continue: hasConv
-      ? `cospan continue --id ${job.id} --timeout ${suggested} ` +
+      ? `cospan continue --id ${job.id}${effort} --timeout ${suggested} ` +
         '--prompt "Continue after inspecting partial workspace changes"'
       : null,
     restart: `cospan restart ${job.id} --timeout ${suggested}`,
@@ -185,6 +207,20 @@ function buildRecoveryHint(job) {
   };
 }
 
+export function turnMetadata(job) {
+  const command = humanResumeCommand(job);
+  return {
+    permissions: job.permissions,
+    images: job.images,
+    add_dirs: job.add_dirs,
+    allow_network: job.allow_network,
+    creative: job.creative,
+    persistent_lane: job.persistent_lane,
+    timeout: job.timeout,
+    ...(command ? { resume_command: command } : {}),
+  };
+}
+
 export function diagnosticPacket(job) {
   let logBytes = null;
   try {
@@ -194,6 +230,7 @@ export function diagnosticPacket(job) {
     job_id: job.id,
     target: job.target,
     readonly: Boolean(job.readonly),
+    ...turnMetadata(job),
     cwd: job.cwd || process.cwd(),
     status: liveJobStatus(job),
     started_at: job.started_at,
@@ -226,6 +263,7 @@ export function readObservation(job) {
   } catch {}
   return boundSnapshot({
     ...snapshot,
+    ...turnMetadata(job),
     job_id: job.id,
     target: job.target,
     readonly: Boolean(job.readonly),
@@ -294,6 +332,7 @@ export function readTerminalObservation(job, status) {
   const snapshot = {
     job_id: job.id,
     target: job.target,
+    ...turnMetadata(job),
     readonly: Boolean(job.readonly),
     status,
     started_at: job.started_at,
@@ -318,15 +357,14 @@ export function readTerminalObservation(job, status) {
 
 function writeStoredJobDeliverable(job, status, body) {
   const accessLabel = job.readonly ? 'readonly' : 'writable';
-  let resumeCmd = null;
-  try {
-    resumeCmd = getDriver(job.target).humanResumeCommand?.(job.conversation_id, job.id) || null;
-  } catch {}
+  const resumeCmd = humanResumeCommand(job);
+  const takeover = interactiveResumeLine(job);
   process.stdout.write(
     `# Job ${job.id} (target=${job.target}, ${accessLabel}, status=${status}` +
       (job.conversation_id ? `, session=${job.conversation_id}` : '') +
       `)\n` +
       (resumeCmd ? `<!-- interactive_resume: ${resumeCmd} -->\n` : '') +
+      (body.includes(takeover) ? '' : takeover) +
       `\n`
   );
   process.stdout.write(body);
@@ -336,7 +374,8 @@ function writeStoredJobDeliverable(job, status, body) {
 function writeMissingResultDiagnostics(job, status) {
   process.stdout.write(
     `Job ${job.id} (${job.target}) finished with status ${status} and no stored result. ` +
-      `Log: ${job.log_file}\n`
+      `Log: ${job.log_file}\n` +
+      interactiveResumeLine(job)
   );
   process.stdout.write(JSON.stringify(diagnosticPacket(job), null, 2) + '\n');
   if (status === 'crashed') process.stdout.write(`\n${CRASH_SANDBOX_HINT}\n`);

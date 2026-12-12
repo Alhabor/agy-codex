@@ -7,11 +7,17 @@ import {
   resolveCodexDisableNotify,
   resolveEffectivePermissions,
 } from '../runtime/targets/config.mjs';
-import { DEFAULT_ASK_TIMEOUT, die, durationToMs } from '../runtime/jobs/contract.mjs';
-import { formatFlowRerunCommand } from '../runtime/jobs/diagnostics.mjs';
+import {
+  DEFAULT_ASK_TIMEOUT,
+  DEFAULT_PERSISTENT_TIMEOUT,
+  die,
+  durationToMs,
+} from '../runtime/jobs/contract.mjs';
+import { formatFlowRerunCommand, turnMetadata } from '../runtime/jobs/diagnostics.mjs';
 import {
   pickExplicitPermission,
   readTaskPrompt,
+  resolveNativeOptions,
   validatePermissionsFlags,
   validateSendTimeout,
 } from './args.mjs';
@@ -25,7 +31,7 @@ const WAIT_TEARDOWN_GRACE_MS = 30_000;
 const ASK_MAX_BUFFER_BYTES = 32 * 1024 * 1024;
 const ASK_PIPE_DRAIN_MS = 500;
 const ASK_TIMEOUT_GRACE_MS = 15_000;
-const MAX_TIMEOUT_MS = 2_147_483_647;
+const MAX_TIMER_DELAY_MS = 2_147_483_647;
 
 function validateWaitFlags(opts) {
   if (opts.wait && opts.json) {
@@ -33,11 +39,55 @@ function validateWaitFlags(opts) {
   }
 }
 
-async function waitForLaunchedJob(record, { root, timeout, detail }) {
+function requestsPersistent(opts) {
+  return opts.effort?.trim().toLowerCase() === 'persistent';
+}
+
+function dispatchDriver(target, opts) {
+  // Some drivers accept arbitrary provider/model IDs without parsing the effort.
+  if (requestsPersistent(opts) && String(target).toLowerCase() !== 'codex') {
+    die(`--effort persistent is only supported for codex, not "${target}".`);
+  }
+  return getDriver(target);
+}
+
+function launchBudget(opts, target, prior, restart = false) {
+  // Config defaults and inherited effort on a new turn never unlock the longer ceiling.
+  const replay = restart && opts.effort === undefined && prior.persistent_lane === true;
+  const persistentLane = target === 'codex' && (requestsPersistent(opts) || replay);
+  let fallback = prior?.timeout;
+  if (persistentLane && !replay) fallback = DEFAULT_PERSISTENT_TIMEOUT;
+  if (!persistentLane && prior?.persistent_lane) fallback = undefined;
+  return { timeout: validateSendTimeout(opts.timeout, fallback, persistentLane), persistentLane };
+}
+
+function launchDetail(record, detail) {
+  return record.persistent_lane ? `${detail}, timeout=${record.timeout} (persistent lane)` : detail;
+}
+
+function writeLaunchJson(record) {
+  process.stdout.write(
+    JSON.stringify({
+      job_id: record.id,
+      target: record.target,
+      status: record.status,
+      readonly: record.readonly,
+      model: record.model,
+      effort: record.effort,
+      started_at: record.started_at,
+      continued_from: record.continued_from,
+      restarted_from: record.restarted_from,
+      conversation_id: record.conversation_id ?? undefined,
+      ...turnMetadata(record),
+    }) + '\n'
+  );
+}
+
+async function waitForLaunchedJob(record, { root, detail }) {
   process.stderr.write(`[cospan] job ${record.id} started (${detail})\n`);
   // Keep the command alive past the worker's hard timeout so hard_timeout -> attention (exit 5)
   // finishes recording before the command exits (prevents Windows Job Object premature reaping).
-  const budget = durationToMs(timeout) + WAIT_TEARDOWN_GRACE_MS;
+  const budget = durationToMs(record.timeout) + WAIT_TEARDOWN_GRACE_MS;
   return waitForSingleJob(record.id, { root, budget, cancelOnSignal: true });
 }
 
@@ -51,14 +101,13 @@ export async function cmdSend(opts) {
   if (!opts.to) die('`send` requires `--to <agy|codex|claude|dsh|grok>`');
   validatePermissionsFlags(opts);
   validateWaitFlags(opts);
+  const driver = dispatchDriver(opts.to, opts);
+  const native = resolveNativeOptions(driver, opts);
+  const budget = launchBudget(opts, driver.id);
   const prompt = readTaskPrompt(opts);
-  const timeout = validateSendTimeout(opts.timeout);
   const root = repoRoot(process.cwd());
   const { config } = loadEffectiveConfig({ workspaceRoot: root, explicitConfigPath: opts.config });
-  const permissions = resolveEffectivePermissions(config, String(opts.to).toLowerCase(), {
-    restricted: Boolean(opts.restricted),
-    unrestricted: Boolean(opts.unrestricted),
-  });
+  const permissions = pickExplicitPermission(opts, resolveEffectivePermissions(config, driver.id));
   maybeEmitUpdateNotice(config);
   const record = launchDetachedJob({
     target: opts.to,
@@ -67,38 +116,27 @@ export async function cmdSend(opts) {
     permissions,
     explicitConfigPath: opts.config,
     raw: Boolean(opts.raw),
+    creative: Boolean(opts.creative),
+    ...native,
     model: opts.model,
     effort: opts.effort,
-    timeout,
+    ...budget,
     cwd: process.cwd(),
   });
 
   const access = record.readonly ? 'readonly' : 'writable';
-  const summary =
+  const summary = launchDetail(
+    record,
     `target=${record.target}, access=${access}, permissions=${record.permissions}, ` +
-    `model=${record.model || 'default'}` +
-    (record.effort ? `, effort=${record.effort}` : '');
+      `model=${record.model || 'default'}` +
+      (record.effort ? `, effort=${record.effort}` : '')
+  );
 
   if (opts.wait) {
-    return waitForLaunchedJob(record, { root, timeout, detail: summary });
+    return waitForLaunchedJob(record, { root, detail: summary });
   }
 
-  if (opts.json) {
-    process.stdout.write(
-      JSON.stringify({
-        job_id: record.id,
-        target: record.target,
-        status: record.status,
-        readonly: record.readonly,
-        permissions: record.permissions,
-        model: record.model,
-        effort: record.effort,
-        timeout: record.timeout,
-        started_at: record.started_at,
-      }) + '\n'
-    );
-    return;
-  }
+  if (opts.json) return writeLaunchJson(record);
 
   process.stdout.write(
     `Job ${record.id} started (${summary}).\nCollect with: cospan wait ${record.id}\n`
@@ -122,9 +160,9 @@ function scheduleDeadline(delayMs, onExpire) {
       onExpire();
       return;
     }
-    timer = setTimeout(arm, Math.min(remaining, MAX_TIMEOUT_MS));
+    timer = setTimeout(arm, Math.min(remaining, MAX_TIMER_DELAY_MS));
   };
-  timer = setTimeout(arm, Math.min(Math.max(0, delayMs), MAX_TIMEOUT_MS));
+  timer = setTimeout(arm, Math.min(Math.max(0, delayMs), MAX_TIMER_DELAY_MS));
   return () => {
     canceled = true;
     clearTimeout(timer);
@@ -296,7 +334,8 @@ async function executeForegroundAsk(driver, binary, inv, workspace, timeout, tim
 export async function cmdAsk(opts) {
   if (!opts.to) die('`ask` requires `--to <agy|codex|claude|dsh|grok>`');
   validatePermissionsFlags(opts);
-  const driver = getDriver(opts.to);
+  const driver = dispatchDriver(opts.to, opts);
+  const native = resolveNativeOptions(driver, opts);
   const binary = resolveTargetBinary(driver.id);
   if (!binary) {
     const hint = driver.installHint || '';
@@ -312,10 +351,7 @@ export async function cmdAsk(opts) {
     workspaceRoot: workspace,
     explicitConfigPath: opts.config,
   });
-  const permissions = resolveEffectivePermissions(config, driver.id, {
-    restricted: Boolean(opts.restricted),
-    unrestricted: Boolean(opts.unrestricted),
-  });
+  const permissions = resolveEffectivePermissions(config, driver.id, { restricted: true });
   const resolvedCfg = driver.resolveConfig({
     kind: 'ask',
     model: opts.model,
@@ -330,6 +366,7 @@ export async function cmdAsk(opts) {
     timeout,
     workspace,
     readonly: true,
+    images: native.images,
     permissions,
     disableNotify: driver.id === 'codex' && resolveCodexDisableNotify(config),
   });
@@ -403,8 +440,10 @@ export async function cmdContinue(opts) {
     );
   }
   const targetCwd = resolveExistingJobCwd(prev, jobRoot);
+  const access = recoveryAccess(opts, prev);
+  const native = resolveNativeOptions(dispatchDriver(prev.target, opts), { ...opts, ...access });
+  const budget = launchBudget(opts, prev.target, prev);
   const prompt = readTaskPrompt(opts);
-  const timeout = validateSendTimeout(opts.timeout || prev.timeout);
   const { config } = loadEffectiveConfig({
     workspaceRoot: jobRoot,
     explicitConfigPath: opts.config,
@@ -413,39 +452,28 @@ export async function cmdContinue(opts) {
   const record = launchDetachedJob({
     target: prev.target,
     prompt,
-    ...recoveryAccess(opts, prev),
+    ...access,
+    ...native,
     explicitConfigPath: opts.config,
     raw: opts.raw !== undefined ? Boolean(opts.raw) : Boolean(prev.raw),
     model: opts.model,
     effort: opts.effort,
     prior: prev,
-    timeout,
+    ...budget,
     conversationId: prev.conversation_id,
     continuedFrom: prev.id,
     cwd: targetCwd,
   });
 
-  const detail = `continuing ${prev.id} on ${record.target}, session=${record.conversation_id}`;
+  const detail = launchDetail(
+    record,
+    `continuing ${prev.id} on ${record.target}, session=${record.conversation_id}`
+  );
   if (opts.wait) {
-    return waitForLaunchedJob(record, { root: repoRoot(targetCwd), timeout, detail });
+    return waitForLaunchedJob(record, { root: repoRoot(targetCwd), detail });
   }
 
-  if (opts.json) {
-    process.stdout.write(
-      JSON.stringify({
-        job_id: record.id,
-        continued_from: prev.id,
-        conversation_id: record.conversation_id,
-        target: record.target,
-        status: record.status,
-        readonly: record.readonly,
-        permissions: record.permissions,
-        model: record.model,
-        effort: record.effort,
-      }) + '\n'
-    );
-    return;
-  }
+  if (opts.json) return writeLaunchJson(record);
 
   process.stdout.write(
     `Job ${record.id} started (${detail}).\nCollect with: cospan wait ${record.id}\n`
@@ -471,29 +499,42 @@ export async function cmdRestart(opts) {
   }
   const spec = JSON.parse(fs.readFileSync(prev.spec_file, 'utf8'));
   const targetCwd = resolveExistingJobCwd(prev, jobRoot, spec.cwd);
-  const timeout = validateSendTimeout(opts.timeout || spec.timeout);
+  const access = recoveryAccess(opts, spec);
+  const native = resolveNativeOptions(
+    dispatchDriver(spec.target, opts),
+    {
+      ...access,
+      images: spec.images ?? prev.images,
+      addDirs: spec.add_dirs ?? prev.add_dirs,
+      allowNetwork: spec.allow_network ?? prev.allow_network,
+    },
+    targetCwd
+  );
+  const budget = launchBudget(opts, spec.target, spec, true);
   const record = launchDetachedJob({
     target: spec.target,
     prompt: spec.prompt,
-    ...recoveryAccess(opts, spec),
+    ...access,
+    ...native,
     explicitConfigPath: opts.config,
     raw: spec.raw,
+    creative: spec.creative,
     model: opts.model,
-    effort: opts.effort,
+    effort: opts.effort ?? (budget.persistentLane ? 'persistent' : undefined),
     prior: spec,
-    timeout,
+    ...budget,
     restartedFrom: prev.id,
     cwd: targetCwd,
   });
   if (opts.wait) {
     return waitForLaunchedJob(record, {
       root: repoRoot(targetCwd),
-      timeout,
-      detail: `restarted ${prev.id} on ${record.target}`,
+      detail: launchDetail(record, `restarted ${prev.id} on ${record.target}`),
     });
   }
+  if (opts.json) return writeLaunchJson(record);
   process.stdout.write(
-    `Restarted ${prev.id} as new job ${record.id} (${record.target}).\n` +
+    `Restarted ${prev.id} as new job ${record.id} (${launchDetail(record, record.target)}).\n` +
       `Collect with: cospan wait ${record.id}\n`
   );
 }

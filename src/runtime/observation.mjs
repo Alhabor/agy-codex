@@ -33,6 +33,7 @@ function trimValueDeep(value, limit) {
 
 function truncateTopLevelStrings(out) {
   for (const key of Object.keys(out)) {
+    if (key === 'resume_command') continue;
     if (typeof out[key] === 'string') out[key] = excerpt(out[key], 256).text;
   }
   for (const key of Object.keys(out.details || {})) {
@@ -46,12 +47,19 @@ function truncateTopLevelStrings(out) {
 function fallbackMinimalSnapshot(out) {
   for (const limit of [256, 128, 64]) {
     const compact = trimValueDeep(out, limit);
+    if (out.resume_command) compact.resume_command = out.resume_command;
     if (bytes(compact) + 1 <= SNAPSHOT_MAX_BYTES) return compact;
   }
   return {
     job_id: excerpt(out.job_id || '', 256).text,
     target: excerpt(out.target || '', 64).text,
     status: out.status,
+    ...(out.resume_command && bytes(out.resume_command) <= 2048
+      ? { resume_command: out.resume_command }
+      : {}),
+    allow_network: out.allow_network,
+    add_dirs_count: out.add_dirs_count,
+    images_count: out.images_count,
     result_file: excerpt(out.result_file || out.details?.result || '', 512).text,
     truncated: true,
     details_truncated: true,
@@ -66,6 +74,15 @@ export function boundSnapshot(snapshot) {
   }
   if (bytes(out) + 1 > SNAPSHOT_MAX_BYTES) {
     out.latest_text = null;
+    out.truncated = true;
+  }
+  // Never present a clipped path as an actual grant. Retain counts when the full list
+  // cannot fit and leave the exact paths available through status.
+  for (const key of ['images', 'add_dirs']) {
+    if (bytes(out) + 1 <= SNAPSHOT_MAX_BYTES) break;
+    if (!Array.isArray(out[key]) || !out[key].length) continue;
+    out[`${key}_count`] = out[key].length;
+    delete out[key];
     out.truncated = true;
   }
   if (bytes(out) + 1 > SNAPSHOT_MAX_BYTES) {

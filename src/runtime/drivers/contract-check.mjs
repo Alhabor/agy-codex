@@ -27,6 +27,8 @@ export const CLI_CONTRACT_SPECS = {
     {
       args: ['exec', '--help'],
       requiredFlags: [
+        '--image',
+        '--add-dir',
         '--json',
         '--ephemeral',
         '--skip-git-repo-check',
@@ -39,6 +41,7 @@ export const CLI_CONTRACT_SPECS = {
     {
       args: ['exec', 'resume', '--help'],
       requiredFlags: [
+        '--image',
         '--json',
         '--skip-git-repo-check',
         '--dangerously-bypass-approvals-and-sandbox',

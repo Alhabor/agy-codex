@@ -29,14 +29,42 @@ export function renderQuotaPolicy(cmd) {
   ].join('\n');
 }
 
+export const CODEX_DELEGATION_TRACKS = [
+  '**Engineering Track (default).** AGY owns architecture, file scope, acceptance commands ' +
+    'and visual polish. Give Codex a scoped implementation or review task.',
+  '**Creative / High-Ceiling Exploration Track.** For 3D modeling, spatial or visual ' +
+    'reconstruction, open-ended simulations and creative prototypes, use writable ' +
+    '`send --restricted --creative` (alias `--goal-only`, incompatible with `--raw`). ' +
+    'Give Astra ONLY the original references, end goal and acceptance criteria. Never ' +
+    'prescribe architecture, file structure or a step-by-step plan. Let Astra render in ' +
+    'the workspace, inspect its own renders against the originals with `view_image`, ' +
+    'and iterate independently until the result meets the criteria.',
+  '**Both tracks.** When the user supplies reference images, photos, screenshots or ' +
+    'design mockups, AGY MUST attach each original file via `--image <path>` on `send`, ' +
+    '`continue` or `ask`. Never substitute a text description. Attach only the images ' +
+    'needed for this turn. `continue` does not reattach earlier files.',
+].join('\n\n');
+
 export function renderCodexPolicy(cmd) {
   return [
     CODEX_DISPATCH_RULE,
     renderQuotaPolicy(cmd),
     '**Headless time limits.** Budget 30–60m for routine `cospan send` jobs (default 60m, ' +
       'hard ceiling 120m). Cap effort at `max` for complex builds or `ultra` for large audits. ' +
-      '**NEVER pass `--effort persistent` for routine jobs.** It targets long autonomous ' +
-      'runs (up to 24h) that can outlast the job timeout.',
+      '**NEVER pass `--effort persistent` for routine jobs.** Only when the user explicitly ' +
+      'requests long-running persistent exploration on a supported Codex model may AGY use ' +
+      '`--effort persistent --timeout 4h` (default 4h, maximum 12h). Opt in explicitly on ' +
+      'each `send` or `continue`. Creative mode alone does not extend the timeout.',
+    '**Sandbox grants.** Keep `--restricted`. For authorized writes outside the workspace, ' +
+      'repeat `--add-dir <dir>` on a writable `send`. Start a new `send` to add directories ' +
+      'later. For approved network access, use `--allow-network` on a writable `send` or ' +
+      '`continue`. Neither grant works with `--readonly`. Codex `ask` is always read-only ' +
+      'and accepts `--image` but rejects both `--add-dir` and `--allow-network`.',
+    '**Interactive handoff.** Once a session ID appears, the user can click “Copy codex ' +
+      'resume” in the sidebar even while the job runs. To avoid concurrent writes, wait ' +
+      'for the job to finish or pause, or run `cospan cancel <job-id>` and wait for it to ' +
+      'stop before running `codex resume <id>` in a terminal. Find the same `resume_command` ' +
+      'in `cospan status <job-id> --json` or `observe`.',
     '**Long `ultra` reports.** For an audit or blueprint, ask for an executive summary and ' +
       'a P0/P1 table first. With `--readonly --restricted`, Codex cannot write workspace ' +
       'files. Have it return the full report after the summary. Cospan saves the reply in ' +
@@ -206,11 +234,13 @@ export function renderCollaborationRule({
     '',
     '## Division of Labor & Single-Translator UX',
     '',
-    '- **AGY** owns requirements, architecture and trade-offs, task specs, visual aesthetics, ' +
-      'color palette, typography, layout/UX direction, visual and real-device acceptance, ' +
-      'and user communication. Perform independent acceptance with `git diff` (or direct ' +
+    CODEX_DELEGATION_TRACKS,
+    '',
+    '- **AGY** owns requirements and user communication. For engineering tasks, AGY also ' +
+      'owns visual aesthetics, color palette, typography, layout/UX direction and visual ' +
+      'and real-device acceptance. Perform independent acceptance with `git diff` (or direct ' +
       'inspection of modified files in non-git workspaces) and tests.',
-    '- **Codex** handles non-visual implementation, reviews and debugging. Delegate frontend ' +
+    '- **Codex** handles engineering implementation, reviews and debugging. Delegate frontend ' +
       'state-machine and interaction bug fixes, accessibility (a11y), cross-browser and ' +
       'platform compatibility (iOS Safari, WeChat WebView, BFCache), bundle and performance ' +
       'optimization, dead-CSS pruning, and Playwright/Node automated verification scripts.',
@@ -257,7 +287,7 @@ export function renderCollaborationRule({
     '## Explicit Model & Effort Routing',
     '',
     'Never rely on ambient `~/.codex/config.toml` defaults (which vary per machine and may ' +
-      'default to slow or high-cost tiers). Always route every Codex invocation through ' +
+      'default to slow or high-cost tiers). Always route headless Codex work through ' +
       '`cospan` (`cospan-codex`) with explicit `--model` and `--effort` (avoid `inherit` ' +
       'unless the user explicitly asks for it).',
     '',
@@ -280,15 +310,15 @@ export function renderCollaborationRule({
     '## Mandatory Prompt Guardrails',
     '',
     `- **Sandbox & scope.** ${PERMISSION_GUIDANCE[permissions]} ` +
-      'Always declare exact target files or directories.',
+      'For engineering tasks, declare exact target files or directories.',
     '- **Frontend protection.** Forbid unrequested visual, layout, palette, or styling drift ' +
       'unless the user explicitly asks for UI/design changes.',
     '- **Git hygiene.** Forbid `git commit`, `git push`, `git reset --hard`, and `git ' +
       'checkout --`.',
-    '- **Evidence-backed critique.** Require a concrete `file:line` and trigger scenario, ' +
-      'or a runnable reproduction test.',
-    '- **Structured return.** Request a concise summary of changed files, verification ' +
-      'commands with pass/fail outcomes, and caveats.',
+    '- **Evidence-backed critique.** For code reviews, require a concrete `file:line` and ' +
+      'trigger scenario, or a runnable reproduction test.',
+    '- **Structured return.** For engineering tasks, request a concise summary of changed ' +
+      'files, verification commands with pass/fail outcomes, and caveats.',
     '',
     '## Zero-Polling Execution & Bounded Rework',
     '',

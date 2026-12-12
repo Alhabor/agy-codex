@@ -92,7 +92,52 @@ test('profiles delegate verifiable frontend work and keep large reports out of c
     else assert.match(rule, /^5\. .*`astra`\/`high`.*`astra`\/`ultra`/mu);
     assert.match(rule, /`ultra`.*cannot write workspace files.*jobs\/<id>\.result\.md/u);
     assert.match(rule, /writable blueprint.*scratch file.*<= 2 KB.*P0\/P1.*report path/u);
-    assert.match(rule, /30–60m.*`cospan send`.*120m.*NEVER pass `--effort persistent`.*24h/u);
+    assert.match(rule, /30–60m.*`cospan send`.*120m.*NEVER pass `--effort persistent`/u);
+    assert.match(rule, /user explicitly requests.*--effort persistent --timeout 4h.*12h/u);
+  }
+});
+
+test('the Codex skill and AGY rule distinguish engineering from creative delegation', () => {
+  const skill = fs.readFileSync(new URL('../../skills/codex/SKILL.md', import.meta.url), 'utf8');
+  for (const text of [renderCollaborationRule(), skill]) {
+    assert.match(
+      text,
+      /Engineering Track.*architecture.*file scope.*acceptance commands.*visual polish/u
+    );
+    assert.match(text, /--creative.*--goal-only.*--raw.*ONLY.*end goal.*acceptance criteria/u);
+    assert.match(text, /Never prescribe architecture.*file structure.*view_image.*iterate/u);
+    assert.match(text, /AGY MUST attach each original file via `--image <path>`/u);
+    assert.match(text, /--add-dir.*writable `send`.*--allow-network.*continue.*--readonly/u);
+    assert.match(text, /`ask` is always read-only.*--image.*rejects.*--add-dir.*--allow-network/u);
+    assert.match(text, /Copy codex resume.*finish or pause.*cospan cancel <job-id>/u);
+    assert.match(text, /stop before.*codex resume <id>.*resume_command/u);
+    assert.match(text, /resume_command.*cospan status <job-id> --json/u);
+  }
+  assert.match(skill, /images: .*cospan_ask.*creative: true/u);
+  assert.match(skill, /readonly: true.*enforces.*restricted: true/u);
+  assert.match(skill, /add_dirs` only on `cospan_send`.*allow_network: true.*cospan_continue/u);
+  assert.match(skill, /cospan_ask` is always read-only.*rejects both grants/u);
+  assert.match(skill, /Omit `images` and `add_dirs`.*at least one nonblank path/u);
+});
+
+test('all five CLI references document Codex options and native handoff', () => {
+  for (const suffix of ['', '.zh-CN', '.zh-TW', '.ja', '.ko']) {
+    const file = `README${suffix}.md`;
+    const readme = fs.readFileSync(new URL(`../../${file}`, import.meta.url), 'utf8');
+    for (const option of [
+      '--image',
+      '--add-dir',
+      '--allow-network',
+      '--creative',
+      '--goal-only',
+      '--effort persistent --timeout 4h',
+      '12h',
+      'cospan cancel <job-id>',
+      'codex resume <id>',
+      'cospan status <job-id> --json',
+      'resume_command',
+    ])
+      assert.ok(readme.includes(option), `${file} missing ${option}`);
   }
 });
 

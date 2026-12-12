@@ -129,6 +129,10 @@ function workspaceIdentity(input, visited) {
   const stat = fs.statSync(candidate, { throwIfNoEntry: false });
   if (!stat) return { root: candidate, common: null };
   let dir = stat.isFile() ? path.dirname(candidate) : candidate;
+  // Match Git's discovery boundary so a nested workspace cannot inherit an outer board.
+  const ceilings = process.env.GIT_CEILING_DIRECTORIES?.split(path.delimiter)
+    .filter(path.isAbsolute)
+    .map(canonical);
   while (true) {
     const gitDir = checkoutGitDir(dir, visited);
     if (gitDir) {
@@ -141,7 +145,7 @@ function workspaceIdentity(input, visited) {
       return { root: dir, common, source: defaultSource(common, visited) };
     }
     const parent = path.dirname(dir);
-    if (parent === dir) return { root: candidate, common: null };
+    if (parent === dir || ceilings?.includes(parent)) return { root: candidate, common: null };
     dir = parent;
   }
 }

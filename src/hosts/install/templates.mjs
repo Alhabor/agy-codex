@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { renderCodexPolicy } from '../../agy-codex/rule-profiles.mjs';
+import { CODEX_DELEGATION_TRACKS, renderCodexPolicy } from '../../agy-codex/rule-profiles.mjs';
 import {
   cliCommandPrefix,
   COSPAN_BIN_PATH,
@@ -26,7 +26,8 @@ const TARGET_DOCS = {
       'pass `inherit` to defer to Codex CLI settings',
     strengths:
       'Delegate code review, second-opinion debugging, repository research, ' +
-      'scoped implementation tasks, or (only when explicitly requested via Codex) ' +
+      'scoped implementation tasks, reference-based creative exploration, or ' +
+      '(only when explicitly requested via Codex) ' +
       'raster image generation/editing to OpenAI Codex CLI.',
   },
   agy: {
@@ -285,7 +286,7 @@ export function renderAgyHostTargetSkill({
     `rely on hidden role personas—state what you want inspected, reviewed, or changed directly ` +
     `in \`--prompt\`, and choose workspace write intent explicitly (\`--readonly\` vs default ` +
     `writable).\n\n` +
-    (targetId === 'codex' ? `${renderCodexPolicy(cmd)}\n\n` : '') +
+    (targetId === 'codex' ? `${CODEX_DELEGATION_TRACKS}\n\n${renderCodexPolicy(cmd)}\n\n` : '') +
     renderAgyLaunchAndWaitSections(targetId, cmd, doc, useInlineWait, defaultPermissions) +
     `## 3. Multi-Turn Continuation & Result Discipline\n\n` +
     `- **Follow up in the exact same ${targetId} session:**\n` +
@@ -386,6 +387,22 @@ export function renderAgySidecarManifest({ sidecarServerPath = SIDECAR_SERVER_PA
 }
 
 function renderCodexMcpDetails(targetId, doc, cmd) {
+  const options =
+    targetId === 'codex'
+      ? '   - Use `restricted: true`. Optional fields include `model`, `effort`, `raw` and ' +
+        '`timeout` (for example, `"60m"`).\n' +
+        '   - Pass originals as `images: ["a.png", "b.png"]` ' +
+        'on `cospan_send`, `cospan_continue` or `cospan_ask`. For creative work, set ' +
+        '`creative: true` on `cospan_send`.\n' +
+        '   - `readonly: true` enforces `restricted: true`. For approved writable jobs, use ' +
+        '`add_dirs` only on `cospan_send` and `allow_network: true` only on `cospan_send` ' +
+        'or `cospan_continue`. `cospan_ask` is always read-only and rejects both grants. ' +
+        'Omit `images` and `add_dirs` when unused. Each must contain at least one nonblank ' +
+        'path when supplied.\n'
+      : '   - `restricted` *(optional)*: `true` to opt into strict OS sandboxing ' +
+        '(defaults to `unrestricted`)\n' +
+        `   - \`model\` *(optional)* / \`effort\` *(optional)* / \`raw\` *(optional)* / ` +
+        `\`timeout\` *(optional, e.g. \`"60m"\`)*\n`;
   return (
     `## 1. Preferred Path: Bundled \`cospan\` MCP Tools\n\n` +
     `Always prefer the bundled \`cospan\` MCP tools over raw shell command calls—they run ` +
@@ -398,10 +415,7 @@ function renderCodexMcpDetails(targetId, doc, cmd) {
     `   - \`prompt\`: your task instructions\n` +
     `   - \`readonly\`: \`true\` for read-only inspection/review, \`false\` (default) when file ` +
     `edits are allowed\n` +
-    `   - \`restricted\` *(optional)*: \`true\` to opt into strict OS sandboxing (defaults to ` +
-    `\`unrestricted\`)\n` +
-    `   - \`model\` *(optional)* / \`effort\` *(optional)* / \`raw\` *(optional)* / ` +
-    `\`timeout\` *(optional, e.g. \`"60m"\`)*\n` +
+    options +
     `   - ${formatModelsContractNote(targetId, doc, cmd)}\n\n` +
     `2. **Collect (\`cospan_wait\`):**\n` +
     `   Call MCP tool \`cospan_wait\` with ` +
@@ -449,9 +463,11 @@ export function renderCodexHostTargetSkill({ targetId, cospanBin }) {
     `\`$cospan:${targetId}\` is a **persona-free** point-to-point delegation primitive. State ` +
     `the concrete task directly in \`prompt\`, and select \`readonly: true\` ` +
     `(research/review/verification) vs \`readonly: false\` (default writable workspace edits). ` +
-    `Runs \`unrestricted\` by default unless \`restricted: true\` or \`config.json\` opts into ` +
-    `OS sandboxing.\n\n` +
-    (targetId === 'codex' ? `${renderCodexPolicy(cmd)}\n\n` : '') +
+    (targetId === 'codex'
+      ? 'Use `restricted: true` to ensure OS sandboxing even on older installations.\n\n'
+      : 'Runs `unrestricted` by default unless `restricted: true` or `config.json` opts into ' +
+        'OS sandboxing.\n\n') +
+    (targetId === 'codex' ? `${CODEX_DELEGATION_TRACKS}\n\n${renderCodexPolicy(cmd)}\n\n` : '') +
     renderCodexMcpDetails(targetId, doc, cmd) +
     `4. **Result Handling & Evidence Boundaries:**\n` +
     `   - Preserve ${targetId}'s \`file:line\` citations, observed facts vs inferences, ` +
@@ -461,8 +477,11 @@ export function renderCodexHostTargetSkill({ targetId, cospanBin }) {
     `   - When \`readonly: true\` was used for a review, present the findings before ` +
     `auto-applying controversial edits if the user only asked for a review.\n\n` +
     `## 2. CLI Fallback (only if \`cospan\` MCP server is unavailable)\n\n` +
-    `Run unsandboxed in your workspace directory:\n` +
-    `\`\`\`bash\n${cmd} send --to ${targetId} [--readonly] --prompt "<task>"\n` +
+    (targetId === 'codex'
+      ? 'Run from your workspace with the Codex sandbox enabled.\n\n'
+      : 'Run unsandboxed in your workspace directory:\n') +
+    `\`\`\`bash\n${cmd} send --to ${targetId}${targetId === 'codex' ? ' --restricted' : ''} ` +
+    '[--readonly] --prompt "<task>"\n' +
     `${cmd} wait <job-id...> --timeout 10m\n\`\`\`\n` +
     extraSection
   );

@@ -8,8 +8,8 @@ export const PERMISSION_PROPERTIES = {
   unrestricted: {
     type: 'boolean',
     description:
-      'Set true to explicitly disable target sandboxing (`--unrestricted`), even for read-only ' +
-      'tasks. False or omitted has no effect. Cannot be true together with restricted.',
+      'Set true to disable target sandboxing (`--unrestricted`). False or omitted has no effect. ' +
+      'Incompatible with restricted or readonly.',
   },
 };
 

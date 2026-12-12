@@ -133,12 +133,12 @@ Install with `agy-codex install --profile astra` or switch with `agy-codex profi
 
 Frontier models perform best inside their native harnesses (`Model × Harness`), not stripped down behind bare API proxies. `agy-codex` wraps `keli-wen/cospan` into an opinionated, battle-tested **AGY → Codex** distribution:
 
-| Approach                        |       Async Background Runs       |     Safe Sandbox + Silent Notify     | Guided Auto-Triggering  |       Cost / Model Guardrails       | Session Resume (`continue`) | Progress Panel + Telemetry |
-| ------------------------------- | :-------------------------------: | :----------------------------------: | :---------------------: | :---------------------------------: | :-------------------------: | :------------------------: |
-| Raw `codex exec` in shell       |              Manual               |                  No                  |           No            |        Easy to burn defaults        |  Fragile (`--last` races)   |             No             |
-| Sync Codex MCP wrapper          |      Times out on long runs       |                Varies                |           No            |               Manual                |           Rarely            |             No             |
-| Upstream `cospan` (5×5 general) |         Yes (up to 120m)          |   Opt-in (`unrestricted` default)    | Manual `/cospan-codex`  |          Manual per prompt          |             Yes             |        Sidebar only        |
-| **`agy-codex` (AGY → Codex)**   | **Yes (default 60m, up to 120m)** | **Yes (`restricted` + `notify=[]`)** | **Yes (5-signal rule)** | **Yes (4 presets + `--model-map`)** |  **Yes (exact `job-id`)**   |   **Sidebar + `stats`**    |
+| Approach                        |            Async Background Runs             |     Safe Sandbox + Silent Notify     | Guided Auto-Triggering  |       Cost / Model Guardrails       | Session Resume (`continue`) | Progress Panel + Telemetry |
+| ------------------------------- | :------------------------------------------: | :----------------------------------: | :---------------------: | :---------------------------------: | :-------------------------: | :------------------------: |
+| Raw `codex exec` in shell       |                    Manual                    |                  No                  |           No            |        Easy to burn defaults        |  Fragile (`--last` races)   |             No             |
+| Sync Codex MCP wrapper          |            Times out on long runs            |                Varies                |           No            |               Manual                |           Rarely            |             No             |
+| Upstream `cospan` (5×5 general) |               Yes (up to 120m)               |   Opt-in (`unrestricted` default)    | Manual `/cospan-codex`  |          Manual per prompt          |             Yes             |        Sidebar only        |
+| **`agy-codex` (AGY → Codex)**   | **Routine up to 120m, persistent up to 12h** | **Yes (`restricted` + `notify=[]`)** | **Yes (5-signal rule)** | **Yes (4 presets + `--model-map`)** |  **Yes (exact `job-id`)**   |   **Sidebar + `stats`**    |
 
 ### Architecture at a Glance
 
@@ -206,6 +206,14 @@ _(On Windows PowerShell or shells without `~/.local/bin` on `PATH`, run `node "$
 | `agy-codex uninstall [--purge-config]`                               | Safely remove the `agy-codex`-managed plugin and repo-owned shims while preserving upstream plugins/configs and `~/.cospan/trajectories/`                                                                                                                                                                                                                                                                                         |
 
 Runtime commands (`send`, `ask`, `wait`, `continue`, `observe`, `result`, `cancel`, `restart`, `status`, `config`, `flow`) work via both `cospan` and `agy-codex`. Pass `--with-flow` during install if you also want `cospan-flow` programmable workflows.
+
+**Codex jobs and interactive handoff**
+
+- **Reference images.** For `send`, `continue` and `ask`, attach each original with a separate `--image <path>`. For example, use `--image front.png --image side.png`. Each continuation gets only its new attachments. `restart` reuses the original paths and grants.
+- **Creative work.** In engineering tasks AGY sets the architecture, file scope, checks and visual polish. For 3D reconstruction, simulations or prototypes, use `send --restricted --creative` (alias `--goal-only`, incompatible with `--raw`). Give Astra only the originals, goal and acceptance criteria. It can render in the workspace, inspect the results and iterate.
+- **Sandbox.** Keep `--restricted`. Codex `ask` is always read-only. It accepts `--image` but rejects `--add-dir` and `--allow-network`. For approved writes outside the workspace, repeat `--add-dir <dir>` on a writable `send`. Start a new `send` to add directories later. Use `--allow-network` only when needed on a writable `send` or `continue`. Neither grant works with `--readonly`.
+- **Time limits.** Routine jobs default to 60m and stop at 120m. Only if the user explicitly requests long exploration and the model supports it, pass `--effort persistent --timeout 4h` on each `send` or `continue` (default 4h, maximum 12h).
+- **Take over.** Once Codex supplies a session ID, click “Copy codex resume” in the sidebar even while the job runs. To avoid concurrent writes, wait for the job to finish or pause, or run `cospan cancel <job-id>` and wait for it to stop before running `codex resume <id>` in a terminal. Find the same `resume_command` in `cospan status <job-id> --json` or `observe`.
 
 `agy-codex stats --days 7 --include-codex-sessions` also scans `$CODEX_HOME/sessions` (default `~/.codex/sessions`, override with `--codex-sessions-dir <path>`). A direct `codex exec` run without a matching Cospan thread ID is a possible bypass. Deleted job records can also explain a missing match. Subagents count separately under other sessions. Combined totals reconcile continuations with cumulative rollout usage, including counter resets. Without a rollout, nondecreasing continuation counters are treated as cumulative. Rollouts are filtered by start time. Use `--json` for the `codex_sessions` breakdown, including skipped compressed files and usage without thread IDs.
 

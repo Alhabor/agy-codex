@@ -6,6 +6,8 @@ import {
   JOB_EXIT_CODES,
 } from '../runtime/jobs/contract.mjs';
 import {
+  humanResumeCommand,
+  interactiveResumeLine,
   readObservation,
   readTerminalMetadata,
   renderJobResponse,
@@ -151,7 +153,12 @@ export function cmdResult(opts) {
     );
   }
   if (!fileExistsRetry(job.result_file)) {
-    die(`job ${job.id} (${job.status}) has no stored result. Log: ${job.log_file}`);
+    die(
+      (
+        `job ${job.id} (${job.status}) has no stored result. Log: ${job.log_file}\n` +
+        interactiveResumeLine(job)
+      ).trimEnd()
+    );
   }
   renderJobResponse(job, { root: jobRoot });
   process.exitCode = job.status === 'attention' ? 5 : 0;
@@ -165,6 +172,11 @@ export function cmdStatus(opts) {
     const found = lookupJob(id, root);
     if (!found) die(`no job "${id}" in this repository`);
     const job = { ...found.job, status: liveJobStatus(found.job) };
+    const command = humanResumeCommand(job);
+    if (command) {
+      job.resume_command = command;
+      if (!opts.json) process.stderr.write(interactiveResumeLine(job));
+    }
     process.stdout.write(JSON.stringify(job, null, 2) + '\n');
     process.exitCode = JOB_EXIT_CODES[job.status] ?? 1;
     return;
@@ -250,18 +262,22 @@ export async function cmdCancel(opts) {
 
   const hasDesc = res.descendants.length > 0 || hasRunningDescendants(id, targetRoot);
   if (!res.changed && !hasDesc) {
-    process.stdout.write(`Job ${id} is not running (status: ${res.status}).\n`);
+    process.stdout.write(
+      `Job ${id} is not running (status: ${res.status}).\n` + interactiveResumeLine(found.job)
+    );
     return;
   }
   const current = await waitForCancelTreeSettlement(id, targetRoot, res.changed);
   if (cleanupUnverified(current, targetRoot)) {
     process.stderr.write(
-      `cospan warning: cancellation recorded for job ${id}, but descendant cleanup is unverified.\n`
+      `cospan warning: cancellation recorded for job ${id}, ` +
+        'but descendant cleanup is unverified.\n' +
+        interactiveResumeLine(current)
     );
     return;
   }
   const note = res.changed
     ? `Canceled job ${id} (pid ${res.job.pid}).`
     : `Canceled running descendants of job ${id} (job status: ${res.status}).`;
-  process.stdout.write(`${note}\n`);
+  process.stdout.write(`${note}\n` + interactiveResumeLine(current));
 }
