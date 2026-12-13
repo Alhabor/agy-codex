@@ -527,7 +527,7 @@ test('stdio MCP server handles initialize, tools/list, cospan_send, and cospan_w
     const sendTool = list.result.tools.find((t) => t.name === 'cospan_send');
     assert.ok(sendTool);
     assertMcpModelDescriptionContract(sendTool.inputSchema.properties.model.description);
-    for (const toolName of ['cospan_send', 'cospan_continue', 'cospan_ask']) {
+    for (const toolName of ['cospan_send', 'cospan_continue', 'cospan_fork', 'cospan_ask']) {
       const tool = list.result.tools.find((t) => t.name === toolName);
       assert.ok(tool, `missing MCP tool ${toolName}`);
       assertMcpEffortContract(tool.inputSchema.properties.effort);
@@ -564,7 +564,7 @@ test('stdio MCP server handles initialize, tools/list, cospan_send, and cospan_w
     const model = { slug: 'gpt-7-sol', supported_reasoning_levels: ['superdeep'] };
     fs.writeFileSync(path.join(repo, 'models_cache.json'), JSON.stringify({ models: [model] }));
     const refreshed = (await rpc('tools/list', {})).result.tools;
-    for (const name of ['cospan_send', 'cospan_continue', 'cospan_ask']) {
+    for (const name of ['cospan_send', 'cospan_continue', 'cospan_fork', 'cospan_ask']) {
       const { effort } = refreshed.find((tool) => tool.name === name).inputSchema.properties;
       assert.ok(effort.enum.includes('superdeep'));
       assert.match(effort.description, /codex: .*\|superdeep/u);

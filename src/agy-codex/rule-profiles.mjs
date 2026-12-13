@@ -7,7 +7,8 @@ export const CODEX_DISPATCH_RULE =
   '**Never invoke raw `codex exec` directly** or through shell scripts, helper wrappers, ' +
   'heredocs, or subprocess calls, even if earlier messages did so. This bypasses Cospan’s ' +
   'sandbox settings, startup gate, job tracking, and default `agy-codex stats` reporting. ' +
-  'Route every headless Codex invocation through `cospan` (`send`, `ask`, or `flow`).';
+  'Route every headless Codex invocation through `cospan` ' +
+  '(`send`, `continue`, `fork`, `ask`, or `flow`).';
 
 export function renderQuotaPolicy(cmd) {
   // Keep the installed command's shell quoting, including escaped PowerShell apostrophes.
@@ -29,24 +30,56 @@ export function renderQuotaPolicy(cmd) {
   ].join('\n');
 }
 
-export const CODEX_DELEGATION_TRACKS = [
-  '**Engineering Track (default).** AGY owns architecture, file scope, acceptance commands ' +
-    'and visual polish. Give Codex a scoped implementation or review task.',
-  '**Creative / High-Ceiling Exploration Track.** For 3D modeling, spatial or visual ' +
-    'reconstruction, open-ended simulations and creative prototypes, use writable ' +
-    '`send --restricted --creative` (alias `--goal-only`, incompatible with `--raw`). ' +
-    'Give Astra ONLY the original references, end goal and acceptance criteria. Never ' +
-    'prescribe architecture, file structure or a step-by-step plan. Let Astra render in ' +
-    'the workspace, inspect its own renders against the originals with `view_image`, ' +
-    'and iterate independently until the result meets the criteria.',
-  '**Both tracks.** When the user supplies reference images, photos, screenshots or ' +
-    'design mockups, AGY MUST attach each original file via `--image <path>` on `send`, ' +
-    '`continue` or `ask`. Never substitute a text description. Attach only the images ' +
-    'needed for this turn. `continue` does not reattach earlier files.',
-].join('\n\n');
-
-export function renderCodexPolicy(cmd) {
+export function renderCodexDelegationTracks(cmd, waitFlag = '') {
   return [
+    '**Engineering Track (default).** For routine tasks, AGY sets file scope, acceptance ' +
+      'commands and visual polish. For complex work, compare designs before choosing the ' +
+      'architecture.',
+    '**Creative / High-Ceiling Exploration Track.** For 3D modeling, visual reconstruction, ' +
+      'simulations or prototypes, start with `send --restricted --creative` ' +
+      '(alias `--goal-only`, incompatible with `--raw`). After the user approves a design ' +
+      'from a read-only review, branch to implement or render it with ' +
+      `\`${cmd} fork --id <job-id> --writable --restricted --creative${waitFlag} ` +
+      '--prompt "<user prompt>"`. ' +
+      'Pass the user’s prompt verbatim (use `--prompt-file` for multiline input), ' +
+      'including their intent, end goal and acceptance criteria. Add only original references ' +
+      'and objective environment facts. Never prescribe architecture, file structure or steps. ' +
+      'Let Astra render, compare against the originals with `view_image` and iterate ' +
+      'until the result meets the criteria.',
+    '**Both tracks.** AGY MUST attach each original file via `--image <path>` for reference ' +
+      'images, photos, screenshots or mockups on `send`, `continue`, `fork` or `ask`. Never ' +
+      'replace an image with text. Reattach the originals needed for each new turn.',
+    '**Show the evidence.** AGY MUST open and inspect the actual renders, screenshots, ' +
+      'charts, UI previews and design comparisons (e.g. with `read_file`). Show the user ' +
+      'key renders and Astra’s core trade-offs directly. A text-only summary loses evidence.',
+  ].join('\n\n');
+}
+
+function architecturePolicy(profile) {
+  const model = profile === 'eco' ? 'Sol' : 'Astra';
+  const auditCommand = `send --readonly --restricted --to codex --model ${model.toLowerCase()}`;
+  const fallback = profile ? '' : 'Use Sol instead under the `eco` profile. ';
+  const review =
+    '**Design first.** For complex architecture, concurrency, algorithms, 3D or physics ' +
+    `simulations and deep refactors, first ask ${model} to inspect the codebase and propose ` +
+    `designs with trade-offs (\`${auditCommand}\`). `;
+  const depth = ['eco', 'balanced'].includes(profile)
+    ? ''
+    : 'AGY must leave the architecture open. Ask Astra to identify constraints, challenge ' +
+      'assumptions and explain how to test each design before choosing one. ';
+  return (
+    review +
+    fallback +
+    depth +
+    'Once aligned with the user, implement in that exact warm session with ' +
+    '`continue --id <job-id> --writable --restricted` or `fork` competing designs. ' +
+    'Read-only access persists until explicitly changed with `--writable`.'
+  );
+}
+
+export function renderCodexPolicy(cmd, profile) {
+  return [
+    architecturePolicy(profile),
     CODEX_DISPATCH_RULE,
     renderQuotaPolicy(cmd),
     '**Headless time limits.** Budget 30–60m for routine `cospan send` jobs (default 60m, ' +
@@ -54,12 +87,29 @@ export function renderCodexPolicy(cmd) {
       '**NEVER pass `--effort persistent` for routine jobs.** Only when the user explicitly ' +
       'requests long-running persistent exploration on a supported Codex model may AGY use ' +
       '`--effort persistent --timeout 4h` (default 4h, maximum 12h). Opt in explicitly on ' +
-      'each `send` or `continue`. Creative mode alone does not extend the timeout.',
+      'each `send`, `continue` or `fork`. Creative mode alone does not extend the timeout.',
     '**Sandbox grants.** Keep `--restricted`. For authorized writes outside the workspace, ' +
       'repeat `--add-dir <dir>` on a writable `send`. Start a new `send` to add directories ' +
-      'later. For approved network access, use `--allow-network` on a writable `send` or ' +
-      '`continue`. Neither grant works with `--readonly`. Codex `ask` is always read-only ' +
-      'and accepts `--image` but rejects both `--add-dir` and `--allow-network`.',
+      'later. For approved network access, use `--allow-network` on a writable `send`, ' +
+      '`continue` or `fork`. Neither grant works with `--readonly`. Codex `ask` is always ' +
+      'read-only and accepts `--image` but rejects both `--add-dir` and `--allow-network`.',
+    '**Parallel alternatives.** For Best-of-N, use `cospan fork` for each design from ' +
+      'one finished Codex review. Pass `--id <job-id> --writable --restricted --worktree` ' +
+      'and a prompt per branch. Use `--wait` on Windows. Each child reuses warm context in ' +
+      'a new thread. Cache reuse varies. Use its own job ID for follow-ups. On writable ' +
+      '`send`, `continue` or `fork` in a Git repository, `--worktree` isolates edits in ' +
+      'a Codex-managed Git worktree. Review each diff and run tests there.',
+    '**Guardian.** If `approval_policy="never"` would block Blender, GPU tools or ' +
+      'Playwright, use `--approve-for-me` only on an initial writable Codex `send`. ' +
+      'Guardian automatically reviews requests within `workspace-write` and may deny them. ' +
+      'It forces restricted mode and conflicts with `--unrestricted`. A `restart` replays ' +
+      'the original options. A `continue` or `fork` cannot request Guardian.',
+    '**Choose the host.** Stay in Antigravity + Cospan for cross-ecosystem or personal ' +
+      'tools, parallel fan-out, adversarial cross-review and quota or stats tracking. ' +
+      'Proactively recommend the native Codex App or `codex` TUI for a single visual, 3D ' +
+      'or game project needing real-time mid-turn steering, native `computer_use` or GPU ' +
+      'GUI interaction, or multi-hour `persistent` runs. Offer to gather context and assets ' +
+      'in a Codex session and hand it over via `codex resume <id>`.',
     '**Interactive handoff.** Once a session ID appears, the user can click “Copy codex ' +
       'resume” in the sidebar even while the job runs. To avoid concurrent writes, wait ' +
       'for the job to finish or pause, or run `cospan cancel <job-id>` and wait for it to ' +
@@ -83,7 +133,7 @@ const ROUTING_TASKS = [
   ['Quick sanity check / trade-off Q&A', 'ask'],
   ['Plan or Diff adversarial review', audit],
   ['Standard logic, scripts, or test build', 'send'],
-  ['Complex concurrency, algorithms, or deep refactors', 'send'],
+  ['Complex concurrency, algorithms, or deep refactors', 'continue'],
 ];
 
 function routing(tiers) {
@@ -148,7 +198,7 @@ export const PROFILE_DETAILS = {
       ['Multi-file implementation (default)', 'send', 'high'],
       ['Adversarial plan/diff review or empirical verification', audit, 'high'],
       ['High-stakes architecture, security or persistence review', audit, 'max'],
-      ['Concurrency, state machines, algorithms or deep refactors', 'send', 'max'],
+      ['Concurrency, state machines, algorithms or deep refactors', 'continue', 'max'],
       ['Repo-wide health, chaos/fuzz or parallel architecture blueprints', audit, 'ultra'],
     ].map(([task, command, effort]) => ({ task, command, model: 'astra', effort })),
   },
@@ -164,9 +214,13 @@ export function validateProfileName(raw) {
 
 function renderRoutingTable(rows) {
   const headings = ['Task', 'Mode', 'Model and effort'];
+  const modes = {
+    send: '`send` (writable)',
+    continue: 'After read-only review, `continue` or `fork`',
+  };
   const cells = rows.map(({ task, command, model, effort, alternative }) => [
     task,
-    command === 'send' ? '`send` (writable)' : `\`${command}\``,
+    modes[command] ?? `\`${command}\``,
     '`--model ' + model + ' --effort ' + effort + '`' + (alternative ? ` (${alternative})` : ''),
   ]);
   const widths = headings.map((heading, index) =>
@@ -197,15 +251,17 @@ function renderWaitPolicy(platform, cmd) {
   const asyncOptions = 'with `WaitMsBeforeAsync: 500` and `NotificationTimeoutSeconds: 300`.';
   if (platform === 'win32') {
     return [
-      `- Use \`${cmd} send --to codex --wait ...\` or ` +
-        `\`${cmd} continue --id <job-id> --wait ...\` ` +
+      `- Use \`${cmd} send --to codex --wait ...\`, ` +
+        `\`${cmd} continue --id <job-id> --wait ...\` or ` +
+        `\`${cmd} fork --id <job-id> --wait ...\` ` +
         `in a single \`run_command\` per job ${asyncOptions}`,
       '- Never split dispatch and wait on Windows. Closing the first Job Object kills its ' +
         'detached workers.',
     ];
   }
   return [
-    `- Dispatch via \`${cmd} send --to codex ...\` or \`${cmd} continue --id <job-id> ...\`. ` +
+    `- Dispatch via \`${cmd} send --to codex ...\`, \`${cmd} continue --id <job-id> ...\` ` +
+      `or \`${cmd} fork --id <job-id> ...\`. ` +
       `Collect with \`${cmd} wait <job-id> --timeout 30m\` or batch ` +
       `\`${cmd} wait <id1> <id2> --timeout 30m\` using \`run_command\` ${asyncOptions}`,
     `- Exit code \`2\` means the job is still running. Run \`${cmd} wait\` again.`,
@@ -234,7 +290,7 @@ export function renderCollaborationRule({
     '',
     '## Division of Labor & Single-Translator UX',
     '',
-    CODEX_DELEGATION_TRACKS,
+    renderCodexDelegationTracks(cmd, platform === 'win32' ? ' --wait' : ''),
     '',
     '- **AGY** owns requirements and user communication. For engineering tasks, AGY also ' +
       'owns visual aesthetics, color palette, typography, layout/UX direction and visual ' +
@@ -244,9 +300,8 @@ export function renderCollaborationRule({
       'state-machine and interaction bug fixes, accessibility (a11y), cross-browser and ' +
       'platform compatibility (iOS Safari, WeChat WebView, BFCache), bundle and performance ' +
       'optimization, dead-CSS pruning, and Playwright/Node automated verification scripts.',
-    '- Never dump raw Codex output to the user. Summarize results concisely in the user’s ' +
-      'language. Surface raw disagreement only for a P0 design conflict or after two failed ' +
-      'rework rounds.',
+    '- Explain findings concisely in the user’s language. Preserve material disagreements, ' +
+      'evidence and uncertainty. Omit raw logs unless requested.',
     '',
     '## Proactive Auto-Trigger Policy',
     '',
@@ -291,7 +346,7 @@ export function renderCollaborationRule({
       '`cospan` (`cospan-codex`) with explicit `--model` and `--effort` (avoid `inherit` ' +
       'unless the user explicitly asks for it).',
     '',
-    renderCodexPolicy(cmd),
+    renderCodexPolicy(cmd, profile),
     '',
     'Codex’s local `models_cache.json` supplies new GPT versions for automatic routing ' +
       'and new reasoning levels without manual config edits. Honor explicit model pins.',
@@ -310,7 +365,7 @@ export function renderCollaborationRule({
     '## Mandatory Prompt Guardrails',
     '',
     `- **Sandbox & scope.** ${PERMISSION_GUIDANCE[permissions]} ` +
-      'For engineering tasks, declare exact target files or directories.',
+      'For scoped implementations, declare exact target files or directories.',
     '- **Frontend protection.** Forbid unrequested visual, layout, palette, or styling drift ' +
       'unless the user explicitly asks for UI/design changes.',
     '- **Git hygiene.** Forbid `git commit`, `git push`, `git reset --hard`, and `git ' +

@@ -6,7 +6,10 @@ import test from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { renderCollaborationRule } from '../../src/agy-codex/rule-profiles.mjs';
 import { installForAgyHost } from '../../src/hosts/install/installer.mjs';
-import { renderCodexHostTargetSkill } from '../../src/hosts/install/templates.mjs';
+import {
+  renderCodexHostJobsSkill,
+  renderCodexHostTargetSkill,
+} from '../../src/hosts/install/templates.mjs';
 import { codexDriver } from '../../src/runtime/drivers/codex.mjs';
 import {
   buildChildEnv,
@@ -157,14 +160,26 @@ test('Antigravity slim reinstall drops flow and bundles or removes the rule', ()
       /additional effort levels.*`models_cache\.json`.*`node ["'].*cospan\.mjs["'] --help`/u
     );
     assert.match(skill, /heredocs.*subprocess calls.*startup gate.*job tracking.*agy-codex stats/u);
-    assert.match(skill, /through `cospan` \(`send`, `ask`, or `flow`\)/u);
+    assert.match(skill, /through `cospan` \(`send`, `continue`, `fork`, `ask`, or `flow`\)/u);
     assert.match(skill, /node ["'].*agy-codex\.mjs["'] quota --json/u);
     for (const text of [skill, fs.readFileSync(rule, 'utf8')]) {
       assert.match(text, /quota --json` \(read-only, zero model tokens\)/u);
       assert.match(text, /Never automatically consume or redeem a reset credit/u);
       assert.match(text, /Pause Codex dispatch.*reset time.*reset credits/u);
       assert.match(text, /30–60m.*120m.*NEVER pass `--effort persistent`.*--timeout 4h.*12h/u);
-      assert.match(text, /--creative.*--goal-only.*view_image/u);
+      assert.match(
+        text,
+        /first ask Astra.*inspect the codebase.*trade-offs.*--readonly --restricted/u
+      );
+      assert.match(text, /--creative.*--goal-only.*prompt verbatim.*view_image/u);
+      assert.match(
+        text,
+        /fork --id <job-id> --writable --restricted --creative(?: --wait)? --prompt/u
+      );
+      assert.match(text, /read_file.*key renders.*trade-offs/u);
+      assert.match(text, /Codex App.*TUI.*computer_use.*codex resume <id>/u);
+      assert.match(text, /cospan fork.*--writable --restricted --worktree/u);
+      assert.match(text, /--approve-for-me.*Guardian.*workspace-write/u);
       assert.match(text, /MUST attach each original file via `--image <path>`/u);
       assert.match(text, /`ultra`.*cannot write workspace files.*\.result\.md/u);
       assert.match(text, /scratch file.*stdout.*<= 2 KB.*P0\/P1.*full report path/u);
@@ -217,10 +232,20 @@ test('localized audit docs and the packaged Codex skill use the supported CLI op
   const cospanBin = '<skill-dir>/../../bin/cospan.mjs';
   const skill = renderCodexHostTargetSkill({ targetId: 'codex', cospanBin });
   assert.ok(skill.includes(`node "${cospanBin}" --help`));
+  assert.ok(
+    skill.includes(
+      `node "${cospanBin}" fork --id <job-id> --writable --restricted --creative --prompt`
+    )
+  );
   assert.ok(skill.includes('node "<skill-dir>/../../bin/agy-codex.mjs" quota --json'));
   assert.match(skill, /Never automatically consume or redeem a reset credit/u);
   assert.doesNotMatch(skill, /`cospan --help`/u);
   assert.equal(fs.readFileSync(path.join(ROOT_DIR, 'skills', 'codex', 'SKILL.md'), 'utf8'), skill);
+  const jobs = renderCodexHostJobsSkill();
+  assert.match(jobs, /cospan_fork.*job_id.*worktree: true/);
+  assert.match(jobs, /cospan_continue.*worktree: true.*fresh checkout/);
+  assert.match(jobs, /cospan_restart.*Read-only Codex jobs stay restricted/);
+  assert.equal(fs.readFileSync(path.join(ROOT_DIR, 'skills', 'jobs', 'SKILL.md'), 'utf8'), jobs);
 });
 
 test('restricted CLI install merges global defaults and is idempotent', () => {

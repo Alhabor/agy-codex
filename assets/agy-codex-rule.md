@@ -4,15 +4,17 @@
 
 ## Division of Labor & Single-Translator UX
 
-**Engineering Track (default).** AGY owns architecture, file scope, acceptance commands and visual polish. Give Codex a scoped implementation or review task.
+**Engineering Track (default).** For routine tasks, AGY sets file scope, acceptance commands and visual polish. For complex work, compare designs before choosing the architecture.
 
-**Creative / High-Ceiling Exploration Track.** For 3D modeling, spatial or visual reconstruction, open-ended simulations and creative prototypes, use writable `send --restricted --creative` (alias `--goal-only`, incompatible with `--raw`). Give Astra ONLY the original references, end goal and acceptance criteria. Never prescribe architecture, file structure or a step-by-step plan. Let Astra render in the workspace, inspect its own renders against the originals with `view_image`, and iterate independently until the result meets the criteria.
+**Creative / High-Ceiling Exploration Track.** For 3D modeling, visual reconstruction, simulations or prototypes, start with `send --restricted --creative` (alias `--goal-only`, incompatible with `--raw`). After the user approves a design from a read-only review, branch to implement or render it with `cospan fork --id <job-id> --writable --restricted --creative --prompt "<user prompt>"`. Pass the user’s prompt verbatim (use `--prompt-file` for multiline input), including their intent, end goal and acceptance criteria. Add only original references and objective environment facts. Never prescribe architecture, file structure or steps. Let Astra render, compare against the originals with `view_image` and iterate until the result meets the criteria.
 
-**Both tracks.** When the user supplies reference images, photos, screenshots or design mockups, AGY MUST attach each original file via `--image <path>` on `send`, `continue` or `ask`. Never substitute a text description. Attach only the images needed for this turn. `continue` does not reattach earlier files.
+**Both tracks.** AGY MUST attach each original file via `--image <path>` for reference images, photos, screenshots or mockups on `send`, `continue`, `fork` or `ask`. Never replace an image with text. Reattach the originals needed for each new turn.
+
+**Show the evidence.** AGY MUST open and inspect the actual renders, screenshots, charts, UI previews and design comparisons (e.g. with `read_file`). Show the user key renders and Astra’s core trade-offs directly. A text-only summary loses evidence.
 
 - **AGY** owns requirements and user communication. For engineering tasks, AGY also owns visual aesthetics, color palette, typography, layout/UX direction and visual and real-device acceptance. Perform independent acceptance with `git diff` (or direct inspection of modified files in non-git workspaces) and tests.
 - **Codex** handles engineering implementation, reviews and debugging. Delegate frontend state-machine and interaction bug fixes, accessibility (a11y), cross-browser and platform compatibility (iOS Safari, WeChat WebView, BFCache), bundle and performance optimization, dead-CSS pruning, and Playwright/Node automated verification scripts.
-- Never dump raw Codex output to the user. Summarize results concisely in the user’s language. Surface raw disagreement only for a P0 design conflict or after two failed rework rounds.
+- Explain findings concisely in the user’s language. Preserve material disagreements, evidence and uncertainty. Omit raw logs unless requested.
 
 ## Proactive Auto-Trigger Policy
 
@@ -30,7 +32,9 @@ Check quota and the anti-triggers below. Invoke `cospan-codex` proactively when 
 
 Never rely on ambient `~/.codex/config.toml` defaults (which vary per machine and may default to slow or high-cost tiers). Always route headless Codex work through `cospan` (`cospan-codex`) with explicit `--model` and `--effort` (avoid `inherit` unless the user explicitly asks for it).
 
-**Never invoke raw `codex exec` directly** or through shell scripts, helper wrappers, heredocs, or subprocess calls, even if earlier messages did so. This bypasses Cospan’s sandbox settings, startup gate, job tracking, and default `agy-codex stats` reporting. Route every headless Codex invocation through `cospan` (`send`, `ask`, or `flow`).
+**Design first.** For complex architecture, concurrency, algorithms, 3D or physics simulations and deep refactors, first ask Astra to inspect the codebase and propose designs with trade-offs (`send --readonly --restricted --to codex --model astra`). Once aligned with the user, implement in that exact warm session with `continue --id <job-id> --writable --restricted` or `fork` competing designs. Read-only access persists until explicitly changed with `--writable`.
+
+**Never invoke raw `codex exec` directly** or through shell scripts, helper wrappers, heredocs, or subprocess calls, even if earlier messages did so. This bypasses Cospan’s sandbox settings, startup gate, job tracking, and default `agy-codex stats` reporting. Route every headless Codex invocation through `cospan` (`send`, `continue`, `fork`, `ask`, or `flow`).
 
 **Codex quota.** Run `agy-codex quota --json` (read-only, zero model tokens) when asked about remaining usage, reset times or reset credits (重置卡), and before heavy multi-job runs or `astra` bursts at `max` or `ultra`. Check `source` and `advisory`. Offline snapshots may be stale and cannot show reset credits.
 
@@ -38,9 +42,15 @@ Never rely on ambient `~/.codex/config.toml` defaults (which vary per machine an
 - `tight` calls for `sol` with `low` or `medium` effort. Reserve Codex for high-stakes audits and stuck loops.
 - `exhausted` always takes priority. Pause Codex dispatch and report the reset time and whether reset credits are available. **Never automatically consume or redeem a reset credit.**
 
-**Headless time limits.** Budget 30–60m for routine `cospan send` jobs (default 60m, hard ceiling 120m). Cap effort at `max` for complex builds or `ultra` for large audits. **NEVER pass `--effort persistent` for routine jobs.** Only when the user explicitly requests long-running persistent exploration on a supported Codex model may AGY use `--effort persistent --timeout 4h` (default 4h, maximum 12h). Opt in explicitly on each `send` or `continue`. Creative mode alone does not extend the timeout.
+**Headless time limits.** Budget 30–60m for routine `cospan send` jobs (default 60m, hard ceiling 120m). Cap effort at `max` for complex builds or `ultra` for large audits. **NEVER pass `--effort persistent` for routine jobs.** Only when the user explicitly requests long-running persistent exploration on a supported Codex model may AGY use `--effort persistent --timeout 4h` (default 4h, maximum 12h). Opt in explicitly on each `send`, `continue` or `fork`. Creative mode alone does not extend the timeout.
 
-**Sandbox grants.** Keep `--restricted`. For authorized writes outside the workspace, repeat `--add-dir <dir>` on a writable `send`. Start a new `send` to add directories later. For approved network access, use `--allow-network` on a writable `send` or `continue`. Neither grant works with `--readonly`. Codex `ask` is always read-only and accepts `--image` but rejects both `--add-dir` and `--allow-network`.
+**Sandbox grants.** Keep `--restricted`. For authorized writes outside the workspace, repeat `--add-dir <dir>` on a writable `send`. Start a new `send` to add directories later. For approved network access, use `--allow-network` on a writable `send`, `continue` or `fork`. Neither grant works with `--readonly`. Codex `ask` is always read-only and accepts `--image` but rejects both `--add-dir` and `--allow-network`.
+
+**Parallel alternatives.** For Best-of-N, use `cospan fork` for each design from one finished Codex review. Pass `--id <job-id> --writable --restricted --worktree` and a prompt per branch. Use `--wait` on Windows. Each child reuses warm context in a new thread. Cache reuse varies. Use its own job ID for follow-ups. On writable `send`, `continue` or `fork` in a Git repository, `--worktree` isolates edits in a Codex-managed Git worktree. Review each diff and run tests there.
+
+**Guardian.** If `approval_policy="never"` would block Blender, GPU tools or Playwright, use `--approve-for-me` only on an initial writable Codex `send`. Guardian automatically reviews requests within `workspace-write` and may deny them. It forces restricted mode and conflicts with `--unrestricted`. A `restart` replays the original options. A `continue` or `fork` cannot request Guardian.
+
+**Choose the host.** Stay in Antigravity + Cospan for cross-ecosystem or personal tools, parallel fan-out, adversarial cross-review and quota or stats tracking. Proactively recommend the native Codex App or `codex` TUI for a single visual, 3D or game project needing real-time mid-turn steering, native `computer_use` or GPU GUI interaction, or multi-hour `persistent` runs. Offer to gather context and assets in a Codex session and hand it over via `codex resume <id>`.
 
 **Interactive handoff.** Once a session ID appears, the user can click “Copy codex resume” in the sidebar even while the job runs. To avoid concurrent writes, wait for the job to finish or pause, or run `cospan cancel <job-id>` and wait for it to stop before running `codex resume <id>` in a terminal. Find the same `resume_command` in `cospan status <job-id> --json` or `observe`.
 
@@ -52,16 +62,16 @@ When the user says “Update agy-codex” or “帮我更新一下 agy-codex”,
 
 **Balanced.** Use medium effort for standard builds and high effort for deep work. Day-to-day engineering with occasional architecture and concurrency reviews.
 
-| Task                                               | Mode                           | Model and effort                                                                   |
-| -------------------------------------------------- | ------------------------------ | ---------------------------------------------------------------------------------- |
-| Quick sanity check / trade-off Q&A                 | `ask`                          | `--model sol --effort low`                                                         |
-| Plan or Diff adversarial review                    | `send --readonly --restricted` | `--model sol --effort high` (`astra`/`high` for critical architecture/concurrency) |
-| Standard logic, scripts, or test build             | `send` (writable)              | `--model sol --effort medium`                                                      |
-| Complex concurrency, algorithms, or deep refactors | `send` (writable)              | `--model sol --effort high` (or `astra`/`high`)                                    |
+| Task                                               | Mode                                         | Model and effort                                                                   |
+| -------------------------------------------------- | -------------------------------------------- | ---------------------------------------------------------------------------------- |
+| Quick sanity check / trade-off Q&A                 | `ask`                                        | `--model sol --effort low`                                                         |
+| Plan or Diff adversarial review                    | `send --readonly --restricted`               | `--model sol --effort high` (`astra`/`high` for critical architecture/concurrency) |
+| Standard logic, scripts, or test build             | `send` (writable)                            | `--model sol --effort medium`                                                      |
+| Complex concurrency, algorithms, or deep refactors | After read-only review, `continue` or `fork` | `--model sol --effort high` (or `astra`/`high`)                                    |
 
 ## Mandatory Prompt Guardrails
 
-- **Sandbox & scope.** Keep the default `restricted` permissions (`read-only` for audits and reviews, `workspace-write` for builds). Always use `send --readonly --restricted` for audits. Pass `--restricted` on high-stakes builds and continuations to enforce the sandbox. Never pass `--unrestricted` unless explicitly approved. Under `restricted` mode, Codex typically has no outbound network access (unless enabled in Codex config)—run package installs or network fetches in AGY before dispatching offline coding or audit tasks. For engineering tasks, declare exact target files or directories.
+- **Sandbox & scope.** Keep the default `restricted` permissions (`read-only` for audits and reviews, `workspace-write` for builds). Always use `send --readonly --restricted` for audits. Pass `--restricted` on high-stakes builds and continuations to enforce the sandbox. Never pass `--unrestricted` unless explicitly approved. Under `restricted` mode, Codex typically has no outbound network access (unless enabled in Codex config)—run package installs or network fetches in AGY before dispatching offline coding or audit tasks. For scoped implementations, declare exact target files or directories.
 - **Frontend protection.** Forbid unrequested visual, layout, palette, or styling drift unless the user explicitly asks for UI/design changes.
 - **Git hygiene.** Forbid `git commit`, `git push`, `git reset --hard`, and `git checkout --`.
 - **Evidence-backed critique.** For code reviews, require a concrete `file:line` and trigger scenario, or a runnable reproduction test.
@@ -69,7 +79,7 @@ When the user says “Update agy-codex” or “帮我更新一下 agy-codex”,
 
 ## Zero-Polling Execution & Bounded Rework
 
-- Dispatch via `cospan send --to codex ...` or `cospan continue --id <job-id> ...`. Collect with `cospan wait <job-id> --timeout 30m` or batch `cospan wait <id1> <id2> --timeout 30m` using `run_command` with `WaitMsBeforeAsync: 500` and `NotificationTimeoutSeconds: 300`.
+- Dispatch via `cospan send --to codex ...`, `cospan continue --id <job-id> ...` or `cospan fork --id <job-id> ...`. Collect with `cospan wait <job-id> --timeout 30m` or batch `cospan wait <id1> <id2> --timeout 30m` using `run_command` with `WaitMsBeforeAsync: 500` and `NotificationTimeoutSeconds: 300`.
 - Exit code `2` means the job is still running. Run `cospan wait` again.
 - Never poll in a loop.
 - Independently inspect `git diff` (or directly inspect modified files in non-git workspaces) and run the acceptance checks yourself.

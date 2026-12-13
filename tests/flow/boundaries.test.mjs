@@ -7,6 +7,51 @@ import { extractStructuredJson, validateJsonSchema } from '../../src/runtime/flo
 import { loadState, updateState, workspaceStateDir } from '../../src/runtime/jobs/store.mjs';
 import { callTool } from '../../src/mcp/tools.mjs';
 import { BIN, makeTempGitRepo, rmFlowDir, runFlowCospan } from '../helpers/flow.mjs';
+import { FAKE_FILES } from '../helpers/paths.mjs';
+import { withTempWorkspace } from '../helpers/sidebar.mjs';
+
+test('Codex flow continuation requires writable: true and keeps promotion restricted', () =>
+  withTempWorkspace(({ repo, home }) => {
+    const file = path.join(repo, 'promote.mjs');
+    fs.writeFileSync(
+      file,
+      `
+      import assert from 'node:assert/strict';
+      import { agent } from 'cospan/flow';
+      export default async ({ prompt }) => {
+        const review = await agent('codex', { readonly: true }).run(prompt);
+        assert.match(review.text, /bypass=false sandbox=read-only/);
+        assert.throws(() => review.continue('conflict', { writable: true, readonly: true }),
+          /writable.*readonly/);
+        const inspect = await review.continue('inspect', { readonly: false });
+        assert.equal(inspect.readonly, true);
+        assert.match(inspect.text, /bypass=false.*sandbox_mode="read-only"/);
+        const implement = await inspect.continue('approved', { writable: true });
+        const follow = await implement.continue('verify');
+        for (const turn of [implement, follow]) {
+          assert.equal(turn.readonly, false);
+          assert.match(turn.text, /bypass=false.*sandbox_mode="workspace-write"/);
+        }
+        return 'approved implementation';
+      }
+    `
+    );
+    const result = runFlowCospan(
+      ['flow', file, '--foreground', '--unrestricted', '--prompt', 'review'],
+      {
+        cwd: repo,
+        env: { COSPAN_HOME: home, COSPAN_CONFIG_DIR: home, CODEX_BIN: FAKE_FILES.codex },
+      }
+    );
+    assert.equal(result.code, 0, result.stderr + result.stdout);
+    const turns = loadState(repo).jobs.filter((job) => job.target === 'codex');
+    assert.deepEqual(
+      turns.map((job) => job.readonly),
+      [true, true, false, false]
+    );
+    assert.ok(turns.every((job) => job.permissions === 'restricted'));
+    assert.equal(new Set(turns.map((job) => job.conversation_id)).size, 1);
+  }));
 
 test('access preservation: .continue() readonly, --readonly, --restricted, --config', () => {
   const repo = makeTempGitRepo('cospan-access-');

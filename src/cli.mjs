@@ -1,7 +1,7 @@
 import { die, durationToMs, JOB_EXIT_CODES } from './runtime/jobs/contract.mjs';
 import { parseCliArgs, printCodexEfforts, printHelp } from './cli/args.mjs';
 import { cmdConfig, cmdDoctor, cmdInstall } from './cli/admin.mjs';
-import { cmdAsk, cmdContinue, cmdRestart, cmdSend } from './cli/dispatch.mjs';
+import { cmdAsk, cmdContinue, cmdFork, cmdRestart, cmdSend } from './cli/dispatch.mjs';
 import { cmdCancel, cmdObserve, cmdResult, cmdStatus, cmdWait } from './cli/lifecycle.mjs';
 import { repoRoot, workspaceStateDir } from './runtime/jobs/store.mjs';
 import { cmdWorker } from './runtime/jobs/worker.mjs';
@@ -13,6 +13,7 @@ const SUBCOMMAND_HANDLERS = {
   send: cmdSend,
   ask: cmdAsk,
   continue: cmdContinue,
+  fork: cmdFork,
   wait: cmdWait,
   observe: cmdObserve,
   result: cmdResult,

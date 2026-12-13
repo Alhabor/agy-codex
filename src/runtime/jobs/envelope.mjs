@@ -59,6 +59,11 @@ export function gitBranch(cwd) {
   return r.code === 0 && r.out ? r.out : 'none';
 }
 
+export function isInsideGitWorktree(cwd) {
+  const r = sh('git', ['rev-parse', '--is-inside-work-tree'], { ...WORKER_GIT_OPTIONS, cwd });
+  return r.code === 0 && r.out === 'true';
+}
+
 export function parsePorcelainPaths(porcelain) {
   if (!porcelain) return new Map();
   const map = new Map();
@@ -123,13 +128,20 @@ export function wrapPrompt({
   readonly,
   preExistingPorcelain,
   isContinuation = false,
+  isFork = false,
+  worktree = false,
   raw = false,
   creative = false,
 }) {
   if (raw) return prompt;
+  const forkNote = isFork ? 'This is an independent branch forked from a prior session.' : '';
+  const workspace = worktree
+    ? 'Use the current Codex-managed Git worktree for all edits. Report its path with the result.'
+    : `Workspace: ${cwd}`;
   if (creative) {
     const context = [
-      `Workspace: ${cwd}`,
+      forkNote,
+      workspace,
       formatDirtyContext(preExistingPorcelain),
       readonly
         ? 'Read-only exploration. Choose your approach and self-verify without modifying files.'
@@ -143,12 +155,15 @@ export function wrapPrompt({
       ? '[cospan follow-up | mode: readonly — do not create, edit, or delete files]'
       : '[cospan follow-up | mode: writable — ' +
         'never run git commit/push/reset/checkout unless explicitly asked]';
-    return `${modeNote}\n\n${prompt}`;
+    return `${modeNote}${worktree ? '\n' + workspace : ''}\n\n${prompt}`;
   }
 
   const lines = [
     '[cospan delegation context]',
-    `- Workspace: ${cwd} (git branch: ${branch}, date: ${new Date().toISOString().slice(0, 10)})`,
+    ...(isFork ? [`- ${forkNote}`] : []),
+    worktree
+      ? `- ${workspace}`
+      : `- ${workspace} (git branch: ${branch}, date: ${new Date().toISOString().slice(0, 10)})`,
     readonly
       ? '- Access mode: READ-ONLY. Inspect and analyze freely; ' +
         'do NOT create, edit, or delete any files.'

@@ -27,6 +27,8 @@ export const CLI_CONTRACT_SPECS = {
     {
       args: ['exec', '--help'],
       requiredFlags: [
+        '--worktree',
+        '--approve-for-me',
         '--image',
         '--add-dir',
         '--json',
@@ -38,9 +40,10 @@ export const CLI_CONTRACT_SPECS = {
         '--model',
       ],
     },
-    {
-      args: ['exec', 'resume', '--help'],
+    ...['resume', 'fork'].map((command) => ({
+      args: ['exec', command, '--help'],
       requiredFlags: [
+        '--worktree',
         '--image',
         '--json',
         '--skip-git-repo-check',
@@ -48,7 +51,7 @@ export const CLI_CONTRACT_SPECS = {
         '--config',
         '--model',
       ],
-    },
+    })),
   ],
   claude: [
     {

@@ -18,6 +18,7 @@ const PASSTHROUGH = new Set([
   'send',
   'ask',
   'continue',
+  'fork',
   'wait',
   'observe',
   'result',
@@ -58,7 +59,7 @@ const HELP = [
   '(default ~/.codex/sessions). Use --codex-sessions-dir to select another directory.',
   '',
   'Cospan commands',
-  '  send, ask, continue, wait, observe, result, cancel, restart, status, config, flow',
+  '  send, ask, continue, fork, wait, observe, result, cancel, restart, status, config, flow',
   '  Use agy-codex <command> --help for Cospan usage.',
 ].join('\n');
 

@@ -142,21 +142,22 @@ node "$HOME/.agy-codex/repo/bin/agy-codex.mjs" doctor --check --offline
 
 ```text
   ユーザー ──(自然な会話)──▶ Antigravity (Gemini)
-                                │  担当: 要件整理・設計・UI/UX・仕様作成・
-                                │        git diff 独立検証・テスト実行
+                                │  要件・UI/UX・合格基準を整理
+                                │  ユーザーと案を比較し、合意後に実装へ
                                 │
                                 │  rules/AGENTS.md の5シグナルで自動委譲
-                                │  (非同期 cospan send / wait / continue)
+                                │  (非同期 cospan send / wait / continue / fork)
                                 ▼
                        ローカル OpenAI Codex CLI
+                                │  複雑な設計はまず Astra が読み取り専用で検討
                                 │  サンドボックス: 監査 read-only / 実装 workspace-write
                                 │  通知抑制: -c notify=[] (~/.codex/config.toml は無変更)
                                 │  ローカルログ分離: ~/.cospan/trajectories/ (0700)
                                 ▼
-                     Antigravity が差分とテストを検証
+       Antigravity が差分、テスト、レンダリング結果を確認
                                 │
                                 ▼
-                 簡潔な要約のみユーザーへ報告 (Single-Translator UX)
+         主な画像、設計上のトレードオフ、検証結果を提示
 ```
 
 <a id="4シグナル自動トリガーと安全性保証"></a>
@@ -185,14 +186,19 @@ _(Windows PowerShell や `~/.local/bin` が `PATH` に無い環境では、`agy-
 | `agy-codex upgrade`                                                  | 「agy-codex を更新して」と頼むと、変更のない Git 作業ツリーで `git pull --ff-only` を実行し、保存済みのプロファイルと設定で再インストールします。                                                                                                                                                                                                                             |
 | `agy-codex uninstall [--purge-config]`                               | `agy-codex` 管理のプラグインとシムのみ安全に削除（上流インストール・共有設定・`trajectories/` を保護）                                                                                                                                                                                                                                                                        |
 
-ランタイムコマンド（`send`, `ask`, `wait`, `continue`, `observe`, `result`, `cancel`, `restart`, `status`, `config`, `flow`）もそのまま利用可能です。`cospan-flow` ワークフローを使う場合は `--with-flow` を付けてインストールしてください。
+ランタイムコマンド（`send`, `ask`, `wait`, `continue`, `fork`, `observe`, `result`, `cancel`, `restart`, `status`, `config`, `flow`）もそのまま利用可能です。`cospan-flow` ワークフローを使う場合は `--with-flow` を付けてインストールしてください。
 
 **Codex ジョブと対話モードへの引き継ぎ**
 
-- **参照画像**。`send`、`continue`、`ask` では、元画像ごとに `--image <path>` を指定します。例は `--image front.png --image side.png` です。`continue` で添付するのは今回指定した画像のみです。`restart` は元のパスと権限を再利用します。
-- **創作と探索**。通常の開発では AGY が設計、対象ファイル、検証コマンド、見た目の仕上げを担当します。3D 復元、シミュレーション、試作には `send --restricted --creative`（別名 `--goal-only`、`--raw` と併用不可）を使います。Astra に元画像、目標、合格基準だけを渡し、ワークスペースでのレンダリング、比較、修正を任せます。
-- **サンドボックス**。`--restricted` を維持します。Codex の `ask` は常に読み取り専用で、`--image` は使えますが、`--add-dir` と `--allow-network` は使えません。ワークスペース外への書き込みが許可された場合は、書き込み可能な `send` でディレクトリごとに `--add-dir <dir>` を指定します。後から追加するには新たに `send` を実行してください。通信が必要な場合のみ、書き込み可能な `send` または `continue` に `--allow-network` を付けます。どちらの権限も `--readonly` とは併用できません。
-- **制限時間**。通常は既定 60m、最大 120m です。ユーザーが長時間の探索を明示的に求め、モデルが対応している場合に限り、毎回 `send` または `continue` に `--effort persistent --timeout 4h` を指定します（既定 4h、最大 12h）。
+- **設計の比較**。複雑なアーキテクチャ、並行処理、アルゴリズム、3D・物理シミュレーション、大規模なリファクタリングでは、AGY が設計を固める前に、Astra に `send --readonly --restricted --to codex --model astra` でコードを調べてもらい、設計案とトレードオフを比較します。`eco` では Sol を使います。ユーザーの合意後、`continue --id <job-id> --writable --restricted` で同じセッションから実装に移ります。`--writable` を省略すると読み取り専用のままです。
+- **複数案の並列比較（Best-of-N）**。完了した同一の Codex レビューから、案ごとに `cospan fork --id <job-id> --writable --restricted --worktree --prompt "<設計案>"` を実行します。各スレッドは元の文脈を引き継ぎ、独立した ID を持ちます。キャッシュのヒット率は変動します。続きは各子ジョブの ID で指定し、`--last --to codex` は逐次実行時だけ使います。
+- **変更の分離**。Git リポジトリ内で書き込み可能な `send`、`continue`、`fork` に `--worktree` を付けると、変更は Codex が管理する Git 作業ツリーに保存されます。そこで差分を確認し、テストを実行してください。`restart` は元のオプションを使い、分岐したジョブは同じ親セッションから再び分岐します。
+- **参照画像**。`send`、`continue`、`fork`、`ask` では、元画像ごとに `--image <path>` を指定します。例は `--image front.png --image side.png` です。`continue` で添付するのは今回指定した画像のみです。`restart` は元のパスと権限を再利用します。
+- **創作と探索**。新規の作業には `send --restricted --creative`（別名 `--goal-only`、`--raw` と併用不可）を使います。読み取り専用のレビューで提案した設計をユーザーが承認したら、`cospan fork --id <job-id> --writable --restricted --creative --prompt "<ユーザーの依頼文>"` でレビューから分岐し、実装やレンダリングを行います。ユーザーの依頼文を一字一句そのまま渡します。添えるのは元画像、指定された合格基準、客観的な環境情報だけです。設計やファイル構成は Astra に委ね、レンダリング、比較、修正を繰り返してもらいます。AGY は `read_file` などでレンダリング結果、スクリーンショット、図表、UI プレビュー、設計の比較資料を直接確認し、主要な画像と Astra が示したトレードオフをユーザーに見せます。
+- **サンドボックス**。`--restricted` を維持します。Codex の `ask` は常に読み取り専用で、`--image` は使えますが、`--add-dir` と `--allow-network` は使えません。ワークスペース外への書き込みが許可された場合は、書き込み可能な `send` でディレクトリごとに `--add-dir <dir>` を指定します。後から追加するには新たに `send` を実行してください。通信が必要な場合のみ、書き込み可能な `send`、`continue` または `fork` に `--allow-network` を付けます。どちらの権限も `--readonly` とは併用できません。
+- **Guardian の自動審査**。`approval_policy="never"` が Blender、GPU ツール、Playwright の利用を妨げる場合、書き込み可能な初回の Codex `send` に `--approve-for-me` を付けます。Guardian は `workspace-write` 内で申請を自動審査し、却下することもあります。既定値が無制限でも制限モードが適用され、`--readonly` や `--unrestricted` とは併用できません。`restart` のみがこの設定を引き継ぎます。
+- **制限時間**。通常は既定 60m、最大 120m です。ユーザーが長時間の探索を明示的に求め、モデルが対応している場合に限り、毎回 `send`、`continue` または `fork` に `--effort persistent --timeout 4h` を指定します（既定 4h、最大 12h）。
+- **引き継ぐ目安**。異なる環境や個人用ツールの連携、並列作業、相互に反証するレビュー、利用枠や統計の管理には Antigravity + Cospan を使います。単一のビジュアル・3D・ゲーム制作で実行中の方向修正、ネイティブの `computer_use` や GPU の GUI 操作が必要な場合や、数時間の `persistent` 実行には、AGY からネイティブの Codex App または `codex` TUI を勧めます。先にセッションで背景情報と素材を準備してから引き継ぐこともできます。
 - **対話での引き継ぎ**。セッション ID が発行されたら、実行中でもサイドバーの「Copy codex resume」でコマンドをコピーできます。同時書き込みを避けるため、ジョブが終了または一時停止するまで待つか、`cospan cancel <job-id>` で取り消して停止を確認してから、ターミナルで `codex resume <id>` を実行してください。`cospan status <job-id> --json` と `observe` の `resume_command` でも同じコマンドを確認できます。
 
 `agy-codex stats --days 7 --include-codex-sessions` は `$CODEX_HOME/sessions` も調べます。既定は `~/.codex/sessions` で、`--codex-sessions-dir <パス>` で変更できます。対応する Cospan スレッドがない `codex exec` は直接実行の可能性があります。ジョブ記録を削除した場合も該当します。サブエージェントは他のセッションに個別に計上します。続行したジョブはセッションの累積値と照合し、カウンターのリセット前の使用量も合算します。セッション記録がない場合、続行時に減少していないカウンターは累積値とみなします。対象期間は開始時刻で絞り込みます。`--json` の `codex_sessions` には、読み飛ばした圧縮ファイル数とスレッド ID のない使用量も表示されます。

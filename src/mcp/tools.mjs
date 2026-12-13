@@ -57,12 +57,42 @@ const IMAGES = {
 };
 const TURN_PROPERTIES = {
   images: IMAGES,
+  permissions: {
+    type: 'string',
+    enum: ['restricted', 'unrestricted'],
+    description:
+      'Must agree with explicit flags. Read-only Codex jobs require restricted permissions, ' +
+      'including when read-only access is inherited.',
+  },
+  worktree: {
+    type: 'boolean',
+    description:
+      'Run writable Codex edits in an isolated managed Git worktree. Requires a Git repository.',
+  },
   allow_network: {
     type: 'boolean',
     description:
       'Explicitly enable network access inside Codex workspace-write for this turn. ' +
       'Incompatible with readonly.',
   },
+};
+const PROMPT_MODE = {
+  creative: {
+    type: 'boolean',
+    description:
+      'Goal-only delegation with autonomous iteration. Pass the verbatim goal, original images ' +
+      'and objective constraints. Incompatible with raw.',
+  },
+  raw: {
+    type: 'boolean',
+    description: 'Set true to skip the cospan protocol envelope and send raw prompt text.',
+  },
+};
+const WRITABLE = {
+  type: 'boolean',
+  description:
+    'After user agreement, explicitly allow restricted workspace edits on a read-only Codex ' +
+    'session. Omit to inherit access. Incompatible with readonly or unrestricted.',
 };
 const ADD_DIRS = {
   type: 'array',
@@ -98,16 +128,13 @@ export const TOOLS = [
         },
         ...PERMISSION_PROPERTIES,
         ...TURN_PROPERTIES,
+        ...PROMPT_MODE,
         add_dirs: ADD_DIRS,
-        creative: {
+        approve_for_me: {
           type: 'boolean',
           description:
-            'Goal-only delegation with autonomous iteration. Pass only original images, ' +
-            'the goal and acceptance criteria. Incompatible with raw.',
-        },
-        raw: {
-          type: 'boolean',
-          description: 'Set true to skip the cospan protocol envelope and send raw prompt text.',
+            'Use Codex Guardian automatic review in workspace-write on this initial send only. ' +
+            'Incompatible with readonly or unrestricted.',
         },
         model: { type: 'string', description: MODEL_PARAM_DESC },
         effort: {
@@ -134,7 +161,7 @@ export const TOOLS = [
         id: {
           type: 'string',
           description:
-            'Single job ID returned by `cospan_send`, `cospan_continue`, or `cospan_flow`.',
+            'Job ID returned by `cospan_send`, `cospan_continue`, `cospan_fork`, or `cospan_flow`.',
         },
         ids: {
           type: 'array',
@@ -191,6 +218,7 @@ export const TOOLS = [
         ...PERMISSION_PROPERTIES,
         ...TURN_PROPERTIES,
         readonly: { type: 'boolean', description: 'Enforce restricted, read-only access.' },
+        writable: WRITABLE,
         restricted: {
           type: 'boolean',
           description:
@@ -202,6 +230,60 @@ export const TOOLS = [
         timeout: WORKER_TIMEOUT,
       },
       required: ['cwd', 'prompt'],
+    },
+  },
+  {
+    name: 'cospan_fork',
+    description:
+      'Branch a finished Codex session into a new independent thread. Pass job_id or last: true ' +
+      'with an optional target filter. Parallel forks can use separate managed worktrees. ' +
+      'Returns a new job_id for cospan_wait unless wait is true.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        cwd: CWD_PROP,
+        job_id: { type: 'string', description: 'Finished parent job ID.' },
+        last: {
+          type: 'boolean',
+          description: 'Use the latest finished fork-capable session in cwd (Codex).',
+        },
+        target: { type: 'string', enum: ['codex'], description: 'Filter when last is true.' },
+        prompt: { type: 'string', description: 'Instructions for the independent branch.' },
+        readonly: { type: 'boolean', description: 'Enforce restricted, read-only access.' },
+        writable: WRITABLE,
+        ...PERMISSION_PROPERTIES,
+        ...TURN_PROPERTIES,
+        ...PROMPT_MODE,
+        model: { type: 'string', description: MODEL_PARAM_DESC },
+        effort: { type: 'string', enum: EFFORT_ENUM, description: EFFORT_PARAM_DESC },
+        timeout: WORKER_TIMEOUT,
+        wait: {
+          type: 'boolean',
+          description: 'Wait for the result instead of returning a job ID.',
+        },
+        config: { type: 'string', description: 'Path to a Cospan config file.' },
+      },
+      required: ['cwd', 'prompt'],
+    },
+  },
+  {
+    name: 'cospan_restart',
+    description:
+      'Replay a finished job from its saved prompt and grants. Read-only Codex jobs stay ' +
+      'restricted. A managed worktree restart creates a fresh checkout. Collect with cospan_wait.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        cwd: CWD_PROP,
+        id: { type: 'string', description: 'Job ID to replay.' },
+        readonly: { type: 'boolean', description: 'Tighten the replay to read-only access.' },
+        ...PERMISSION_PROPERTIES,
+        permissions: TURN_PROPERTIES.permissions,
+        model: { type: 'string', description: MODEL_PARAM_DESC },
+        effort: { type: 'string', enum: EFFORT_ENUM, description: EFFORT_PARAM_DESC },
+        timeout: WORKER_TIMEOUT,
+      },
+      required: ['cwd', 'id'],
     },
   },
   {
@@ -325,29 +407,58 @@ function appendPaths(cliArgs, args) {
   }
 }
 
-function appendTurnFlags(cliArgs, args) {
-  const isAsk = cliArgs[0] === 'ask';
-  if (isAsk && (Object.hasOwn(args, 'add_dirs') || Object.hasOwn(args, 'allow_network'))) {
-    return turnError('cospan_ask is read-only. Use cospan_send for add_dirs or allow_network.');
-  }
-  if (cliArgs[0] === 'continue' && Object.hasOwn(args, 'add_dirs')) {
-    return turnError(
-      'cospan_continue cannot add writable directories. Use cospan_send with add_dirs.'
-    );
-  }
+function appendTurnPermissions(cliArgs, args) {
   if (args.readonly !== undefined && typeof args.readonly !== 'boolean') {
     return turnError('`readonly` must be a boolean.');
   }
-  const readonly = isAsk || args.readonly === true;
-  if (readonly && (args.unrestricted === true || args.permissions === 'unrestricted')) {
+  if (
+    args.permissions !== undefined &&
+    !TURN_PROPERTIES.permissions.enum.includes(args.permissions)
+  ) {
+    return turnError('`permissions` must be restricted or unrestricted.');
+  }
+  const readonly = cliArgs[0] === 'ask' || args.readonly === true;
+  const unrestricted = args.unrestricted === true || args.permissions === 'unrestricted';
+  if (readonly && unrestricted) {
     return turnError(
       'Read-only calls (readonly: true) require restricted access and conflict with unrestricted.'
     );
   }
+  if (readonly) {
+    const conflict = ['worktree', 'approve_for_me', 'writable', 'allow_network', 'add_dirs'].find(
+      (key) => args[key]
+    );
+    if (conflict) return turnError(`readonly conflicts with ${conflict}.`);
+  }
+  const grant = ['approve_for_me', 'writable'].find((key) => args[key] === true);
+  if (grant && unrestricted) return turnError(`${grant} conflicts with unrestricted.`);
   if (readonly) cliArgs.push('--readonly');
+  const restricted =
+    readonly || Boolean(grant) || args.restricted === true || args.permissions === 'restricted';
+  return appendPermissionFlags(cliArgs, { restricted, unrestricted });
+}
+
+function appendTurnFlags(cliArgs, args) {
+  const command = cliArgs[0];
+  if (
+    command === 'ask' &&
+    (Object.hasOwn(args, 'add_dirs') || Object.hasOwn(args, 'allow_network'))
+  ) {
+    return turnError('cospan_ask is read-only. Use cospan_send for add_dirs or allow_network.');
+  }
+  if (command !== 'send' && Object.hasOwn(args, 'add_dirs')) {
+    return turnError(
+      `cospan_${command} cannot add writable directories. Use cospan_send with add_dirs.`
+    );
+  }
+  if (args.creative && args.raw) return turnError('creative and raw cannot both be true.');
+  if (args.worktree === true) cliArgs.push('--worktree');
+  if (args.approve_for_me === true) cliArgs.push('--approve-for-me');
+  if (args.writable === true) cliArgs.push('--writable');
   if (args.allow_network === true) cliArgs.push('--allow-network');
   if (args.creative === true) cliArgs.push('--creative');
-  return appendPermissionFlags(cliArgs, readonly ? { restricted: true } : args);
+  if (args.raw === true && ['send', 'fork'].includes(command)) cliArgs.push('--raw');
+  return appendTurnPermissions(cliArgs, args);
 }
 
 async function runExecTool(cospanBin, cliArgs, args, cwd, env) {
@@ -381,10 +492,32 @@ function parseWaitIds(args) {
   return { ids };
 }
 
+function appendForkSelector(cliArgs, args) {
+  // Accept continue's id/to spellings too, without letting an ambiguous selector choose a parent.
+  const id = args.job_id ?? args.id;
+  const target = args.target ?? args.to;
+  for (const key of ['last', 'wait']) {
+    if (args[key] !== undefined && typeof args[key] !== 'boolean') {
+      return turnError(`cospan_fork: ${key} must be a boolean.`);
+    }
+  }
+  if (args.last ? id !== undefined : typeof id !== 'string' || !id.trim()) {
+    return turnError('cospan_fork requires exactly one of job_id or last: true.');
+  }
+  if ((args.job_id && args.id) || (args.target && args.to)) {
+    return turnError('cospan_fork: use job_id or id and target or to, not both aliases.');
+  }
+  if (target !== undefined && (!args.last || target !== 'codex')) {
+    return turnError('cospan_fork only accepts target: "codex" with last: true.');
+  }
+  if (args.last) cliArgs.push('--last');
+  else cliArgs.push('--id', String(id));
+  if (target) cliArgs.push('--to', target);
+}
+
 const TOOL_HANDLERS = {
   async cospan_send(cospanBin, args, cwd, env) {
     const cliArgs = ['send', '--to', String(args.to || ''), '--stdin', '--json'];
-    if (args.raw) cliArgs.push('--raw');
     return runExecTool(cospanBin, cliArgs, args, cwd, env);
   },
 
@@ -420,6 +553,24 @@ const TOOL_HANDLERS = {
     }
     cliArgs.push('--stdin', '--json');
     return runExecTool(cospanBin, cliArgs, args, cwd, env);
+  },
+
+  async cospan_fork(cospanBin, args, cwd, env) {
+    if (args.config !== undefined && (typeof args.config !== 'string' || !args.config.trim())) {
+      return turnError('cospan_fork: config must be a nonempty path.');
+    }
+    const cliArgs = ['fork', '--stdin', args.wait ? '--wait' : '--json'];
+    const error = appendForkSelector(cliArgs, args);
+    if (error) return error;
+    if (args.config) cliArgs.push('--config', String(args.config));
+    return runExecTool(cospanBin, cliArgs, args, cwd, env);
+  },
+
+  async cospan_restart(cospanBin, args, cwd, env) {
+    if (typeof args.id !== 'string' || !args.id.trim()) {
+      return turnError('cospan_restart requires a non-empty job id.');
+    }
+    return runExecTool(cospanBin, ['restart', '--id', args.id, '--json'], args, cwd, env);
   },
 
   async cospan_result(cospanBin, args, cwd, env) {
@@ -459,6 +610,16 @@ export async function callTool(cospanBin, name, args = {}, options = {}) {
   const cwdCheck = validateToolCwd(args?.cwd);
   if (!cwdCheck.ok) {
     return { isError: true, content: [{ type: 'text', text: cwdCheck.error }] };
+  }
+  // Some MCP clients call tools directly without validating the advertised schema.
+  const props = TOOLS.find((tool) => tool.name === name).inputSchema.properties;
+  for (const key of ['worktree', 'approve_for_me', 'writable']) {
+    if (!Object.hasOwn(args, key)) continue;
+    if (!props[key]) {
+      const hint = key === 'approve_for_me' ? ' Use only on an initial Codex cospan_send.' : '';
+      return turnError(`${name} does not support ${key}.${hint}`);
+    }
+    if (typeof args[key] !== 'boolean') return turnError(`${key} must be a boolean.`);
   }
   return handler(cospanBin, args, cwdCheck.cwd, options.env || null);
 }

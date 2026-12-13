@@ -142,21 +142,22 @@ node "$HOME/.agy-codex/repo/bin/agy-codex.mjs" doctor --check --offline
 
 ```text
   你 ──(自然语言对话)──▶ Antigravity (Gemini)
-                            │  负责：需求澄清、架构决策、前端审美、
-                            │        撰写 Spec、独立审 Diff、跑测试验收
+                            │  澄清需求、界面目标和验收标准
+                            │  与你比较方案并确认选择后再实施
                             │
                             │  按 rules/AGENTS.md 5 个高 ROI 信号自动派发
-                            │  (后台异步 cospan send / wait / continue)
+                            │  (后台异步 cospan send / wait / continue / fork)
                             ▼
                    本地 OpenAI Codex CLI
+                            │  复杂设计先由 Astra 只读评估
                             │  安全沙盒：审计 read-only / 施工 workspace-write
                             │  全程静默：-c notify=[]（绝不改 ~/.codex/config.toml）
                             │  本地日志隔离：~/.cospan/trajectories/（0700 权限）
                             ▼
-                  Antigravity 独立审阅改动并验证测试
+      Antigravity 独立审阅差异、跑测试、查看渲染图
                             │
                             ▼
-                  用简洁清晰的语言向你汇报结论（单口译员体验）
+          向你展示关键图像、方案取舍和验证结果
 ```
 
 <a id="4-信号自动触发与防空转红线"></a>
@@ -203,14 +204,19 @@ _(Windows PowerShell 或未将 `~/.local/bin` 加入 `PATH` 的环境，请用 `
 | `agy-codex upgrade`                                                  | 说「帮我更新一下 agy-codex」，即可在干净的 Git 仓库中运行 `git pull --ff-only` 并按已保存的档位和设置重新安装。                                                                                                                                                                                                                                      |
 | `agy-codex uninstall [--purge-config]`                               | 安全移除由 `agy-codex` 管理的插件与本仓库软链，保护上游插件/共享配置与 `~/.cospan/trajectories/`                                                                                                                                                                                                                                                     |
 
-底层调度命令（`send`、`ask`、`wait`、`continue`、`observe`、`result`、`cancel`、`restart`、`status`、`config`、`flow`）在 `cospan` 和 `agy-codex` 下均可直接使用。需要可编程多步工作流时安装加 `--with-flow` 即可。
+底层调度命令（`send`、`ask`、`wait`、`continue`、`fork`、`observe`、`result`、`cancel`、`restart`、`status`、`config`、`flow`）在 `cospan` 和 `agy-codex` 下均可直接使用。需要可编程多步工作流时安装加 `--with-flow` 即可。
 
 **Codex 任务与交互接管**
 
-- **附原图**。在 `send`、`continue` 和 `ask` 中，每张原图单独传一次 `--image <path>`，例如 `--image front.png --image side.png`。续接只附本轮指定的图片，`restart` 会复用原路径和授权。
-- **创意探索**。常规工程由 AGY 决定架构、文件范围、验收命令和视觉细节。做三维重建、模拟或原型时，用 `send --restricted --creative`（别名 `--goal-only`，与 `--raw` 互斥），只给 Astra 原图、目标和验收标准，让它在工作区反复渲染、看图比对并改进。
-- **沙盒授权**。保留 `--restricted`。Codex 的 `ask` 始终只读，支持 `--image`，不接受 `--add-dir` 或 `--allow-network`。如获准写入工作区外的目录，在可写的 `send` 中为每个目录传一次 `--add-dir <dir>`。后续要追加目录，需重新发起 `send`。仅在需要联网时给可写的 `send` 或 `continue` 加 `--allow-network`。两项授权均不能与 `--readonly` 共用。
-- **运行时限**。常规任务默认 60m，最长 120m。只有用户明确要求长时间探索且模型支持时，才在每次 `send` 或 `continue` 时传入 `--effort persistent --timeout 4h`，默认 4h，最长 12h。
+- **先比较方案**。遇到复杂架构、并发、算法、3D 或物理模拟、深度重构，AGY 先保留设计空间，让 Astra 用 `send --readonly --restricted --to codex --model astra` 只读检查代码，比较方案和取舍。`eco` 档沿用 Sol。与用户达成一致后，用 `continue --id <job-id> --writable --restricted` 在原会话实现。省略 `--writable` 时仍然只读。
+- **并行择优（Best-of-N）**。从同一个已结束的 Codex 评审任务出发，每个方案各跑一次 `cospan fork --id <job-id> --writable --restricted --worktree --prompt "<方案>"`。子会话各有独立 ID，复用已有上下文，缓存命中率因任务而异。后续用各自的子任务 ID 续接，串行时才用 `--last --to codex`。
+- **隔离改动**。在 Git 仓库内，可写的 `send`、`continue`、`fork` 都能加 `--worktree`。改动保存在 Codex 托管的 Git 工作树中，请在那里检查差异、运行测试。`restart` 复用原选项，重启分叉任务时仍从原父会话分叉。
+- **附原图**。在 `send`、`continue`、`fork` 和 `ask` 中，每张原图单独传一次 `--image <path>`，例如 `--image front.png --image side.png`。续接只附本轮指定的图片，`restart` 会复用原路径和授权。
+- **创意探索**。新任务用 `send --restricted --creative`（别名 `--goal-only`，与 `--raw` 互斥）。用户确认只读评审提出的方案后，用 `cospan fork --id <job-id> --writable --restricted --creative --prompt "<用户原话>"` 从评审会话分支，进行实现或渲染。逐字转交用户原话、原图及其验收标准，只补充客观环境信息，保留架构和文件组织的选择空间。让 Astra 反复渲染、比对和改进。AGY 必须用 `read_file` 等工具直接查看渲染图、截图、图表、界面预览和方案对比，向用户展示关键图像与 Astra 的核心取舍。
+- **沙盒授权**。保留 `--restricted`。Codex 的 `ask` 始终只读，支持 `--image`，不接受 `--add-dir` 或 `--allow-network`。如获准写入工作区外的目录，在可写的 `send` 中为每个目录传一次 `--add-dir <dir>`。后续要追加目录，需重新发起 `send`。仅在需要联网时给可写的 `send`、`continue` 或 `fork` 加 `--allow-network`。两项授权均不能与 `--readonly` 共用。
+- **Guardian 自动审批**。若 `approval_policy="never"` 会阻碍 Blender、GPU 工具或 Playwright，可在首次可写的 Codex `send` 中加 `--approve-for-me`，由 Guardian 在 `workspace-write` 下自动审核请求，仍可能拒绝。即使默认不受限，此选项也强制受限，与 `--readonly`、`--unrestricted` 互斥。只有 `restart` 会复用该选项。
+- **运行时限**。常规任务默认 60m，最长 120m。只有用户明确要求长时间探索且模型支持时，才在每次 `send`、`continue` 或 `fork` 时传入 `--effort persistent --timeout 4h`，默认 4h，最长 12h。
+- **何时交接**。跨生态调用个人工具、并行分工、交叉质疑或管理配额与统计时，继续用 Antigravity + Cospan。单个视觉、3D 或游戏项目需要在运行中实时调整方向、调用原生 `computer_use` 或操作 GPU 图形界面时，以及需要持续数小时的 `persistent` 任务，AGY 应主动推荐原生 Codex App 或 `codex` TUI，也可先在会话里准备好上下文和素材再交接。
 - **手动接管**。Codex 返回会话 ID 后，任务运行中也可在侧栏点「复制 codex resume」。为避免同时写入，请等任务结束或暂停，或先运行 `cospan cancel <job-id>` 并确认任务已停止，再到终端执行 `codex resume <id>`。`cospan status <job-id> --json` 和 `observe` 的 `resume_command` 也会给出这条命令。
 
 `agy-codex stats --days 7 --include-codex-sessions` 会额外扫描 `$CODEX_HOME/sessions`（默认 `~/.codex/sessions`，可用 `--codex-sessions-dir <路径>` 指定）。找不到对应 Cospan 线程的 `codex exec` 会标为疑似绕行，删除过任务记录也可能导致误报。子代理按独立线程计入其他会话。合计时会用会话累计值核对续跑用量，并计入计数器重置前的用量。缺少会话记录时，连续不减的续跑计数按累计值处理。会话按开始时间筛选。加 `--json` 可在 `codex_sessions` 中查看跳过的压缩文件数和缺少线程 ID 的用量。

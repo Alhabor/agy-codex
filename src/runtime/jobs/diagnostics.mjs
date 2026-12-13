@@ -172,21 +172,35 @@ export function timeoutRecovery(job) {
   const hasConv = Boolean(job.conversation_id);
   const effort = job.persistent_lane ? ' --effort persistent' : '';
   return {
-    inspect: 'git status --short; git diff; git diff --cached',
+    inspect: recoveryInspection(job, 'git status --short; git diff; git diff --cached'),
     requires_user_confirmation: true,
     suggested_timeout: suggested,
     at_timeout_ceiling: atCeiling,
     continue: hasConv
-      ? `cospan continue --id ${job.id}${effort} --timeout ${suggested} ` +
+      ? `cospan continue --id ${job.id}${effort} ` +
+        `--timeout ${suggested} ` +
         '--prompt "Continue after inspecting partial workspace changes"'
       : null,
     restart: `cospan restart ${job.id} --timeout ${suggested}`,
-    note: hasConv
-      ? `Ask the user whether to continue with a larger timeout (suggested: ${suggested}) ` +
-        'or inspect the workspace first.'
-      : 'No conversation ID is available yet. ' +
-        'Inspect workspace changes and ask the user before restarting.',
+    note:
+      (hasConv
+        ? `Ask the user whether to continue with a larger timeout (suggested: ${suggested}) ` +
+          'or inspect the workspace first.'
+        : 'No conversation ID is available yet. ' +
+          'Inspect workspace changes and ask the user before restarting.') +
+      (job.worktree ? ' ' + WORKTREE_RECOVERY_NOTE : ''),
   };
+}
+
+const WORKTREE_RECOVERY_NOTE =
+  'Partial edits live in the Codex-managed Git worktree. Inspect it before continuing. ' +
+  'Pass --worktree on continue only if you want a brand-new checkout. ' +
+  'Restart replays the saved worktree setting.';
+
+function recoveryInspection(job, fallback) {
+  return job.worktree
+    ? 'Inspect edits in the Codex-managed Git worktree before retrying.'
+    : fallback;
 }
 
 function computeLogState(logBytes) {
@@ -198,12 +212,13 @@ function buildRecoveryHint(job) {
   if (job.target === 'flow') return buildFlowRecoveryHint(job);
   if (isTimeoutReason(job.reason)) return timeoutRecovery(job);
   return {
-    inspect: 'git status --short; git diff',
+    inspect: recoveryInspection(job, 'git status --short; git diff'),
     continue: job.conversation_id
       ? `cospan continue --id ${job.id} ` +
         '--prompt "Continue after inspecting partial workspace changes"'
       : null,
     restart: `cospan restart ${job.id}`,
+    ...(job.worktree ? { note: WORKTREE_RECOVERY_NOTE } : {}),
   };
 }
 
@@ -214,11 +229,21 @@ export function turnMetadata(job) {
     images: job.images,
     add_dirs: job.add_dirs,
     allow_network: job.allow_network,
+    worktree: job.worktree,
+    approve_for_me: job.approve_for_me,
+    forked_from: job.forked_from,
+    forked_from_conversation: job.forked_from_conversation,
     creative: job.creative,
     persistent_lane: job.persistent_lane,
     timeout: job.timeout,
     ...(command ? { resume_command: command } : {}),
   };
+}
+
+export function turnModeSuffix(job) {
+  return (
+    (job.worktree ? ', worktree=managed' : '') + (job.approve_for_me ? ', approval=guardian' : '')
+  );
 }
 
 export function diagnosticPacket(job) {
@@ -362,7 +387,12 @@ function writeStoredJobDeliverable(job, status, body) {
   process.stdout.write(
     `# Job ${job.id} (target=${job.target}, ${accessLabel}, status=${status}` +
       (job.conversation_id ? `, session=${job.conversation_id}` : '') +
+      (job.forked_from ? `, forked_from=${job.forked_from}` : '') +
+      turnModeSuffix(job) +
       `)\n` +
+      (job.worktree
+        ? 'Edits live in a Codex-managed Git worktree, separate from the main checkout.\n'
+        : '') +
       (resumeCmd ? `<!-- interactive_resume: ${resumeCmd} -->\n` : '') +
       (body.includes(takeover) ? '' : takeover) +
       `\n`

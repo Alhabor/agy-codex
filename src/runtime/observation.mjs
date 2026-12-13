@@ -58,6 +58,8 @@ function fallbackMinimalSnapshot(out) {
       ? { resume_command: out.resume_command }
       : {}),
     allow_network: out.allow_network,
+    worktree: out.worktree,
+    approve_for_me: out.approve_for_me,
     add_dirs_count: out.add_dirs_count,
     images_count: out.images_count,
     result_file: excerpt(out.result_file || out.details?.result || '', 512).text,

@@ -42,7 +42,7 @@ test('each profile renders its routing and a round-trippable header', () => {
       rule,
       /sandbox settings, startup gate, job tracking, and default `agy-codex stats`/u
     );
-    assert.match(rule, /through `cospan` \(`send`, `ask`, or `flow`\)/u);
+    assert.match(rule, /through `cospan` \(`send`, `continue`, `fork`, `ask`, or `flow`\)/u);
     assert.match(rule, /`agy-codex quota --json` \(read-only, zero model tokens\)/u);
     assert.match(rule, /multi-job.*`astra`.*`max`.*`ultra`/u);
     assert.match(rule, /`tight`.*`sol`.*`low`.*`medium`/u);
@@ -69,7 +69,10 @@ test('Astra separates writable implementation tiers from restricted reviews and 
   assert.match(rule, /Multi-file.*default.*`send` \(writable\).*--effort high/u);
   assert.match(rule, /Adversarial.*empirical.*`send --readonly --restricted`.*--effort high/u);
   assert.match(rule, /architecture.*security.*persistence.*--readonly --restricted.*--effort max/u);
-  assert.match(rule, /Concurrency.*state machines.*`send` \(writable\).*--effort max/u);
+  assert.match(
+    rule,
+    /Concurrency.*state machines.*read-only review.*continue.*fork.*--effort max/u
+  );
   assert.match(
     rule,
     /Repo-wide.*chaos\/fuzz.*blueprints.*--readonly --restricted.*--effort ultra/u
@@ -97,14 +100,56 @@ test('profiles delegate verifiable frontend work and keep large reports out of c
   }
 });
 
+test('design review precedes implementation without changing profile model routing', () => {
+  for (const profile of RULE_PROFILES) {
+    const rule = renderCollaborationRule({ profile });
+    const model = profile === 'eco' ? 'sol' : 'astra';
+    assert.match(rule, /deep refactors +\| After read-only review, `continue` or `fork`/u);
+    assert.ok(rule.includes(`send --readonly --restricted --to codex --model ${model}`));
+    assert.match(
+      rule,
+      /complex architecture.*concurrency.*algorithms.*3D.*physics.*deep refactors/u
+    );
+    assert.match(rule, /inspect the codebase.*trade-offs.*aligned with the user.*warm session/u);
+    assert.match(rule, /continue --id <job-id> --writable --restricted.*fork.*competing designs/u);
+    if (profile === 'astra' || profile === 'thorough') {
+      assert.match(rule, /leave the architecture open.*challenge assumptions.*test each design/u);
+    }
+  }
+});
+
 test('the Codex skill and AGY rule distinguish engineering from creative delegation', () => {
   const skill = fs.readFileSync(new URL('../../skills/codex/SKILL.md', import.meta.url), 'utf8');
   for (const text of [renderCollaborationRule(), skill]) {
     assert.match(
       text,
-      /Engineering Track.*architecture.*file scope.*acceptance commands.*visual polish/u
+      /Engineering Track.*routine tasks.*file scope.*acceptance commands.*visual polish/u
     );
-    assert.match(text, /--creative.*--goal-only.*--raw.*ONLY.*end goal.*acceptance criteria/u);
+    assert.match(
+      text,
+      /--creative.*--goal-only.*--raw.*prompt verbatim.*intent.*acceptance criteria/u
+    );
+    assert.match(
+      text,
+      /user approves.*read-only review.*implement or render.*fork --id <job-id> --writable --restricted --creative --prompt/u
+    );
+    assert.match(text, /original references.*objective environment facts/u);
+    assert.match(text, /MUST open and inspect.*renders.*charts.*UI previews.*read_file/u);
+    assert.match(text, /Show the user key renders.*core trade-offs directly/u);
+    assert.match(
+      text,
+      /cross-ecosystem.*parallel fan-out.*adversarial cross-review.*quota.*stats/u
+    );
+    assert.match(
+      text,
+      /recommend.*Codex App.*TUI.*mid-turn steering.*computer_use.*GPU.*persistent/u
+    );
+    assert.match(
+      text,
+      /Best-of-N.*cospan fork.*--worktree.*new thread.*Codex-managed Git worktree/u
+    );
+    assert.match(text, /approval_policy="never".*Blender.*--approve-for-me.*initial writable/u);
+    assert.match(text, /Guardian.*workspace-write.*may deny.*--unrestricted/u);
     assert.match(text, /Never prescribe architecture.*file structure.*view_image.*iterate/u);
     assert.match(text, /AGY MUST attach each original file via `--image <path>`/u);
     assert.match(text, /--add-dir.*writable `send`.*--allow-network.*continue.*--readonly/u);
@@ -113,7 +158,9 @@ test('the Codex skill and AGY rule distinguish engineering from creative delegat
     assert.match(text, /stop before.*codex resume <id>.*resume_command/u);
     assert.match(text, /resume_command.*cospan status <job-id> --json/u);
   }
-  assert.match(skill, /images: .*cospan_ask.*creative: true/u);
+  assert.match(skill, /images: .*cospan_ask.*creative: true.*cospan_fork/u);
+  assert.match(skill, /approve_for_me: true.*cospan_send.*worktree: true/u);
+  assert.match(skill, /cospan_fork.*job_id.*writable: true.*restricted: true/u);
   assert.match(skill, /readonly: true.*enforces.*restricted: true/u);
   assert.match(skill, /add_dirs` only on `cospan_send`.*allow_network: true.*cospan_continue/u);
   assert.match(skill, /cospan_ask` is always read-only.*rejects both grants/u);
@@ -125,10 +172,22 @@ test('all five CLI references document Codex options and native handoff', () => 
     const file = `README${suffix}.md`;
     const readme = fs.readFileSync(new URL(`../../${file}`, import.meta.url), 'utf8');
     for (const option of [
+      'send --readonly --restricted --to codex --model astra',
+      'continue --id <job-id> --writable --restricted',
+      'cospan fork --id <job-id> --writable --restricted --worktree',
+      'Best-of-N',
+      'Guardian',
+      '--approve-for-me',
+      'approval_policy="never"',
+      'workspace-write',
+      'read_file',
+      'Antigravity + Cospan',
+      'Codex App',
+      'computer_use',
       '--image',
       '--add-dir',
       '--allow-network',
-      '--creative',
+      'cospan fork --id <job-id> --writable --restricted --creative --prompt',
       '--goal-only',
       '--effort persistent --timeout 4h',
       '12h',
@@ -166,6 +225,7 @@ test('installed recipes call the quoted script on POSIX and Windows', () => {
   for (const recipe of [
     'send --to codex ...',
     'continue --id <job-id> ...',
+    'fork --id <job-id> ...',
     'wait <job-id> --timeout 30m',
     'wait <id1> <id2> --timeout 30m',
   ]) {
@@ -183,6 +243,11 @@ test('installed recipes call the quoted script on POSIX and Windows', () => {
   assert.ok(windows.includes('node "C:/Program Files/AGY/agy-codex.mjs" quota --json'));
   assert.ok(windows.includes(`\`${winPrefix} send --to codex --wait ...\``));
   assert.ok(windows.includes(`\`${winPrefix} continue --id <job-id> --wait ...\``));
+  assert.ok(
+    windows.includes(
+      `${winPrefix} fork --id <job-id> --writable --restricted --creative --wait --prompt`
+    )
+  );
   assert.doesNotMatch(windows, /`cospan (?:send|wait|continue) /u);
 });
 
@@ -190,6 +255,7 @@ test('the wait recipe keeps Windows jobs attached and bounds POSIX waits', () =>
   const windows = renderCollaborationRule({ platform: 'win32' });
   assert.match(windows, /cospan send --to codex --wait/u);
   assert.match(windows, /cospan continue --id <job-id> --wait/u);
+  assert.match(windows, /cospan fork --id <job-id> --wait/u);
   assert.match(
     windows,
     /single `run_command`.*WaitMsBeforeAsync: 500.*NotificationTimeoutSeconds: 300/u

@@ -64,10 +64,25 @@ function resolveRequiredTargetBinary(driver) {
   return binary;
 }
 
+export function assertConversationIdle(root, target, conversationId) {
+  const running = loadState(root).jobs?.find(
+    (job) =>
+      job.target === target &&
+      job.conversation_id === conversationId &&
+      liveJobStatus(job) === 'running'
+  );
+  if (running) {
+    die(`job ${running.id} is already running on ${target} conversation ${conversationId}`);
+  }
+}
+
 export function launchDetachedJob(opts) {
   const driver = getDriver(opts.target);
   const root = repoRoot(opts.cwd);
-  const { conversationId } = opts;
+  // Flow and roster defaults must never authorize bypass on a read-only Codex turn.
+  if (driver.id === 'codex' && opts.readonly) opts = { ...opts, permissions: 'restricted' };
+  // Check the source thread for both operations. Forks never register as its owner.
+  const conversationId = opts.forkFromConversationId || opts.conversationId;
   if (!conversationId) return spawnAndRegisterJob(opts, driver, root);
 
   // A flow may override cwd, but the session must keep its original state and lock directory.
@@ -79,19 +94,12 @@ export function launchDetachedJob(opts) {
   }
 
   const dir = workspaceStateDir(root);
-  // Serialize CLI and flow resumes through registration. updateState takes state.lock,
+  // Serialize admission, not execution. updateState takes state.lock,
   // so release the read lock before spawning and keep only continue.lock across both.
   return withStateLock(path.join(dir, 'continue.lock'), () => {
-    const { jobs } = withStateLock(path.join(dir, 'state.lock'), () => loadState(root));
-    const running = jobs?.find(
-      (job) =>
-        job.target === driver.id &&
-        job.conversation_id === conversationId &&
-        liveJobStatus(job) === 'running'
+    withStateLock(path.join(dir, 'state.lock'), () =>
+      assertConversationIdle(root, driver.id, conversationId)
     );
-    if (running) {
-      die(`job ${running.id} is already running on ${driver.id} conversation ${conversationId}`);
-    }
     return spawnAndRegisterJob(opts, driver, root);
   });
 }
@@ -174,6 +182,14 @@ function spawnAndRegisterJob(opts, driver, root) {
     images: opts.images ?? [],
     add_dirs: opts.addDirs ?? [],
     allow_network: opts.allowNetwork === true,
+    worktree: opts.worktree === true,
+    approve_for_me: opts.approveForMe === true,
+    ...(opts.forkFromConversationId
+      ? {
+          forked_from: opts.forkedFrom,
+          forked_from_conversation: opts.forkFromConversationId,
+        }
+      : {}),
     creative: opts.creative === true,
     persistent_lane: opts.persistentLane === true,
     model: resolvedCfg.model,
@@ -277,6 +293,22 @@ function finalizeCompletedWorkerJob({
     deliverable + '\n',
     (current) => {
       throwIfWorkerCanceled(signal, current, runResult.native);
+      const parent = spec.forked_from_conversation;
+      const child = current.conversation_id?.trim();
+      if (parent && (!child || child === parent)) {
+        throw Object.assign(
+          new Error(
+            'Codex fork did not yield a distinct child session ID. ' +
+              'The parent session cannot be used to resume this branch.'
+          ),
+          {
+            reason: 'invalid_fork_session',
+            native: runResult.native,
+            usage: runResult.payload?.usage,
+            deliverable,
+          }
+        );
+      }
       return {
         status: 'done',
         warnings: hasWarnings,
@@ -305,6 +337,18 @@ function rememberWorkerSession(jobId, driverId, convId, root) {
   }, root);
 }
 
+function sessionRecorder(jobId, spec, root) {
+  let saved = null;
+  return (id) => {
+    const next = typeof id === 'string' ? id.trim() : '';
+    // Never advertise a parent's ID as a child, even briefly. Defer failure until
+    // completion so any assistant response and native diagnostics are preserved.
+    if (!next || next === saved || next === spec.forked_from_conversation) return;
+    rememberWorkerSession(jobId, spec.target, next, root);
+    saved = next;
+  };
+}
+
 function buildWorkerTargetEnv(spec) {
   const flowEnv = spec.flow_id
     ? { COSPAN_FLOW_ID: spec.flow_id, COSPAN_PARENT_JOB_ID: spec.id }
@@ -327,15 +371,19 @@ export async function cmdWorker(jobId) {
         throwIfWorkerCanceled(signal, job, native);
         return result;
       };
-      const beforePorcelain = await probeGit(gitPorcelain);
+      // Codex selects its own worktree after launch. Never attribute source-checkout
+      // changes from a concurrent turn to that managed worktree.
+      const beforePorcelain = spec.worktree ? '' : await probeGit(gitPorcelain);
+      const needsBranch = !spec.raw && !spec.creative && !spec.conversation_id && !spec.worktree;
       const wrappedPrompt = wrapPrompt({
         prompt: spec.prompt,
         cwd: spec.cwd,
-        branch:
-          spec.raw || spec.creative || spec.conversation_id ? null : await probeGit(gitBranch),
+        branch: needsBranch ? await probeGit(gitBranch) : null,
         readonly: spec.readonly,
         preExistingPorcelain: beforePorcelain,
         isContinuation: Boolean(spec.conversation_id),
+        isFork: Boolean(spec.forked_from_conversation),
+        worktree: spec.worktree,
         raw: spec.raw,
         creative: spec.creative,
       });
@@ -349,13 +397,16 @@ export async function cmdWorker(jobId) {
         readonly: spec.readonly,
         permissions: spec.permissions || 'unrestricted',
         conversationId: spec.conversation_id,
+        forkFromConversationId: spec.forked_from_conversation,
+        worktree: spec.worktree,
+        approveForMe: spec.approve_for_me,
         images: spec.images,
         addDirs: spec.add_dirs,
         allowNetwork: spec.allow_network,
         disableNotify: Boolean(spec.disable_notify),
       });
       const spawnCmd = buildSpawnCommand(spec.binary, inv.args);
-      const rememberSession = (convId) => rememberWorkerSession(jobId, driver.id, convId, root);
+      const rememberSession = sessionRecorder(jobId, spec, root);
 
       const runResult = await runStreaming({
         driver,
@@ -374,7 +425,9 @@ export async function cmdWorker(jobId) {
       if (runResult.payload?.conversation_id) rememberSession(runResult.payload.conversation_id);
       throwIfWorkerCanceled(signal, job, runResult.native);
       const afterPorcelain =
-        beforePorcelain === null ? null : await probeGit(gitPorcelain, runResult.native);
+        spec.worktree || beforePorcelain === null
+          ? beforePorcelain
+          : await probeGit(gitPorcelain, runResult.native);
       finalizeCompletedWorkerJob({
         jobId,
         spec,

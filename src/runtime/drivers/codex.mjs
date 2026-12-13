@@ -89,10 +89,44 @@ const ITEM_PROJECTORS = {
   },
 };
 
-function buildPermissionFlags({ permissions, readonly, allowNetwork, addDirs, isResume, isAsk }) {
-  if (isResume && addDirs.length) {
+function sessionCommand({ kind, conversationId, forkFromConversationId, readonly, permissions }) {
+  if (kind !== 'ask' && readonly && permissions === 'unrestricted') {
+    throw new Error('Codex cannot combine --readonly with --unrestricted.');
+  }
+  if (forkFromConversationId) {
+    if (kind === 'ask' || conversationId) {
+      throw new Error('A Codex fork cannot also ask or resume a conversation.');
+    }
+    return 'fork';
+  }
+  return kind !== 'ask' && conversationId ? 'resume' : null;
+}
+
+function validateGrants({
+  kind = 'send',
+  command,
+  isAsk,
+  addDirs,
+  allowNetwork,
+  readonly,
+  worktree,
+  approveForMe,
+  permissions,
+}) {
+  if (command && addDirs.length) {
     throw new Error(
-      'codex exec resume does not support --add-dir. Start a new cospan send instead.'
+      `codex exec ${command} does not support --add-dir. Start a new cospan send instead.`
+    );
+  }
+  if (approveForMe && (command || kind !== 'send')) {
+    throw new Error('--approve-for-me is supported only on an initial cospan send to Codex.');
+  }
+  if (approveForMe && (readonly || permissions === 'unrestricted')) {
+    throw new Error('--approve-for-me cannot be combined with --readonly or --unrestricted.');
+  }
+  if (worktree && (isAsk || readonly)) {
+    throw new Error(
+      '--worktree requires writable access and cannot be used with ask or --readonly.'
     );
   }
   const writableGrant = allowNetwork === true || addDirs.length > 0;
@@ -102,15 +136,27 @@ function buildPermissionFlags({ permissions, readonly, allowNetwork, addDirs, is
   if (readonly && writableGrant) {
     throw new Error('--readonly cannot be combined with --allow-network or --add-dir');
   }
+}
+
+function buildPermissionFlags({
+  command,
+  permissions = command === 'fork' ? 'restricted' : 'unrestricted',
+  readonly,
+  allowNetwork,
+  isAsk,
+  approveForMe,
+}) {
+  const network =
+    allowNetwork === true ? ['-c', 'sandbox_workspace_write.network_access=true'] : [];
+  // Guardian selects workspace-write itself. An approval_policy override would disable it.
+  if (approveForMe) return ['--approve-for-me', ...network];
   if (!isAsk && permissions !== 'restricted') {
     return ['--dangerously-bypass-approvals-and-sandbox'];
   }
-  // Resume only accepts config overrides for the sandbox, never -s.
+  // Both resume and fork accept only config overrides for the sandbox, never -s.
   const mode = readonly || isAsk ? 'read-only' : 'workspace-write';
-  const flags = isResume ? ['-c', `sandbox_mode="${mode}"`] : ['-s', mode];
-  flags.push('-c', 'approval_policy="never"');
-  if (allowNetwork === true) flags.push('-c', 'sandbox_workspace_write.network_access=true');
-  return flags;
+  const flags = command ? ['-c', `sandbox_mode="${mode}"`] : ['-s', mode];
+  return [...flags, '-c', 'approval_policy="never"', ...network];
 }
 
 export const codexDriver = {
@@ -119,6 +165,9 @@ export const codexDriver = {
   supportsImages: true,
   supportsAddDir: true,
   supportsAllowNetwork: true,
+  supportsFork: true,
+  supportsWorktree: true,
+  supportsApproveForMe: true,
   installHint:
     'Codex CLI was not found. Install `@openai/codex` or Codex.app ' +
     'and verify with `codex --version`.',
@@ -131,45 +180,40 @@ export const codexDriver = {
     return resolveCodexModelAndEffort({ kind, model, effort, config, codexHome });
   },
 
-  buildInvocation({
-    kind = 'send',
-    prompt,
-    model,
-    effort = 'high',
-    workspace,
-    readonly = false,
-    images = [],
-    addDirs = [],
-    allowNetwork = false,
-    permissions = 'unrestricted',
-    conversationId = null,
-    disableNotify = false,
-  }) {
-    const isAsk = kind === 'ask';
-    const isResume = !isAsk && Boolean(conversationId);
-    const permFlags = buildPermissionFlags({
-      permissions,
-      readonly,
-      allowNetwork,
-      addDirs,
-      isResume,
-      isAsk,
-    });
+  buildInvocation(options) {
+    const {
+      prompt,
+      model,
+      effort = 'high',
+      workspace,
+      images = [],
+      addDirs = [],
+      disableNotify,
+      worktree,
+      conversationId,
+      forkFromConversationId,
+    } = options;
+    const isAsk = options.kind === 'ask';
+    const command = sessionCommand(options);
+    const grants = { ...options, isAsk, command, addDirs };
+    validateGrants(grants);
+    const permFlags = buildPermissionFlags(grants);
     const args = [
       'exec',
-      ...(isResume ? ['resume'] : []),
+      ...(command ? [command] : []),
+      ...(worktree ? ['--worktree'] : []),
       ...addDirs.flatMap((dir) => ['--add-dir', dir]),
       // --image is variadic on exec. Always terminate the last pair with --json.
       ...images.flatMap((file) => ['--image', file]),
       '--json',
       ...(isAsk ? ['--ephemeral'] : []),
-      ...(isResume ? [] : ['-C', workspace]),
+      ...(command ? [] : ['-C', workspace]),
       '--skip-git-repo-check',
       ...permFlags,
       ...(model ? ['-m', model] : []),
       ...(effort ? ['-c', `model_reasoning_effort="${effort}"`] : []),
       ...(disableNotify ? ['-c', 'notify=[]'] : []),
-      ...(isResume ? [conversationId] : []),
+      ...(command ? [forkFromConversationId || conversationId] : []),
       '-',
     ];
     return { args, stdinText: prompt, cwd: workspace };

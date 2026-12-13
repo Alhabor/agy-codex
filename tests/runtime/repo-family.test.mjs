@@ -493,6 +493,41 @@ test('explicit <job-id> CLI commands resolve sibling worktrees; no-ID stays isol
   });
 });
 
+test('fork by ID uses the sibling checkout while --last stays local', () =>
+  withWorktreeFixture(({ home, mainRepo, wtDir }) => {
+    const parent = {
+      id: 'sibling',
+      target: 'codex',
+      status: 'done',
+      conversation_id: 'sibling-thread',
+      cwd: wtDir,
+      permissions: 'restricted',
+    };
+    const file = seedTrajectory(wtDir, [parent]);
+    const run = (args) => runCospanInHome(args, { cwd: mainRepo, home });
+    assert.equal(run(['fork', '--last', '--prompt', 'local']).code, 1);
+    const image = path.join(mainRepo, 'reference.png');
+    fs.writeFileSync(image, 'original');
+    const result = run([
+      'fork',
+      '--id',
+      parent.id,
+      '--worktree',
+      '--image',
+      'reference.png',
+      '--wait',
+      '--prompt',
+      'Compare',
+    ]);
+    assert.equal(result.code, 0, result.stderr);
+    assert.match(result.stdout, /forked_from=sibling-thread/);
+    const child = JSON.parse(fs.readFileSync(file, 'utf8')).jobs.at(-1);
+    assert.equal(child.forked_from, parent.id);
+    assert.equal(child.cwd, wtDir);
+    assert.deepEqual(child.images, [fs.realpathSync.native(image)]);
+    assert.match(run(['status']).stdout, /No cospan jobs/);
+  }));
+
 test('terminateVerifiedWorker skips SIGTERM until worker_started_at is published', async () => {
   const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], {
     stdio: 'ignore',

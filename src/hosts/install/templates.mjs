@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { CODEX_DELEGATION_TRACKS, renderCodexPolicy } from '../../agy-codex/rule-profiles.mjs';
+import { renderCodexDelegationTracks, renderCodexPolicy } from '../../agy-codex/rule-profiles.mjs';
 import {
   cliCommandPrefix,
   COSPAN_BIN_PATH,
@@ -286,7 +286,9 @@ export function renderAgyHostTargetSkill({
     `rely on hidden role personas—state what you want inspected, reviewed, or changed directly ` +
     `in \`--prompt\`, and choose workspace write intent explicitly (\`--readonly\` vs default ` +
     `writable).\n\n` +
-    (targetId === 'codex' ? `${CODEX_DELEGATION_TRACKS}\n\n${renderCodexPolicy(cmd)}\n\n` : '') +
+    (targetId === 'codex'
+      ? `${renderCodexDelegationTracks(cmd, waitFlag)}\n\n${renderCodexPolicy(cmd)}\n\n`
+      : '') +
     renderAgyLaunchAndWaitSections(targetId, cmd, doc, useInlineWait, defaultPermissions) +
     `## 3. Multi-Turn Continuation & Result Discipline\n\n` +
     `- **Follow up in the exact same ${targetId} session:**\n` +
@@ -321,6 +323,7 @@ export function renderAgyHostJobsSkill({ cospanBin, platform = process.platform 
     'Internal job collection and lifecycle protocol for cospan background jobs in Antigravity.';
   const waitLines = useInlineWait
     ? `- \`${cmd} send --to <target> --wait ...\` / \`continue ... --wait\` / ` +
+      `\`fork ... --wait\` / ` +
       `\`restart <id> --wait\` — required single-command path on Windows (\`WaitMsBeforeAsync: ` +
       `500\`); keeps the worker alive inside the Windows Job Object and wakes Antigravity ` +
       `directly on completion.\n` +
@@ -332,6 +335,7 @@ export function renderAgyHostJobsSkill({ cospanBin, platform = process.platform 
       `together; use separate \`wait\` calls when runtimes are uneven and you want to act on ` +
       `whichever finishes first).\n` +
       `- \`${cmd} send --to <target> --wait ...\` / \`continue ... --wait\` / ` +
+      `\`fork ... --wait\` / ` +
       `\`restart <id> --wait\` — single-command submit-and-wait (\`WaitMsBeforeAsync: 500\`), ` +
       `useful in process-reaping sandboxes where detached workers cannot outlive a command.\n`;
   return (
@@ -345,6 +349,8 @@ export function renderAgyHostJobsSkill({ cospanBin, platform = process.platform 
     `- \`${cmd} result <id>\` — print stored deliverable of a completed job.\n` +
     `- \`${cmd} continue (--id <id> | --last [--to <target>]) [--wait] --prompt "..."\` — ` +
     `resume the recorded target session in a linked job.\n` +
+    `- \`${cmd} fork --id <job-id> [--worktree] [--wait] --prompt "..."\` — start an independent ` +
+    `Codex thread from a finished job. Use its new job ID for follow-ups.\n` +
     `- \`${cmd} cancel <id>\` — terminate a running worker and its descendant process group ` +
     `safely.\n` +
     `- \`${cmd} status [id]\` — list recent jobs or inspect one job record.\n` +
@@ -392,11 +398,14 @@ function renderCodexMcpDetails(targetId, doc, cmd) {
       ? '   - Use `restricted: true`. Optional fields include `model`, `effort`, `raw` and ' +
         '`timeout` (for example, `"60m"`).\n' +
         '   - Pass originals as `images: ["a.png", "b.png"]` ' +
-        'on `cospan_send`, `cospan_continue` or `cospan_ask`. For creative work, set ' +
-        '`creative: true` on `cospan_send`.\n' +
+        'on `cospan_send`, `cospan_continue`, `cospan_fork` or `cospan_ask`. For creative work, ' +
+        'set `creative: true` on `cospan_send` or `cospan_fork`.\n' +
+        '   - For Guardian, use `approve_for_me: true` on a writable `cospan_send` only. ' +
+        'Use `worktree: true` to isolate writable Codex sends, continuations and forks in Git.\n' +
         '   - `readonly: true` enforces `restricted: true`. For approved writable jobs, use ' +
-        '`add_dirs` only on `cospan_send` and `allow_network: true` only on `cospan_send` ' +
-        'or `cospan_continue`. `cospan_ask` is always read-only and rejects both grants. ' +
+        '`add_dirs` only on `cospan_send` and `allow_network: true` only on `cospan_send`, ' +
+        '`cospan_continue` or `cospan_fork`. `cospan_ask` is always read-only and rejects ' +
+        'both grants. ' +
         'Omit `images` and `add_dirs` when unused. Each must contain at least one nonblank ' +
         'path when supplied.\n'
       : '   - `restricted` *(optional)*: `true` to opt into strict OS sandboxing ' +
@@ -437,6 +446,14 @@ function renderCodexMcpDetails(targetId, doc, cmd) {
     `   - Multi-turn continuation in the same ${targetId} session: \`cospan_continue\` ` +
     `(\`cwd\`, \`id\` or \`last: true\`, \`prompt\` with only the delta instruction) -> ` +
     `then \`cospan_wait\` on the new job ID.\n` +
+    (targetId === 'codex'
+      ? '   - For an independent branch, call `cospan_fork` with `cwd`, `job_id` and `prompt`. ' +
+        'Use `last: true` with optional `target: "codex"` only outside parallel runs. ' +
+        'Collect each child with `cospan_wait`. After user agreement, pass `writable: true` ' +
+        'and `restricted: true` on `cospan_continue` or `cospan_fork` to implement from a ' +
+        'read-only review. For a creative implementation or render, also set `creative: true` ' +
+        'on `cospan_fork`.\n'
+      : '') +
     `   - Mid-flight bounded snapshot (<= 8 KiB JSON with \`phase\` and \`touched_files\`): ` +
     `\`cospan_observe\` (\`cwd\`, \`id\`).\n` +
     `   - Fast zero-tool foreground Q&A: \`cospan_ask\` (\`cwd\`, \`to: "${targetId}"\`, ` +
@@ -467,7 +484,9 @@ export function renderCodexHostTargetSkill({ targetId, cospanBin }) {
       ? 'Use `restricted: true` to ensure OS sandboxing even on older installations.\n\n'
       : 'Runs `unrestricted` by default unless `restricted: true` or `config.json` opts into ' +
         'OS sandboxing.\n\n') +
-    (targetId === 'codex' ? `${CODEX_DELEGATION_TRACKS}\n\n${renderCodexPolicy(cmd)}\n\n` : '') +
+    (targetId === 'codex'
+      ? `${renderCodexDelegationTracks(cmd)}\n\n${renderCodexPolicy(cmd)}\n\n`
+      : '') +
     renderCodexMcpDetails(targetId, doc, cmd) +
     `4. **Result Handling & Evidence Boundaries:**\n` +
     `   - Preserve ${targetId}'s \`file:line\` citations, observed facts vs inferences, ` +
@@ -499,8 +518,12 @@ export function renderCodexHostJobsSkill() {
     `uneven and you want to act on whichever finishes first).\n` +
     `- \`cospan_observe\` — bounded <= 8 KiB JSON progress snapshot without reading the full ` +
     `result body.\n` +
-    `- \`cospan_continue\` — continue a prior \`job_id\`'s native conversation thread ` +
-    `(or \`last: true\`).\n` +
+    `- \`cospan_continue\` — resume a thread by \`id\` or \`last: true\`. Inspect partial edits ` +
+    `before continuing. Use \`worktree: true\` only for a fresh checkout.\n` +
+    `- \`cospan_fork\` — branch a finished Codex \`job_id\` into a new thread. Use ` +
+    `\`worktree: true\` to isolate writable alternatives.\n` +
+    `- \`cospan_restart\` — replay a job by \`id\` with its saved prompt and grants. ` +
+    `Read-only Codex jobs stay restricted. Managed worktrees start fresh.\n` +
     `- \`cospan_result\` — read the stored output of a finished \`job_id\`.\n` +
     `- \`cospan_cancel\` — cancel a running \`job_id\`.\n` +
     `- \`cospan_status\` — list recorded jobs for \`cwd\`.\n` +

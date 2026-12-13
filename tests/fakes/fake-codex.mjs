@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 
 const argv = process.argv.slice(2);
 if (argv.includes('--version') || argv.includes('-V')) {
@@ -16,23 +17,26 @@ if (argv[0] !== 'exec') {
 }
 
 const isResume = argv[1] === 'resume';
-const rest = isResume ? argv.slice(2) : argv.slice(1);
+const isFork = argv[1] === 'fork';
+const followup = isResume || isFork;
+const rest = followup ? argv.slice(2) : argv.slice(1);
 if (rest.includes('--help') || rest.includes('-h')) {
-  const flags = isResume
-    ? '--image <FILE> --json --skip-git-repo-check ' +
+  const flags = followup
+    ? '--image <FILE> --worktree --json --skip-git-repo-check ' +
       '--dangerously-bypass-approvals-and-sandbox --config --model'
-    : '--image <FILE>... --add-dir <DIR> --json --ephemeral --skip-git-repo-check ' +
+    : '--image <FILE>... --add-dir <DIR> --worktree --approve-for-me ' +
+      '--json --ephemeral --skip-git-repo-check ' +
       '--dangerously-bypass-approvals-and-sandbox --sandbox --config --model';
   process.stdout.write(`${flags}\n`);
   process.exit(0);
 }
 
-// Mirror upstream exec-only options so a broken resume never passes a fake-backed test.
-const unsupported =
-  isResume && rest.find((arg) => ['-C', '--cd', '-s', '--sandbox', '--add-dir'].includes(arg));
+// Follow-up commands accept fewer options than an initial exec.
+const execOnly = ['-C', '--cd', '-s', '--sandbox', '--add-dir', '--approve-for-me', '--ephemeral'];
+const unsupported = followup && rest.find((arg) => execOnly.includes(arg));
 if (unsupported) {
   process.stderr.write(
-    `error: unexpected argument ${unsupported} found in \`codex exec resume\`\n`
+    `error: unexpected argument ${unsupported} found in \`codex exec ${argv[1]}\`\n`
   );
   process.exit(2);
 }
@@ -41,6 +45,8 @@ let model = 'default';
 let workspace = process.cwd();
 let sandbox = 'default';
 let bypass = false;
+let worktree = false;
+let approveForMe = false;
 const configs = [];
 const images = [];
 const addDirs = [];
@@ -49,11 +55,20 @@ const positionals = [];
 for (let i = 0; i < rest.length; i++) {
   const a = rest[i];
   if (a === '--json' || a === '--skip-git-repo-check' || a === '--ephemeral') continue;
+  if (a === '--worktree') {
+    worktree = true;
+    continue;
+  }
+  if (a === '--approve-for-me') {
+    approveForMe = true;
+    sandbox = 'workspace-write';
+    continue;
+  }
   if (a === '--image' || a === '-i' || a === '--add-dir') {
     const values = a === '--add-dir' ? addDirs : images;
     values.push(rest[++i]);
     const next = rest[i + 1];
-    if (!isResume && values === images && next && (next === '-' || !next.startsWith('-'))) {
+    if (!followup && values === images && next && (next === '-' || !next.startsWith('-'))) {
       process.stderr.write('fake-codex: variadic --image must end before positional arguments\n');
       process.exit(2);
     }
@@ -84,8 +99,12 @@ for (let i = 0; i < rest.length; i++) {
 
 let threadId = 'codex-thread-999';
 let promptArg;
-if (isResume) {
-  threadId = positionals[0] || threadId;
+if (followup) {
+  if (!positionals[0] || positionals[0] === '-') {
+    process.stderr.write(`fake-codex: ${argv[1]} requires a session ID\n`);
+    process.exit(2);
+  }
+  threadId = isFork ? `codex-fork-${randomUUID()}` : positionals[0];
   promptArg = positionals[1] || '-';
 } else {
   promptArg = positionals[0] || '-';
@@ -141,7 +160,10 @@ if (process.env.FAKE_CODEX_SPAWN_WORKER_PID_FILE) {
   fs.writeFileSync(process.env.FAKE_CODEX_SPAWN_WORKER_PID_FILE, String(worker.pid));
 }
 
-process.stdout.write(JSON.stringify({ type: 'thread.started', thread_id: threadId }) + '\n');
+if (!isFork || process.env.FAKE_CODEX_FORK_THREAD !== 'missing') {
+  const emittedId = isFork ? (process.env.FAKE_CODEX_FORK_THREAD ?? threadId) : threadId;
+  process.stdout.write(JSON.stringify({ type: 'thread.started', thread_id: emittedId }) + '\n');
+}
 process.stdout.write(JSON.stringify({ type: 'turn.started' }) + '\n');
 
 if (process.env.FAKE_CODEX_HANG === '1') {
@@ -196,6 +218,9 @@ if (process.env.FAKE_CODEX_FAIL === '1') {
 const text =
   `Status: DONE\ncodex_model=${model} bypass=${bypass} sandbox=${sandbox} ` +
   `resumed=${isResume} thread=${threadId} configs=${configs.join(';')}\n` +
+  (isFork ? `forked_from=${positionals[0]}\n` : '') +
+  (worktree ? 'worktree=true\n' : '') +
+  (approveForMe ? 'approve_for_me=true\n' : '') +
   (images.length ? `images=${JSON.stringify(images)}\n` : '') +
   (addDirs.length ? `add_dirs=${JSON.stringify(addDirs)}\n` : '') +
   `prompt_echo=${prompt}`;

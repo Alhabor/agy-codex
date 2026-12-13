@@ -5,6 +5,7 @@ import { DEFAULT_FLOW_TIMEOUT, die, durationToMs } from '../runtime/jobs/contrac
 import {
   pickExplicitPermission,
   readTaskPrompt,
+  resolveTurnAccess,
   validatePermissionsFlags,
   validateSendTimeout,
 } from './args.mjs';
@@ -456,8 +457,10 @@ function resolveSpawnAccess(opts, roster, worker, workspaceRoot) {
     die('cannot use `--unrestricted` with restricted flow permissions');
   }
   return {
-    readonly: Boolean(worker.readonly || opts.readonly),
-    permissions: restricted || opts.restricted ? 'restricted' : 'unrestricted',
+    ...resolveTurnAccess(worker.target, opts, {
+      readonly: worker.readonly,
+      permissions: restricted ? 'restricted' : 'unrestricted',
+    }),
     explicitConfigPath,
   };
 }

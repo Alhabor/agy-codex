@@ -7,6 +7,7 @@ import {
   MAX_INLINE_BYTES,
   parseValidSendTimeout,
 } from '../runtime/jobs/contract.mjs';
+import { isInsideGitWorktree } from '../runtime/jobs/envelope.mjs';
 import { PACKAGE_VERSION } from '../runtime/targets/package-bin.mjs';
 import {
   getTargetEffortValues,
@@ -34,6 +35,9 @@ const VALUE_FLAGS = new Set([
 
 const BOOL_FLAGS = new Set([
   '--readonly',
+  '--writable',
+  '--worktree',
+  '--approve-for-me',
   '--foreground',
   '--restricted',
   '--unrestricted',
@@ -76,6 +80,7 @@ const BOOL_FLAG_ALIASES = {
   '--unrestricted': 'unrestricted',
   '--goal-only': 'creative',
   '--allow-network': 'allowNetwork',
+  '--approve-for-me': 'approveForMe',
 };
 
 const VALUE_FLAG_ALIASES = {
@@ -101,9 +106,31 @@ function assignValueFlag(opts, flag, val) {
   opts[key] = val;
 }
 
+function validateSessionFlags(subcmd, opts) {
+  if (opts.approveForMe && subcmd !== 'send') {
+    die('`--approve-for-me` is supported only on an initial `cospan send --to codex`.');
+  }
+  if (opts.worktree && !['send', 'continue', 'fork'].includes(subcmd)) {
+    die('`--worktree` requires a writable Codex send, continue or fork. It cannot be used on ask.');
+  }
+  if (opts.writable && !['continue', 'fork'].includes(subcmd)) {
+    die('`--writable` is only for a Codex continue or fork after a read-only review.');
+  }
+  if (opts.addDirs && ['continue', 'fork'].includes(subcmd)) {
+    const command = subcmd === 'fork' ? 'fork' : 'resume';
+    die(
+      `\`--add-dir\` is unavailable on ${subcmd}. \`codex exec ${command}\` cannot add writable ` +
+        'directories mid-session. Start a new `cospan send --to codex --add-dir <dir>`.'
+    );
+  }
+}
+
 function validateTurnFlags(subcmd, opts) {
+  validateSessionFlags(subcmd, opts);
   if (opts.creative && opts.raw) die('cannot combine `--creative` and `--raw`');
-  if (opts.creative && subcmd !== 'send') die('`--creative` is only supported on `cospan send`');
+  if (opts.creative && !['send', 'fork'].includes(subcmd)) {
+    die('`--creative` is only supported on `cospan send` or `cospan fork`');
+  }
   if (subcmd === 'ask' && (opts.addDirs || opts.allowNetwork)) {
     const grant = opts.addDirs ? '--add-dir <dir>' : '--allow-network';
     die(
@@ -113,17 +140,11 @@ function validateTurnFlags(subcmd, opts) {
   if (subcmd === 'ask' && opts.unrestricted) {
     die('`cospan ask` is read-only and cannot use `--unrestricted`. Use `cospan send` for writes.');
   }
-  if (opts.addDirs && subcmd === 'continue') {
-    die(
-      '`--add-dir` is unavailable on `continue`: `codex exec resume` cannot add writable ' +
-        'directories mid-session. Start a new `cospan send --to codex --add-dir <dir>`.'
-    );
-  }
   if (
     (opts.images || opts.addDirs || opts.allowNetwork) &&
-    !['send', 'continue', 'ask'].includes(subcmd)
+    !['send', 'continue', 'fork', 'ask'].includes(subcmd)
   ) {
-    die('Use `--image` on send, ask or continue. Writable grants require send or continue.');
+    die('Use `--image` on send, ask, continue or fork. Writable grants require a writable turn.');
   }
 }
 
@@ -177,6 +198,20 @@ export function validatePermissionsFlags(opts) {
   if (opts.restricted && opts.unrestricted) {
     die('cannot combine `--restricted` and `--unrestricted`');
   }
+  if (opts.writable && (opts.readonly || opts.unrestricted)) {
+    die('cannot combine `--writable` with `--readonly` or `--unrestricted`');
+  }
+}
+
+export function resolveTurnAccess(target, opts, prior = {}) {
+  const readonly = Boolean(opts.readonly || (prior.readonly && !opts.writable));
+  if (target === 'codex' && readonly) {
+    if (opts.unrestricted) {
+      die('cannot combine explicit or inherited Codex `--readonly` access with `--unrestricted`');
+    }
+    return { readonly, permissions: 'restricted' };
+  }
+  return { readonly, permissions: pickExplicitPermission(opts, prior.permissions) };
 }
 
 function resolveInputPath(cwd, raw, flag) {
@@ -196,16 +231,37 @@ function resolveInputPath(cwd, raw, flag) {
   die(invalid);
 }
 
-export function resolveNativeOptions(driver, opts, cwd = process.cwd()) {
-  const { images = [], addDirs = [], allowNetwork = false, readonly } = opts;
+function validateNativeGrants(driver, opts, workspace) {
+  const { worktree, approveForMe, readonly, unrestricted } = opts;
   const requireSupport = (flag, capability) => {
     if (capability !== true) {
       die(`Target "${driver.id}" does not support ${flag}. Use --to codex or omit ${flag}.`);
     }
   };
-  if (images.length) requireSupport('--image', driver.supportsImages);
-  if (addDirs.length) requireSupport('--add-dir', driver.supportsAddDir);
-  if (allowNetwork) requireSupport('--allow-network', driver.supportsAllowNetwork);
+  if (opts.images?.length) requireSupport('--image', driver.supportsImages);
+  if (opts.addDirs?.length) requireSupport('--add-dir', driver.supportsAddDir);
+  if (opts.allowNetwork) requireSupport('--allow-network', driver.supportsAllowNetwork);
+  if (approveForMe) requireSupport('--approve-for-me', driver.supportsApproveForMe);
+  if (worktree) requireSupport('--worktree', driver.supportsWorktree);
+  if (opts.writable && driver.id !== 'codex') die('`--writable` requires a Codex session.');
+  if (approveForMe && (readonly || unrestricted)) {
+    die('cannot combine `--approve-for-me` with `--readonly` or `--unrestricted`');
+  }
+  if (!worktree) return;
+  if (readonly) {
+    die(
+      'cannot combine `--worktree` with `--readonly`. ' +
+        'For approved edits after a read-only review, use `--writable --restricted`.'
+    );
+  }
+  if (!isInsideGitWorktree(workspace)) {
+    die(`--worktree requires a Git repository. "${workspace}" is not inside a Git working tree.`);
+  }
+}
+
+export function resolveNativeOptions(driver, opts, cwd = process.cwd(), workspace = cwd) {
+  const { images = [], addDirs = [], allowNetwork = false, readonly } = opts;
+  validateNativeGrants(driver, opts, workspace);
   if (readonly && addDirs.length) {
     die('cannot combine `--add-dir` with `--readonly`: extra directories are writable');
   }
@@ -216,6 +272,8 @@ export function resolveNativeOptions(driver, opts, cwd = process.cwd()) {
     images: images.map((raw) => resolveInputPath(cwd, raw, '--image')),
     addDirs: addDirs.map((raw) => resolveInputPath(cwd, raw, '--add-dir')),
     allowNetwork: allowNetwork === true,
+    worktree: opts.worktree === true,
+    approveForMe: opts.approveForMe === true,
   };
 }
 
@@ -278,10 +336,12 @@ export function validateSendTimeout(
 }
 
 export function pickExplicitPermission(opts, fallback = null) {
-  if (opts.restricted) return 'restricted';
+  if (opts.restricted || opts.writable || opts.approveForMe) return 'restricted';
   if (opts.unrestricted) return 'unrestricted';
   // A scoped grant must not turn into a sandbox bypass on a legacy unrestricted install.
-  if (opts.allowNetwork || opts.addDirs?.length || opts.creative) return 'restricted';
+  if (opts.allowNetwork || opts.addDirs?.length || opts.creative || opts.worktree) {
+    return 'restricted';
+  }
   return fallback;
 }
 
@@ -309,22 +369,26 @@ export function printHelp() {
     'Usage:',
     '  cospan send --to <agy|codex|claude|dsh|grok> [--readonly] [--restricted|--unrestricted]',
     '    [--wait] [--raw|--creative] [--model <id>] [--effort <lvl>] [--timeout <dur>]',
-    '    [--image <file>] [--add-dir <dir>] [--allow-network]',
+    '    [--image <file>] [--add-dir <dir>] [--allow-network] [--worktree] [--approve-for-me]',
     '    [--config <path>] (--prompt <t> | --prompt-file <p> | --stdin)',
     '  cospan ask  --to <agy|codex|claude|dsh|grok> [--readonly] [--restricted] [--image <file>]',
     '    [--model <id>] [--effort <lvl>] [--timeout <dur>] [--config <path>]',
     '    (--prompt <t> | --prompt-file <p> | --stdin)',
-    '  cospan continue (--id <job-id> | --last [--to <target>]) [--wait] [--readonly]',
-    '    [--image <file>] [--allow-network]',
+    '  cospan continue (--id <job-id> | --last [--to <target>]) [--wait] [--readonly|--writable]',
+    '    [--image <file>] [--allow-network] [--worktree]',
     '    [--restricted|--unrestricted] [--timeout <dur>] [--model <id>] [--effort <lvl>]',
-    '    (--prompt <t> | --prompt-file <p> | --stdin)',
+    '    [--config <path>] (--prompt <t> | --prompt-file <p> | --stdin)',
+    '  cospan fork (--id <job-id> | --last [--to <target>]) [--wait] [--readonly|--writable]',
+    '    [--restricted|--unrestricted] [--worktree] [--allow-network] [--image <file>...]',
+    '    [--creative|--goal-only|--raw] [--model <id>] [--effort <lvl>] [--timeout <dur>]',
+    '    [--config <path>] (--prompt <t> | --prompt-file <p> | --stdin)',
     '  cospan wait [<job-id>...] [--timeout <dur>]',
     '  cospan observe [<job-id>]',
     '  cospan result [<job-id>]',
     '  cospan cancel <job-id>',
     '  cospan restart <job-id> [--wait|--json] [--timeout <dur>] [--readonly]',
     '    [--restricted|--unrestricted]',
-    '    (continue and restart inherit access and permissions unless overridden)',
+    '    (continue, fork and restart inherit access unless overridden)',
     '  cospan status | cospan status <job-id> [--json]',
     '  cospan flow <name|path> [--wait] [--foreground] [--restricted|--unrestricted]',
     '    [--timeout <dur>] [--config <path>] [--json] (--prompt <t> | --prompt-file <p> | --stdin)',
@@ -343,7 +407,12 @@ export function printHelp() {
     '',
     'Codex: repeat --image (-i) for original references, --add-dir for extra writable roots.',
     '  ask is always restricted and read-only. Use send for --add-dir or --allow-network.',
-    '  continue takes fresh images and network opt-in only. restart replays the stored grants.',
+    '  fork branches a finished Codex session into a new thread. Parallel forks are independent.',
+    '  --writable opens restricted writes after a read-only Codex review on continue or fork.',
+    '  --worktree isolates writable edits in a Codex-managed Git worktree.',
+    '  --approve-for-me enables Guardian review on initial writable, restricted Codex send only.',
+    '  Repeat images and network flags as needed. restart replays saved grants.',
+    '  On continue, --worktree creates a fresh checkout. Inspect partial edits first.',
     '  --creative (--goal-only) delegates design and verification to the worker.',
     '  Background timeout: 60m (max 120m). Explicit --effort persistent: 4h (max 12h).',
     '',

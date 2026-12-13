@@ -144,21 +144,22 @@ Frontier models perform best inside their native harnesses (`Model × Harness`),
 
 ```text
   You ──(natural conversation)──▶ Antigravity (Gemini)
-                                     │  Owns: requirements, architecture, UI/UX,
-                                     │        specs, diff review, test gates
+                                     │  Clarifies requirements, UI/UX and acceptance checks
+                                     │  Compares options with you before implementation
                                      │
                                      │  Guided by 5 high-ROI signals in rules/AGENTS.md
-                                     │  (async cospan send / wait / continue)
+                                     │  (async cospan send / wait / continue / fork)
                                      ▼
                             OpenAI Codex CLI (local)
+                                     │  Astra reviews complex designs read-only first
                                      │  Sandboxed: read-only (audit) / workspace-write (build)
                                      │  Silent: -c notify=[] (never edits ~/.codex/config.toml)
                                      │  Isolated local logs: ~/.cospan/trajectories/ (0700)
                                      ▼
-                           Antigravity inspects diff & tests
+            Antigravity checks diffs, tests and actual renders
                                      │
                                      ▼
-                      Concise summary back to you (Single-Translator UX)
+         You see key visuals, trade-offs and verification results
 ```
 
 <a id="4-signal-auto-trigger-policy--anti-triggers"></a>
@@ -205,14 +206,19 @@ _(On Windows PowerShell or shells without `~/.local/bin` on `PATH`, run `node "$
 | `agy-codex upgrade`                                                  | Ask “Update agy-codex” to fast-forward a clean checkout (`git pull --ff-only`) and reinstall with your saved profile and settings.                                                                                                                                                                                                                                                                                                |
 | `agy-codex uninstall [--purge-config]`                               | Safely remove the `agy-codex`-managed plugin and repo-owned shims while preserving upstream plugins/configs and `~/.cospan/trajectories/`                                                                                                                                                                                                                                                                                         |
 
-Runtime commands (`send`, `ask`, `wait`, `continue`, `observe`, `result`, `cancel`, `restart`, `status`, `config`, `flow`) work via both `cospan` and `agy-codex`. Pass `--with-flow` during install if you also want `cospan-flow` programmable workflows.
+Runtime commands (`send`, `ask`, `wait`, `continue`, `fork`, `observe`, `result`, `cancel`, `restart`, `status`, `config`, `flow`) work via both `cospan` and `agy-codex`. Pass `--with-flow` during install if you also want `cospan-flow` programmable workflows.
 
 **Codex jobs and interactive handoff**
 
-- **Reference images.** For `send`, `continue` and `ask`, attach each original with a separate `--image <path>`. For example, use `--image front.png --image side.png`. Each continuation gets only its new attachments. `restart` reuses the original paths and grants.
-- **Creative work.** In engineering tasks AGY sets the architecture, file scope, checks and visual polish. For 3D reconstruction, simulations or prototypes, use `send --restricted --creative` (alias `--goal-only`, incompatible with `--raw`). Give Astra only the originals, goal and acceptance criteria. It can render in the workspace, inspect the results and iterate.
-- **Sandbox.** Keep `--restricted`. Codex `ask` is always read-only. It accepts `--image` but rejects `--add-dir` and `--allow-network`. For approved writes outside the workspace, repeat `--add-dir <dir>` on a writable `send`. Start a new `send` to add directories later. Use `--allow-network` only when needed on a writable `send` or `continue`. Neither grant works with `--readonly`.
-- **Time limits.** Routine jobs default to 60m and stop at 120m. Only if the user explicitly requests long exploration and the model supports it, pass `--effort persistent --timeout 4h` on each `send` or `continue` (default 4h, maximum 12h).
+- **Design first.** For complex architecture, concurrency, algorithms, 3D or physics simulations and deep refactors, keep the design open. First ask Astra (`send --readonly --restricted --to codex --model astra`) to inspect the code and compare designs. Use Sol on `eco`. Once the user agrees, implement in that same session with `continue --id <job-id> --writable --restricted`. Without `--writable`, a read-only review stays read-only.
+- **Parallel designs (Best-of-N).** For each alternative, run `cospan fork --id <job-id> --writable --restricted --worktree --prompt "<design>"` from the same finished Codex review. Each child gets a new thread with the parent’s context. Cache hits can vary. Follow up by child job ID. Reserve `--last --to codex` for sequential runs.
+- **Isolated edits.** In a Git repository, add `--worktree` to writable `send`, `continue` or `fork` turns. Inspect the diff and run checks in the Codex-managed Git worktree where edits live. `restart` replays the original options and forks from the same parent when restarting a fork.
+- **Reference images.** For `send`, `continue`, `fork` and `ask`, attach each original with a separate `--image <path>`. For example, use `--image front.png --image side.png`. Each continuation gets only its new attachments. `restart` reuses the original paths and grants.
+- **Creative work.** Start with `send --restricted --creative` (alias `--goal-only`, incompatible with `--raw`). Once the user approves a design from a read-only review, branch to implement or render it with `cospan fork --id <job-id> --writable --restricted --creative --prompt "<user prompt>"`. Pass the user’s prompt verbatim with the original images, their acceptance criteria and objective environment facts. Leave architecture and file structure open. Let Astra render, compare and iterate. AGY must inspect the actual renders, screenshots, charts, UI previews and design comparisons with a viewer such as `read_file`, then show the user key visuals and Astra’s trade-offs directly.
+- **Sandbox.** Keep `--restricted`. Codex `ask` is always read-only. It accepts `--image` but rejects `--add-dir` and `--allow-network`. For approved writes outside the workspace, repeat `--add-dir <dir>` on a writable `send`. Start a new `send` to add directories later. Use `--allow-network` only when needed on a writable `send`, `continue` or `fork`. Neither grant works with `--readonly`.
+- **Guardian.** When `approval_policy="never"` would block Blender, GPU tools or Playwright, an initial writable Codex `send --approve-for-me` routes requests to automatic review in `workspace-write`. Guardian can deny requests. It forces restricted mode even under an unrestricted default and conflicts with `--readonly` and `--unrestricted`. Only `restart` replays this option.
+- **Time limits.** Routine jobs default to 60m and stop at 120m. Only if the user explicitly requests long exploration and the model supports it, pass `--effort persistent --timeout 4h` on each `send`, `continue` or `fork` (default 4h, maximum 12h).
+- **When to hand off.** Stay in Antigravity + Cospan for cross-ecosystem or personal tools, parallel work, adversarial cross-review and quota or stats tracking. For a single visual, 3D or game project that needs real-time mid-turn steering, native `computer_use` or GPU GUI interaction, or for multi-hour `persistent` runs, AGY should proactively recommend the native Codex App or `codex` TUI. AGY can prepare the context and assets in a session first, then hand it over.
 - **Take over.** Once Codex supplies a session ID, click “Copy codex resume” in the sidebar even while the job runs. To avoid concurrent writes, wait for the job to finish or pause, or run `cospan cancel <job-id>` and wait for it to stop before running `codex resume <id>` in a terminal. Find the same `resume_command` in `cospan status <job-id> --json` or `observe`.
 
 `agy-codex stats --days 7 --include-codex-sessions` also scans `$CODEX_HOME/sessions` (default `~/.codex/sessions`, override with `--codex-sessions-dir <path>`). A direct `codex exec` run without a matching Cospan thread ID is a possible bypass. Deleted job records can also explain a missing match. Subagents count separately under other sessions. Combined totals reconcile continuations with cumulative rollout usage, including counter resets. Without a rollout, nondecreasing continuation counters are treated as cumulative. Rollouts are filtered by start time. Use `--json` for the `codex_sessions` breakdown, including skipped compressed files and usage without thread IDs.

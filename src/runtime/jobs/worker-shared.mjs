@@ -119,13 +119,19 @@ export function recordWorkerFailure(jobId, error, root) {
         const heading = completed.status === 'attention' ? 'Job needs attention' : 'Job failed';
         const detail = completed.reason === 'canceled' ? 'Execution canceled.' : error.message;
         const takeover = interactiveResumeLine(completed);
-        return `${heading}:\n${detail}\n${takeover}\n${JSON.stringify(report, null, 2)}\n`;
+        const response =
+          completed.status === 'error' && error.deliverable
+            ? `\nAssistant response:\n${error.deliverable}\n`
+            : '';
+        const diagnostics = JSON.stringify(report, null, 2);
+        return `${heading}:\n${detail}\n${takeover}\n${diagnostics}\n${response}`;
       },
       (current) => ({
         ...(!keepExplicitError && cancelRequested(current)
           ? { status: 'canceled', reason: 'canceled' }
           : { status, reason }),
         ...(error.native ? { native: error.native } : {}),
+        ...(error.usage ? { usage: error.usage } : {}),
       }),
       root
     );

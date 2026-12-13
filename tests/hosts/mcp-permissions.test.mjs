@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -8,7 +9,8 @@ import { callTool, TOOLS } from '../../src/mcp/tools.mjs';
 import { COSPAN_BIN, FAKE_FILES } from '../helpers/paths.mjs';
 import { rmTree } from '../helpers/windows.mjs';
 
-const tools = ['cospan_send', 'cospan_continue', 'cospan_ask', 'cospan_flow'];
+const turns = ['cospan_send', 'cospan_continue', 'cospan_fork', 'cospan_ask'];
+const tools = [...turns, 'cospan_flow'];
 
 function fixture(t, permissions) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'cospan-mcp-permissions-'));
@@ -59,7 +61,7 @@ async function runTool({ cwd, cli, capture, env }, name, args, flags) {
   const argv = JSON.parse(fs.readFileSync(capture, 'utf8'));
   let output = text;
   let id;
-  if (name !== 'cospan_ask') {
+  if (name !== 'cospan_ask' && !args.wait) {
     id = JSON.parse(text).job_id;
     const wait = await callTool(COSPAN_BIN, 'cospan_wait', { cwd, id, timeout: '30s' }, { env });
     output = wait.content[0].text;
@@ -87,7 +89,12 @@ function assertCodexPermissions(name, output, expected, mode = 'read-only') {
   }
   assert.match(output, /bypass=false/);
   assert.match(output, /approval_policy="never"/);
-  assert.ok(output.includes(resumed ? `sandbox_mode="${mode}"` : `sandbox=${mode}`), output);
+  assert.ok(
+    output.includes(
+      resumed || name === 'cospan_fork' ? `sandbox_mode="${mode}"` : `sandbox=${mode}`
+    ),
+    output
+  );
 }
 
 const scenarios = [
@@ -117,7 +124,8 @@ for (const [config, args, flags, expected] of scenarios) {
       assertCodexPermissions('cospan_ask', ask.output, 'restricted');
     }
     const flow = await runTool(ctx, 'cospan_flow', { flow: 'check', ...args }, flags);
-    assertCodexPermissions('cospan_flow', flow.output, expected);
+    // The flow explicitly declares a read-only Codex agent, even under an unrestricted flow.
+    assertCodexPermissions('cospan_flow', flow.output, 'restricted');
   });
 }
 
@@ -125,8 +133,13 @@ test('MCP readonly overrides unrestricted config and an unrestricted prior job',
   const ctx = fixture(t, 'unrestricted');
   const prior = await runTool(ctx, 'cospan_send', { to: 'codex' }, []);
   assertCodexPermissions('cospan_send', prior.output, 'unrestricted');
-  for (const name of ['cospan_send', 'cospan_continue', 'cospan_ask']) {
-    const target = name === 'cospan_continue' ? { id: prior.id } : { to: 'codex' };
+  for (const name of turns) {
+    const target =
+      name === 'cospan_fork'
+        ? { job_id: prior.id }
+        : name === 'cospan_continue'
+          ? { id: prior.id }
+          : { to: 'codex' };
     const result = await runTool(ctx, name, { ...target, readonly: true }, ['--restricted']);
     assert.ok(result.argv.includes('--readonly'), name);
     assertCodexPermissions(name, result.output, 'restricted');
@@ -136,7 +149,7 @@ test('MCP readonly overrides unrestricted config and an unrestricted prior job',
 test('MCP rejects unrestricted conflicts and writable ask grants before launch', async (t) => {
   const ctx = fixture(t, 'unrestricted');
   const base = { cwd: ctx.cwd, prompt: 'check', to: 'codex' };
-  for (const name of ['cospan_send', 'cospan_continue', 'cospan_ask']) {
+  for (const name of turns) {
     for (const conflict of [{ permissions: 'unrestricted' }, { unrestricted: true }]) {
       const args = { ...base, last: true, readonly: true, ...conflict };
       const result = await callTool(ctx.cli, name, args, ctx);
@@ -164,7 +177,7 @@ test('MCP tools expose both booleans and reject conflicts before CLI launch', as
     assert.equal(props.unrestricted.type, 'boolean');
     const args = { cwd, prompt: 'check', restricted: true, unrestricted: true };
     if (name === 'cospan_flow') args.flow = 'check';
-    else if (name === 'cospan_continue') args.last = true;
+    else if (name === 'cospan_continue' || name === 'cospan_fork') args.last = true;
     else args.to = 'codex';
     const result = await callTool(cli, name, args, { env });
     assert.equal(fs.existsSync(capture), false, name);
@@ -218,7 +231,7 @@ test('MCP forwards originals, grants, creative mode and persistent effort', asyn
 
 test('MCP rejects malformed path arrays before invoking the CLI', async (t) => {
   const ctx = fixture(t, 'restricted');
-  for (const name of ['cospan_send', 'cospan_continue', 'cospan_ask']) {
+  for (const name of turns) {
     const props = TOOLS.find((tool) => tool.name === name).inputSchema.properties;
     assert.equal(props.images.type, 'array');
     assert.equal(props.images.minItems, 1);
@@ -234,7 +247,7 @@ test('MCP rejects malformed path arrays before invoking the CLI', async (t) => {
     if (name !== 'cospan_send') assert.equal(props.add_dirs, undefined);
     for (const key of ['images', 'add_dirs']) {
       for (const paths of [[], 'img', ['ok', '   '], [42], [null]]) {
-        const args = { cwd: ctx.cwd, to: 'codex', prompt: 'check', [key]: paths };
+        const args = { cwd: ctx.cwd, to: 'codex', last: true, prompt: 'check', [key]: paths };
         const res = await callTool(ctx.cli, name, args, ctx);
         assert.equal(res.isError, true);
         assert.ok(res.content[0].text.includes(key));
@@ -243,4 +256,193 @@ test('MCP rejects malformed path arrays before invoking the CLI', async (t) => {
     }
   }
   assert.equal(fs.existsSync(ctx.capture), false);
+});
+
+test('MCP advertises Guardian on send and worktrees on writable Codex turns only', () => {
+  for (const {
+    name,
+    inputSchema: { properties },
+  } of TOOLS) {
+    const canEdit = ['cospan_send', 'cospan_continue', 'cospan_fork'].includes(name);
+    assert.equal(properties.worktree?.type, canEdit ? 'boolean' : undefined, name);
+    assert.equal(
+      properties.approve_for_me?.type,
+      name === 'cospan_send' ? 'boolean' : undefined,
+      name
+    );
+    assert.equal(
+      properties.writable?.type,
+      canEdit && name !== 'cospan_send' ? 'boolean' : undefined,
+      name
+    );
+  }
+  const { properties, required } = TOOLS.find((tool) => tool.name === 'cospan_fork').inputSchema;
+  assert.deepEqual(required, ['cwd', 'prompt']);
+  for (const key of ['job_id', 'target', 'prompt', 'model', 'effort', 'timeout', 'config']) {
+    assert.equal(properties[key].type, 'string', key);
+  }
+  for (const key of ['last', 'wait', 'readonly', 'creative', 'allow_network']) {
+    assert.equal(properties[key].type, 'boolean', key);
+  }
+  assert.deepEqual(properties.permissions.enum, ['restricted', 'unrestricted']);
+  assert.deepEqual(properties.target.enum, ['codex']);
+});
+
+test('MCP rejects conflicting grants and ambiguous forks before launch', async (t) => {
+  const ctx = fixture(t, 'unrestricted');
+  const invalid = [
+    ['send', { approve_for_me: true, permissions: 'unrestricted' }, /approve_for_me.*unrestricted/],
+    ['send', { approve_for_me: true, unrestricted: true }, /approve_for_me.*unrestricted/],
+    ['send', { approve_for_me: true, readonly: true }, /readonly.*approve_for_me/],
+    ['send', { approve_for_me: 'true' }, /approve_for_me.*boolean/],
+    ['send', { writable: true }, /writable/],
+    ['ask', { worktree: true }, /worktree/],
+    ['ask', { approve_for_me: true }, /approve_for_me/],
+    ['flow', { worktree: true }, /worktree/],
+    ['continue', { approve_for_me: true }, /approve_for_me/],
+    ['continue', { writable: true, unrestricted: true }, /writable.*unrestricted/],
+    ['continue', { worktree: true, readonly: true }, /readonly.*worktree/],
+    ['fork', { last: true, add_dirs: ['.'] }, /cospan_fork.*add_dirs/],
+    ['fork', { last: true, approve_for_me: true }, /approve_for_me/],
+    ['fork', { last: true, worktree: true, readonly: true }, /readonly.*worktree/],
+    ['fork', { last: true, writable: true, readonly: true }, /readonly.*writable/],
+    ['fork', { last: true, writable: true, permissions: 'unrestricted' }, /writable.*unrestricted/],
+    ['fork', { last: true, allow_network: true, readonly: true }, /readonly.*allow_network/],
+    ['fork', { last: true, creative: true, raw: true }, /creative.*raw/],
+    ['fork', { last: true, worktree: 'false' }, /worktree.*boolean/],
+    ['fork', { last: true, permissions: 'other' }, /permissions.*restricted/],
+    [
+      'fork',
+      { last: true, permissions: 'restricted', unrestricted: true },
+      /restricted.*unrestricted/,
+    ],
+    ['fork', { last: true, target: 'agy' }, /target.*codex/],
+    ['fork', { last: true, job_id: 'parent' }, /job_id.*last/],
+    ['fork', { last: true, wait: 'no' }, /wait.*boolean/],
+    ['fork', { job_id: 'parent', target: 'codex' }, /target.*last/],
+    ['fork', {}, /job_id.*last/],
+  ];
+  for (const [name, args, pattern] of invalid) {
+    const result = await callTool(
+      ctx.cli,
+      'cospan_' + name,
+      { cwd: ctx.cwd, prompt: 'check', ...args },
+      ctx
+    );
+    assert.equal(result.isError, true, JSON.stringify(args));
+    assert.match(result.content[0].text, pattern);
+    assert.equal(fs.existsSync(ctx.capture), false);
+  }
+});
+
+test('MCP Guardian send, fork by ID or last and resume the new thread', async (t) => {
+  const ctx = fixture(t, 'unrestricted');
+  const init = spawnSync('git', ['init', '-q'], { cwd: ctx.cwd, windowsHide: true });
+  assert.equal(init.status, 0, String(init.stderr));
+  const image = 'original one.png';
+  fs.writeFileSync(path.join(ctx.cwd, image), 'original');
+  const initial = await runTool(
+    ctx,
+    'cospan_send',
+    {
+      to: 'codex',
+      approve_for_me: true,
+      worktree: true,
+      add_dirs: ['.'],
+    },
+    ['--restricted']
+  );
+  assert.match(initial.output, /approve_for_me=true/);
+  assert.match(initial.output, /worktree=true/);
+  assert.match(initial.output, /bypass=false/);
+  assert.doesNotMatch(initial.output, /approval_policy=/);
+  const config = path.join(ctx.cwd, '.cospan', 'config.json');
+  const fork = await runTool(
+    ctx,
+    'cospan_fork',
+    {
+      job_id: initial.id,
+      permissions: 'restricted',
+      images: [image],
+      worktree: true,
+      creative: true,
+      model: 'astra',
+      effort: 'persistent',
+      timeout: '12h',
+      allow_network: true,
+      config,
+    },
+    ['--restricted']
+  );
+  assert.equal(fork.argv[0], 'fork');
+  for (const [flag, value] of [
+    ['--id', initial.id],
+    ['--model', 'astra'],
+    ['--effort', 'persistent'],
+    ['--timeout', '12h'],
+    ['--config', config],
+    ['--image', image],
+  ]) {
+    assert.equal(fork.argv[fork.argv.indexOf(flag) + 1], value, flag);
+  }
+  assert.match(fork.output, /forked_from=codex-thread-999/);
+  assert.match(fork.output, /worktree=true/);
+  assert.match(fork.output, /sandbox_workspace_write.network_access=true/);
+  assert.match(fork.output, /original one.png/);
+  assert.match(fork.output, /\[Goal\]/);
+  assert.doesNotMatch(fork.output, /approve_for_me=true|add_dirs=/);
+  const child = fork.output.match(/thread=(\S+)/)[1];
+  assert.notEqual(child, 'codex-thread-999');
+  const resume = await runTool(ctx, 'cospan_continue', { id: fork.id, worktree: true }, []);
+  assert.ok(resume.output.includes('resumed=true thread=' + child));
+  assert.match(resume.output, /worktree=true/);
+
+  const waited = await runTool(
+    ctx,
+    'cospan_fork',
+    {
+      last: true,
+      target: 'codex',
+      wait: true,
+      readonly: true,
+    },
+    ['--restricted']
+  );
+  for (const flag of ['--wait', '--last', '--to', 'codex']) assert.ok(waited.argv.includes(flag));
+  assert.ok(!waited.argv.includes('--json'));
+  assert.ok(waited.output.includes('forked_from=' + child), waited.output);
+  assertCodexPermissions('cospan_fork', waited.output, 'restricted');
+});
+
+test('MCP requires explicit writable opt-in to implement from a read-only Codex job', async (t) => {
+  const ctx = fixture(t, 'unrestricted');
+  const plan = await runTool(ctx, 'cospan_send', { to: 'codex', readonly: true }, ['--restricted']);
+  for (const name of ['cospan_continue', 'cospan_fork']) {
+    const parent = name === 'cospan_fork' ? { job_id: plan.id } : { id: plan.id };
+    const edit = await runTool(ctx, name, { ...parent, writable: true }, ['--restricted']);
+    assert.ok(edit.argv.includes('--writable'));
+    assertCodexPermissions(name, edit.output, 'restricted', 'workspace-write');
+  }
+});
+
+test('MCP rejects unrestricted overrides of inherited read-only access', async (t) => {
+  const ctx = fixture(t, 'unrestricted');
+  const plan = await runTool(ctx, 'cospan_send', { to: 'codex', readonly: true }, ['--restricted']);
+  for (const name of ['cospan_continue', 'cospan_restart', 'cospan_fork']) {
+    const parent = name === 'cospan_fork' ? { job_id: plan.id } : { id: plan.id };
+    const request = { cwd: ctx.cwd, ...parent, permissions: 'unrestricted', prompt: 'Review' };
+    const rejected = await callTool(ctx.cli, name, request, ctx);
+    assert.equal(rejected.isError, true, name);
+    assert.match(rejected.content[0].text, /--readonly.*--unrestricted/);
+    const next = await runTool(ctx, name, parent, []);
+    assertCodexPermissions(name, next.output, 'restricted');
+  }
+});
+
+test('MCP fork last without a target skips a newer finished AGY session', async (t) => {
+  const ctx = fixture(t, 'restricted');
+  await runTool(ctx, 'cospan_send', { to: 'codex' }, []);
+  await runTool(ctx, 'cospan_send', { to: 'agy' }, []);
+  const child = await runTool(ctx, 'cospan_fork', { last: true }, []);
+  assert.match(child.output, /forked_from=codex-thread-999/);
 });

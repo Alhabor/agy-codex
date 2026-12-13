@@ -218,11 +218,14 @@ function parseAndCheckSchema(cleanText, schema) {
 
 function buildTurnJobOptions(ctx, preset, prompt, opts) {
   const { priorTurn, readonly, timeout, env, stage, role, cwd } = opts;
+  // An approved promotion and subsequent continuations keep the parent's sandbox,
+  // including automatic schema repair turns in an unrestricted flow.
+  const restricted = preset.target === 'codex' && priorTurn?.rawJob?.permissions === 'restricted';
   return {
     target: preset.target,
     prompt,
     readonly,
-    permissions: ctx.permissions || null,
+    permissions: restricted ? 'restricted' : ctx.permissions || null,
     explicitConfigPath: ctx.configPath,
     model: preset.model,
     effort: preset.effort,
@@ -295,6 +298,14 @@ async function resolveSchemaData(ctx, preset, initialExec, schema, execOpts) {
 function resolveTurnCwd(ctx, preset, callOpts) {
   const rawCwd = callOpts.cwd || callOpts.priorTurn?.cwd || preset.cwd || ctx.cwd || process.cwd();
   return path.resolve(ctx.cwd || process.cwd(), rawCwd);
+}
+
+function continuationReadonly(target, readonly, opts) {
+  if (opts.writable === true && opts.readonly === true) {
+    throw new Error('Cannot combine writable: true with readonly: true on a continuation.');
+  }
+  if (target === 'codex' && readonly) return opts.writable !== true;
+  return opts.readonly !== undefined ? Boolean(opts.readonly) : readonly;
 }
 
 function resolveTurnCallOptions(ctx, preset, callOpts) {
@@ -382,7 +393,7 @@ function buildTurnResultObject({
       return runAgentTurn(preset, nextPrompt, {
         ...nextOpts,
         cwd: nextOpts.cwd || resolved.cwd,
-        readonly: nextOpts.readonly !== undefined ? Boolean(nextOpts.readonly) : resolved.readonly,
+        readonly: continuationReadonly(preset.target, resolved.readonly, nextOpts),
         priorTurn: result,
         stickyEnv,
         env: nextOpts.env || stickyEnv,

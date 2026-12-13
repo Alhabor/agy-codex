@@ -43,6 +43,7 @@ function startJsonServer(handler) {
 test('all plugin manifests share the exact PACKAGE_VERSION', () => {
   const manifestPaths = [
     'package.json',
+    'package-lock.json',
     '.antigravity-plugin/plugin.json',
     '.claude-plugin/plugin.json',
     '.codex-plugin/plugin.json',
@@ -52,6 +53,7 @@ test('all plugin manifests share the exact PACKAGE_VERSION', () => {
   for (const rel of manifestPaths) {
     const data = JSON.parse(fs.readFileSync(path.join(ROOT_DIR, rel), 'utf8'));
     assert.equal(data.version, PACKAGE_VERSION, `${rel} version must match package.json`);
+    if (rel === 'package-lock.json') assert.equal(data.packages[''].version, PACKAGE_VERSION);
   }
 });
 
@@ -64,6 +66,22 @@ test('packaged version fallback matches the release when package.json is unavail
     fs.copyFileSync(path.join(ROOT_DIR, modulePath), copy);
     const fallback = await import(pathToFileURL(copy).href);
     assert.equal(fallback.PACKAGE_VERSION, PACKAGE_VERSION);
+
+    const server = path.join(root, 'src', 'mcp', 'cospan-mcp.mjs');
+    fs.cpSync(path.dirname(MCP_SERVER), path.dirname(server), { recursive: true });
+    const init = spawnSync(process.execPath, [server], {
+      input: JSON.stringify({ jsonrpc: '2.0', method: 'initialize', id: 1, params: {} }) + '\n',
+      env: { ...process.env, COSPAN_NO_UPDATE_CHECK: '1' },
+      encoding: 'utf8',
+      windowsHide: true,
+      timeout: 10_000,
+    });
+    assert.equal(init.status, 0, init.stderr);
+    assert.equal(JSON.parse(init.stdout).result.serverInfo.version, PACKAGE_VERSION);
+
+    fs.writeFileSync(path.join(root, 'package.json'), '{}');
+    const unversioned = await import(pathToFileURL(copy).href + '?unversioned');
+    assert.equal(unversioned.PACKAGE_VERSION, PACKAGE_VERSION);
   } finally {
     rmTree(root);
   }

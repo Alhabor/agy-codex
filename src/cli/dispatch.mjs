@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import { spawn } from 'node:child_process';
-import { getDriver } from '../runtime/drivers/index.mjs';
+import { DRIVERS, getDriver } from '../runtime/drivers/index.mjs';
 import { buildSpawnCommand, resolveTargetBinary } from '../runtime/targets/registry.mjs';
 import {
   loadEffectiveConfig,
@@ -13,16 +13,20 @@ import {
   die,
   durationToMs,
 } from '../runtime/jobs/contract.mjs';
-import { formatFlowRerunCommand, turnMetadata } from '../runtime/jobs/diagnostics.mjs';
 import {
-  pickExplicitPermission,
+  formatFlowRerunCommand,
+  turnMetadata,
+  turnModeSuffix,
+} from '../runtime/jobs/diagnostics.mjs';
+import {
   readTaskPrompt,
   resolveNativeOptions,
+  resolveTurnAccess,
   validatePermissionsFlags,
   validateSendTimeout,
 } from './args.mjs';
 import { liveJobStatus, loadState, repoRoot, resolveJob } from '../runtime/jobs/store.mjs';
-import { launchDetachedJob } from '../runtime/jobs/worker.mjs';
+import { assertConversationIdle, launchDetachedJob } from '../runtime/jobs/worker.mjs';
 import { processTable, stopExecution } from '../runtime/jobs/process-tree.mjs';
 import { consumeCachedUpdateNotice, triggerBackgroundUpdateCheck } from './update-check.mjs';
 import { waitForSingleJob } from './lifecycle.mjs';
@@ -62,7 +66,9 @@ function launchBudget(opts, target, prior, restart = false) {
 }
 
 function launchDetail(record, detail) {
-  return record.persistent_lane ? `${detail}, timeout=${record.timeout} (persistent lane)` : detail;
+  const mode = turnModeSuffix(record);
+  const budget = record.persistent_lane ? `, timeout=${record.timeout} (persistent lane)` : '';
+  return detail + mode + budget;
 }
 
 function writeLaunchJson(record) {
@@ -77,7 +83,7 @@ function writeLaunchJson(record) {
       started_at: record.started_at,
       continued_from: record.continued_from,
       restarted_from: record.restarted_from,
-      conversation_id: record.conversation_id ?? undefined,
+      conversation_id: record.forked_from ? null : (record.conversation_id ?? undefined),
       ...turnMetadata(record),
     }) + '\n'
   );
@@ -102,18 +108,17 @@ export async function cmdSend(opts) {
   validatePermissionsFlags(opts);
   validateWaitFlags(opts);
   const driver = dispatchDriver(opts.to, opts);
+  const access = resolveTurnAccess(driver.id, opts);
   const native = resolveNativeOptions(driver, opts);
   const budget = launchBudget(opts, driver.id);
   const prompt = readTaskPrompt(opts);
   const root = repoRoot(process.cwd());
   const { config } = loadEffectiveConfig({ workspaceRoot: root, explicitConfigPath: opts.config });
-  const permissions = pickExplicitPermission(opts, resolveEffectivePermissions(config, driver.id));
   maybeEmitUpdateNotice(config);
   const record = launchDetachedJob({
     target: opts.to,
     prompt,
-    readonly: Boolean(opts.readonly),
-    permissions,
+    ...access,
     explicitConfigPath: opts.config,
     raw: Boolean(opts.raw),
     creative: Boolean(opts.creative),
@@ -124,10 +129,10 @@ export async function cmdSend(opts) {
     cwd: process.cwd(),
   });
 
-  const access = record.readonly ? 'readonly' : 'writable';
+  const accessLabel = record.readonly ? 'readonly' : 'writable';
   const summary = launchDetail(
     record,
-    `target=${record.target}, access=${access}, permissions=${record.permissions}, ` +
+    `target=${record.target}, access=${accessLabel}, permissions=${record.permissions}, ` +
       `model=${record.model || 'default'}` +
       (record.effort ? `, effort=${record.effort}` : '')
   );
@@ -383,10 +388,16 @@ export async function cmdAsk(opts) {
   process.stdout.write((parsed.response || '').trimEnd() + '\n');
 }
 
-function resolveContinuationSourceJob(opts, root) {
+function resolveSessionSource(opts, root, command) {
+  if (command === 'fork') {
+    if (opts._.length || Boolean(opts.id) === Boolean(opts.last)) {
+      die('`fork` requires exactly one of `--id <job-id>` or `--last`');
+    }
+    if (opts.to && !opts.last) die('`fork --to <target>` requires `--last`');
+  }
   if (!opts.last) {
     const prevId = opts.id || opts._[0];
-    if (!prevId) die('`continue` requires `--id <job-id>` or `--last`');
+    if (!prevId) die(`\`${command}\` requires \`--id <job-id>\` or \`--last\``);
     return resolveJob(prevId, root);
   }
   const targetFilter = opts.to ? String(opts.to).toLowerCase() : null;
@@ -397,9 +408,14 @@ function resolveContinuationSourceJob(opts, root) {
       (j) =>
         liveJobStatus(j) !== 'running' &&
         j.conversation_id &&
-        (!targetFilter || j.target === targetFilter)
+        (targetFilter
+          ? j.target === targetFilter
+          : command !== 'fork' || DRIVERS[j.target]?.supportsFork === true)
     );
   if (!prev) {
+    if (command === 'fork' && !targetFilter) {
+      die('no finished fork-capable session found in this workspace. Start a Codex job first.');
+    }
     die(
       opts.to
         ? `no previous resumable "${opts.to}" job found in this workspace`
@@ -417,31 +433,41 @@ function resolveExistingJobCwd(job, fallbackRoot, explicitCwd = null) {
   return targetCwd;
 }
 
-function recoveryAccess(opts, prior) {
-  return {
-    readonly: Boolean(prior.readonly || opts.readonly),
-    permissions: pickExplicitPermission(opts, prior.permissions || null),
-  };
+export async function cmdContinue(opts) {
+  return dispatchFollowUp(opts, 'continue');
 }
 
-export async function cmdContinue(opts) {
+export async function cmdFork(opts) {
+  return dispatchFollowUp(opts, 'fork');
+}
+
+function dispatchFollowUp(opts, command) {
   validatePermissionsFlags(opts);
   validateWaitFlags(opts);
-  const root = repoRoot();
-  const { job: prev, root: jobRoot } = resolveContinuationSourceJob(opts, root);
+  const fork = command === 'fork';
+  const { job: prev, root: jobRoot } = resolveSessionSource(opts, repoRoot(), command);
   if (liveJobStatus(prev) === 'running') {
     const session = prev.conversation_id ? ` on conversation ${prev.conversation_id}` : '';
-    die(`job ${prev.id} is still running${session} — wait for it or cancel it before continuing`);
+    die(`job ${prev.id} is still running${session} — wait for it or cancel it before ${command}`);
+  }
+  if (fork && prev.target === 'flow') {
+    die('Cannot fork a flow. Select a finished Codex child job by ID.');
   }
   if (!prev.conversation_id) {
     die(
-      `job ${prev.id} has no recorded session/conversation ID to continue ` +
+      `job ${prev.id} has no recorded session/conversation ID to ${command} ` +
         `(use \`restart ${prev.id}\` instead)`
     );
   }
+  const driver = dispatchDriver(prev.target, opts);
+  if (fork && driver.supportsFork !== true) {
+    die(`Target "${prev.target}" does not support fork. Select a finished Codex job.`);
+  }
+  if (fork) assertConversationIdle(jobRoot, driver.id, prev.conversation_id);
   const targetCwd = resolveExistingJobCwd(prev, jobRoot);
-  const access = recoveryAccess(opts, prev);
-  const native = resolveNativeOptions(dispatchDriver(prev.target, opts), { ...opts, ...access });
+  const access = resolveTurnAccess(driver.id, opts, prev);
+  // Images are relative to the caller. A sibling job still runs in its own checkout.
+  const native = resolveNativeOptions(driver, { ...opts, ...access }, process.cwd(), targetCwd);
   const budget = launchBudget(opts, prev.target, prev);
   const prompt = readTaskPrompt(opts);
   const { config } = loadEffectiveConfig({
@@ -455,19 +481,23 @@ export async function cmdContinue(opts) {
     ...access,
     ...native,
     explicitConfigPath: opts.config,
-    raw: opts.raw !== undefined ? Boolean(opts.raw) : Boolean(prev.raw),
+    raw: Boolean(opts.raw ?? (!fork && prev.raw)),
+    creative: Boolean(opts.creative),
     model: opts.model,
     effort: opts.effort,
     prior: prev,
     ...budget,
-    conversationId: prev.conversation_id,
-    continuedFrom: prev.id,
+    ...(fork
+      ? { forkedFrom: prev.id, forkFromConversationId: prev.conversation_id }
+      : { continuedFrom: prev.id, conversationId: prev.conversation_id }),
     cwd: targetCwd,
   });
 
   const detail = launchDetail(
     record,
-    `continuing ${prev.id} on ${record.target}, session=${record.conversation_id}`
+    fork
+      ? `forking ${prev.id} on ${record.target}, parent session=${prev.conversation_id}`
+      : `continuing ${prev.id} on ${record.target}, session=${record.conversation_id}`
   );
   if (opts.wait) {
     return waitForLaunchedJob(record, { root: repoRoot(targetCwd), detail });
@@ -498,8 +528,12 @@ export async function cmdRestart(opts) {
     die(`job ${prev.id} has no stored spec_file to restart`);
   }
   const spec = JSON.parse(fs.readFileSync(prev.spec_file, 'utf8'));
+  if (spec.forked_from_conversation) {
+    assertConversationIdle(jobRoot, spec.target, spec.forked_from_conversation);
+  }
   const targetCwd = resolveExistingJobCwd(prev, jobRoot, spec.cwd);
-  const access = recoveryAccess(opts, spec);
+  const approveForMe = spec.approve_for_me ?? prev.approve_for_me;
+  const access = resolveTurnAccess(spec.target, { ...opts, approveForMe }, spec);
   const native = resolveNativeOptions(
     dispatchDriver(spec.target, opts),
     {
@@ -507,6 +541,9 @@ export async function cmdRestart(opts) {
       images: spec.images ?? prev.images,
       addDirs: spec.add_dirs ?? prev.add_dirs,
       allowNetwork: spec.allow_network ?? prev.allow_network,
+      worktree: spec.worktree ?? prev.worktree,
+      approveForMe,
+      unrestricted: opts.unrestricted,
     },
     targetCwd
   );
@@ -523,6 +560,8 @@ export async function cmdRestart(opts) {
     effort: opts.effort ?? (budget.persistentLane ? 'persistent' : undefined),
     prior: spec,
     ...budget,
+    forkedFrom: spec.forked_from,
+    forkFromConversationId: spec.forked_from_conversation,
     restartedFrom: prev.id,
     cwd: targetCwd,
   });
