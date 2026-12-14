@@ -169,14 +169,17 @@ test('subagent model drift lists cached alternatives when the newer tier is miss
     'corp/gpt-6.3-sol',
     { slug: 'gpt-6.3-sol', visibility: 'hide' },
   ]);
-  const { subagentModelDrift: drift, warnings } = inspectCodexConfigToml({ codexHome });
+  const { subagentModelDrift: drift, warnings, notes } = inspectCodexConfigToml({ codexHome });
   assert.equal(drift.code, 'subagent-model-version-drift');
+  assert.equal(drift.severity, 'info');
+  assert.equal(drift.actionable, false);
   assert.equal(drift.model, 'gpt-6.3-astra');
   assert.equal(drift.default_subagent_model, 'gpt-6.2-sol');
   assert.equal(drift.same_tier_target, 'gpt-6.3-sol');
   assert.equal(drift.same_tier_available, false);
   assert.deepEqual(drift.available_models, ['gpt-6.3-astra', 'gpt-6.3-terra']);
-  assert.deepEqual(warnings, [drift.message]);
+  assert.deepEqual(warnings, []);
+  assert.deepEqual(notes, [drift.message]);
   assert.match(drift.message, /gpt-6\.3-sol is not yet available in models_cache\.json/u);
   assert.match(drift.message, /gpt-6\.3-astra, gpt-6\.3-terra\) at low or medium effort/u);
   assert.match(drift.message, /keep gpt-6\.2-sol until gpt-6\.3-sol is available/u);

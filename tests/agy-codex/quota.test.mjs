@@ -210,7 +210,8 @@ test('live handshake projects public quota fields and reaps the server', async (
       ['review', 'primary', 60],
     ]
   );
-  assert.deepEqual(data.windows[0], {
+  const { pacing: w0Pacing, ...w0 } = data.windows[0];
+  assert.deepEqual(w0, {
     bucket: 'codex',
     limit_name: 'Codex',
     slot: 'primary',
@@ -222,6 +223,8 @@ test('live handshake projects public quota fields and reaps the server', async (
     resets_in_seconds: 7 * 24 * HOUR,
     expired: false,
   });
+  assert.equal(w0Pacing.status, 'balanced');
+  assert.equal(w0Pacing.remaining_days, 7);
   assert.deepEqual(data.credits, { has_credits: true, unlimited: false, balance: '7.50' });
   assert.deepEqual(data.individual_limit, {
     used: 25,

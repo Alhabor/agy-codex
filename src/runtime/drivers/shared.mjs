@@ -1,10 +1,16 @@
 import {
+  configCodexContext,
   configCodexHome,
   getTargetEffortValues,
   loadEffectiveConfig,
   resolveTargetRouting,
 } from '../targets/config.mjs';
-import { checkCodexModelEffort, readCodexModelsCache } from '../targets/codex-models-cache.mjs';
+import {
+  CODEX_SEMANTIC_ROLES,
+  checkCodexModelEffort,
+  readCodexModelsCache,
+  resolveCodexSemanticRole,
+} from '../targets/codex-models-cache.mjs';
 import { createParser } from '../observation.mjs';
 
 export function normalizeDriverEffort(
@@ -24,6 +30,35 @@ export function normalizeDriverEffort(
   throw new Error(`invalid --effort "${raw}" for ${targetId} (expected ${expectedLabel})`);
 }
 
+function resolveMappedModel({
+  targetId,
+  rawModel,
+  model,
+  mappings,
+  effective,
+  catalog,
+  codexHome,
+}) {
+  if (rawModel === 'inherit') return null;
+  // Codex defaults have already had their single lookup in resolveTargetRouting.
+  const needsMapping = targetId !== 'codex' || Boolean(model);
+  if (!needsMapping) return rawModel;
+  if (Object.hasOwn(mappings, rawModel)) return mappings[rawModel];
+  if (targetId === 'codex' && CODEX_SEMANTIC_ROLES.includes(rawModel)) {
+    const context = configCodexContext(effective, { codexHome });
+    return (
+      resolveCodexSemanticRole(
+        rawModel,
+        catalog.models,
+        mappings,
+        context.apiKeyMode,
+        context.pinnedTiers
+      ) ?? rawModel
+    );
+  }
+  return rawModel;
+}
+
 export function resolveDriverModelAndEffort({
   targetId,
   kind = 'send',
@@ -41,15 +76,20 @@ export function resolveDriverModelAndEffort({
   const { defaults, mappings } = resolveTargetRouting(targetId, effective, { codexHome });
   const sendModel = defaults.model || defaults.sendModel || defaultSendModel;
   const rawModel = model || (kind === 'ask' && defaults.askModel) || sendModel;
-  // Codex defaults have already had their single lookup in resolveTargetRouting.
-  const needsMapping = targetId !== 'codex' || Boolean(model);
-  const mapped = needsMapping && Object.hasOwn(mappings, rawModel) ? mappings[rawModel] : rawModel;
-  const mappedModel = rawModel === 'inherit' ? null : mapped;
+  const catalog = targetId === 'codex' ? readCodexModelsCache(codexHome) : null;
+  const mappedModel = resolveMappedModel({
+    targetId,
+    rawModel,
+    model,
+    mappings,
+    effective,
+    catalog,
+    codexHome,
+  });
   const defaultEffort =
     kind === 'ask'
       ? defaults.askEffort || defaultAskEffort
       : defaults.effort || defaults.sendEffort || defaultSendEffort;
-  const catalog = targetId === 'codex' ? readCodexModelsCache(codexHome) : null;
   const values = getTargetEffortValues(targetId, codexHome, catalog);
   const resolvedEffort = normalizeDriverEffort(effort, defaultEffort, {
     validEfforts: new Set(values),

@@ -525,7 +525,10 @@ const TOOL_HANDLERS = {
     const parsed = parseWaitIds(args);
     if (parsed.error) return { isError: true, content: [{ type: 'text', text: parsed.error }] };
     const cliArgs = ['wait', ...parsed.ids, '--timeout', String(args.timeout || '20m')];
-    const res = await runCliAsync(cospanBin, cliArgs, { cwd, env });
+    const res = await runCliAsync(cospanBin, cliArgs, {
+      cwd,
+      env: { ...env, COSPAN_HEARTBEAT: '0' },
+    });
     const status = EXIT_STATUS_LABELS[res.exitCode] || 'error';
     const header = `[cospan_wait exit_code=${res.exitCode} status=${status}]`;
     const body = (res.stdout || res.stderr).trim();

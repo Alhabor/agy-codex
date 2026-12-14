@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {
+  classifyCodexModels,
   CODEX_TIERS,
   compareGenerations,
   isActiveCodexModel,
@@ -101,6 +102,21 @@ function effortWarnings(routing, catalog, profile) {
   return warnings;
 }
 
+function requiredProfileTiers(profile) {
+  const required = new Set();
+  const roleTier = { flagship: 'astra', workhorse: 'sol', light: 'luna' };
+  for (const { model, alternative } of PROFILE_DETAILS[profile].routing) {
+    required.add(roleTier[model] ?? model);
+    if (
+      typeof alternative === 'string' &&
+      (alternative.includes('`astra`') || alternative.includes('`flagship`'))
+    ) {
+      required.add('astra');
+    }
+  }
+  return required;
+}
+
 export function inspectCodexModelsCache({
   config,
   codexHome,
@@ -114,19 +130,33 @@ export function inspectCodexModelsCache({
   const warnings = error ? [error] : [];
   const routing = resolveTargetRouting('codex', config, { codexHome: context.codexHome, env });
 
-  const required = new Set();
-  for (const { model, alternative } of PROFILE_DETAILS[profile].routing) {
-    required.add(model);
-    if (alternative?.includes('`astra`')) required.add('astra');
-  }
+  const required = requiredProfileTiers(profile);
+  const classification = classifyCodexModels(
+    models,
+    context.apiKeyMode,
+    routing.mappings,
+    context.pinnedTiers
+  );
   const slugs = new Set(models.map(({ slug }) => slug));
+  const eligibleSlugs = new Set(
+    models
+      .filter((entry) => !context.apiKeyMode || entry.supported_in_api !== false)
+      .map(({ slug }) => slug)
+  );
+  const roleForTier = { astra: 'flagship', sol: 'workhorse', luna: 'light' };
   const mappings = {};
   for (const shortcut of CODEX_TIERS) {
     const slug = routing.mappings[shortcut];
-    const available = readable ? slugs.has(slug) : null;
+    const available = readable ? eligibleSlugs.has(slug) : null;
     mappings[shortcut] = { slug, available, required: required.has(shortcut) };
-    if (available === false && required.has(shortcut)) {
-      warnings.push(missingModelWarning(shortcut, slug, profile));
+    const roleSlug = profile === 'auto' ? classification.roles[roleForTier[shortcut]]?.slug : null;
+    const roleAvailable = roleSlug ? eligibleSlugs.has(roleSlug) : false;
+    if (available === false && required.has(shortcut) && !roleAvailable) {
+      warnings.push(
+        slugs.has(slug)
+          ? `${profile} routes to ${shortcut} (${slug}), which is ineligible for API-key auth.`
+          : missingModelWarning(shortcut, slug, profile)
+      );
     }
   }
   warnings.push(...effortWarnings(routing, catalog, profile));
@@ -137,6 +167,7 @@ export function inspectCodexModelsCache({
     apiKeyMode: context.apiKeyMode,
     models,
     mappings,
+    roles: classification.roles,
     warnings,
   };
 }
@@ -234,6 +265,9 @@ function addModelWarnings(report, modelsCache, codexHome, env) {
       `${SUBAGENT_FIELD} (${report.default_subagent_model}).`;
     if (subagent) subagent.message = `${context} ${subagent.message}`;
     drift.message = subagent?.message ?? `${context} ${driftRecommendation(drift)}`;
+    const informational = !subagent && drift.same_tier_available === false;
+    drift.severity = informational ? 'info' : 'warning';
+    drift.actionable = !informational;
     report.subagentModelDrift = drift;
   }
 
@@ -242,7 +276,10 @@ function addModelWarnings(report, modelsCache, codexHome, env) {
     report.modelAdvisories = advisories;
     report.warnings.push(...advisories.map(({ message }) => message));
   }
-  if (drift && !subagent) report.warnings.push(drift.message);
+  if (drift && !subagent) {
+    if (drift.severity === 'info') report.notes.push(drift.message);
+    else report.warnings.push(drift.message);
+  }
 }
 
 function readSubagentSettings(top, agents) {
@@ -288,6 +325,7 @@ export function inspectCodexConfigToml({
     ...readSubagentSettings(top, agents),
     notifyConfigured: top.has('notify'),
     deprecatedDisableResponseStorage,
+    notes: [],
     warnings,
   };
   addModelWarnings(report, modelsCache, codexHome, env);

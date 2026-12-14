@@ -9,6 +9,7 @@ import { checkTargetCliContract } from '../runtime/drivers/contract-check.mjs';
 import { replaceFile } from '../runtime/jobs/state-lock.mjs';
 import { repoRoot } from '../runtime/jobs/store.mjs';
 import {
+  configCodexPinned,
   cospanHomeDir,
   globalConfigFilePath,
   loadEffectiveConfig,
@@ -28,13 +29,19 @@ import {
   probeTargetVersion,
   resolveTargetBinary,
 } from '../runtime/targets/registry.mjs';
+import { seedCodexModelWatch } from './autopilot.mjs';
 import {
   codexDispatchSettings,
   inspectCodexConfigToml,
   inspectCodexModelsCache,
   scanAgyConflicts,
 } from './diagnostics.mjs';
-import { astraEfforts, profileRouting, restoreAstraDefaults } from './profile-routing.mjs';
+import {
+  astraEfforts,
+  profileEfforts,
+  profileRouting,
+  restoreAstraDefaults,
+} from './profile-routing.mjs';
 import { inspectPluginUpdate } from './plugin-update.mjs';
 import { readCodexQuota } from './quota.mjs';
 import {
@@ -44,6 +51,7 @@ import {
   RULE_PROFILES,
   validateProfileName,
 } from './rule-profiles.mjs';
+import { watchFilePath } from './watch.mjs';
 
 const PLUGIN_META = {
   displayName: 'AGY → Codex (Cospan)',
@@ -82,29 +90,15 @@ function writeTextAtomic(file, content) {
   }
 }
 
-export function installStateFilePath() {
-  return path.join(cospanHomeDir(), 'agy-codex.json');
-}
-
-export function readInstallState() {
-  return readRecord(installStateFilePath());
-}
-
-export function writeInstallState(state) {
+export const installStateFilePath = () => path.join(cospanHomeDir(), 'agy-codex.json');
+export const readInstallState = () => readRecord(installStateFilePath());
+export const writeInstallState = (state) =>
   writeTextAtomic(installStateFilePath(), JSON.stringify(state, null, 2) + '\n');
-}
-
-function pluginsDir(pluginsRoot, homeDir = os.homedir()) {
-  return (
-    pluginsRoot ||
-    process.env.COSPAN_AGY_PLUGINS_DIR ||
-    path.join(homeDir, '.gemini', 'config', 'plugins')
-  );
-}
-
-function cliBinDir() {
-  return process.env.AGY_CODEX_BIN_DIR || path.join(os.homedir(), '.local', 'bin');
-}
+const cliBinDir = () => process.env.AGY_CODEX_BIN_DIR || path.join(os.homedir(), '.local', 'bin');
+const pluginsDir = (pluginsRoot, homeDir = os.homedir()) =>
+  pluginsRoot ||
+  process.env.COSPAN_AGY_PLUGINS_DIR ||
+  path.join(homeDir, '.gemini', 'config', 'plugins');
 
 function canonicalPath(input) {
   // Resolve existing ancestors even if the symlink's target has already been removed.
@@ -386,10 +380,7 @@ export function installAgyCodex(opts = {}) {
   }
   const mappings = opts.modelMap === undefined ? null : parseModelMap(opts.modelMap);
   const current = validateGlobalCodexConfig({ includeMappings: Boolean(mappings) });
-  const efforts =
-    state.profile === 'astra'
-      ? astraEfforts(globalSettings(opts.codexHome).config, mappings?.astra)
-      : undefined;
+  const efforts = profileEfforts(state.profile, globalSettings(opts.codexHome).config, mappings);
   const routing = profileRouting(state, saved, current, efforts, mappings?.sol);
   const content = renderCollaborationRule({ ...state, platform, cospanBin, efforts });
   const outcome = runInstall({
@@ -410,6 +401,7 @@ export function installAgyCodex(opts = {}) {
     ? updateGlobalCodexMappings(mappings, { setSolDefaults: state.profile !== 'astra' }).updated
     : false;
   writeInstallState(state);
+  seedCodexModelWatch({ codexHome: opts.codexHome });
   const shims = linkCliShims({
     binDir: opts.binDir,
     skip: state.noBinLink,
@@ -460,7 +452,7 @@ export function switchAgyCodexProfile({
       saved?.withFlow ?? fs.existsSync(path.join(plugin.pluginDir, 'skills', 'cospan-flow')),
   };
   const current = validateGlobalCodexConfig();
-  const efforts = profile === 'astra' ? astraEfforts(config) : undefined;
+  const efforts = profileEfforts(profile, config);
   const routing = profileRouting(state, saved, current, efforts);
   writeTextAtomic(
     plugin.rulePath,
@@ -468,6 +460,7 @@ export function switchAgyCodexProfile({
   );
   updateGlobalCodexRouting(routing);
   writeInstallState(state);
+  seedCodexModelWatch({ codexHome });
   return {
     ...state,
     rulePath: plugin.rulePath,
@@ -495,8 +488,7 @@ export function uninstallAgyCodex({ purgeConfig = false, pluginsRoot, binDir, re
   if (pluginRemoved) fs.rmSync(pluginDir, { recursive: true });
   const shimsRemoved = unlinkCliShims({ binDir, repoRoot });
   const statePath = installStateFilePath();
-  fs.rmSync(statePath, { force: true });
-  for (const file of purged) fs.rmSync(file, { force: true });
+  for (const file of [statePath, watchFilePath(), ...purged]) fs.rmSync(file, { force: true });
   return {
     pluginDir,
     pluginRemoved,
@@ -600,7 +592,14 @@ export async function runAgyCodexDoctor({
     ...inspectEnvironment({ codexHome, homeDir, config, profile }),
   };
   if (check) report.contractCheck = checkTargetCliContract('codex', binary);
-  if (quota) report.quota = await readCodexQuota({ offline, codexHome, codexBinary: binary });
+  const quotaOpts = {
+    offline,
+    codexHome,
+    codexBinary: binary,
+    mappings: config.mappings.codex,
+    pinnedTiers: configCodexPinned(config),
+  };
+  if (quota) report.quota = await readCodexQuota(quotaOpts);
   if (ping) {
     if (offline) report.ping = { skipped: true, reason: 'offline' };
     else if (!binary) report.ping = { ok: false, error: 'Codex CLI was not found.' };

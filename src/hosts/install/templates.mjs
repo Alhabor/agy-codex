@@ -136,8 +136,9 @@ function formatModelsContractNote(targetId, doc, cmd) {
     `separately via \`effort\` / \`--effort\` (${effortsNote}) and let \`cospan\` ` +
     `resolve shortcuts deterministically at runtime.` +
     (targetId === 'codex'
-      ? ' Unpinned GPT shortcuts and additional effort levels follow Codex’s local ' +
-        `\`models_cache.json\`. Check \`${cmd} --help\` for the current effort list.`
+      ? ' Semantic capability roles (`flagship`, `workhorse`, `light`), unpinned GPT shortcuts, ' +
+        'and additional effort levels follow Codex’s local `models_cache.json`. ' +
+        `Check \`${cmd} --help\` for the current effort list.`
       : '')
   );
 }

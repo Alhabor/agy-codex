@@ -1,7 +1,10 @@
 import { parseArgs } from 'node:util';
 import { main as cospanMain } from '../cli.mjs';
 import { formatUpdateStatusLine } from '../cli/update-check.mjs';
+import { repoRoot } from '../runtime/jobs/store.mjs';
+import { configCodexPinned, loadEffectiveConfig } from '../runtime/targets/config.mjs';
 import { PACKAGE_VERSION } from '../runtime/targets/package-bin.mjs';
+import { acknowledgeCodexQuotaAlert } from './autopilot.mjs';
 import {
   installAgyCodex,
   readAgyCodexProfile,
@@ -40,6 +43,7 @@ const HELP = [
   `  agy-codex profile [${RULE_PROFILES.join('|')}] [--show] [--json]`,
   '  agy-codex doctor [--check] [--ping] [--quota] [--offline] [--json]',
   '  agy-codex quota [--offline] [--json] [--codex-sessions-dir <path>]',
+  '    [--ack <item-id> [--choice <value>]]',
   '  agy-codex stats [--days <n>|--all] [--workspace <path>] [--json]',
   '    [--include-codex-sessions [--codex-sessions-dir <path>]]',
   '  agy-codex upgrade [--json]',
@@ -78,14 +82,23 @@ function formatDiagnostics({ modelsCache, codexConfig, conflicts }) {
     'default_subagent_model',
     'default_subagent_reasoning_effort',
   ].map((key) => `  ${key} = ${codexConfig[key] ?? '(unset)'}`);
+  const roles = modelsCache.roles
+    ? [
+        `  roles: flagship=${modelsCache.roles.flagship.slug}, ` +
+          `workhorse=${modelsCache.roles.workhorse.slug}, ` +
+          `light=${modelsCache.roles.light.slug}`,
+      ]
+    : [];
   return [
     `Model cache ${modelsCache.exists ? modelsCache.path : '(absent)'}`,
     ...mappings,
+    ...roles,
     `Codex settings ${codexConfig.exists ? codexConfig.path : '(absent)'}`,
     ...toml,
     ...(codexConfig.model_provider ? [`  model_provider = ${codexConfig.model_provider}`] : []),
     ...(codexConfig.openaiApiKeySet ? ['  OPENAI_API_KEY set'] : []),
     `  Notify configured ${codexConfig.notifyConfigured ? 'yes' : 'no'}`,
+    ...(codexConfig.notes ?? []).map((message) => `Note — ${message}`),
     ...modelsCache.warnings.map((message) => `Warning — ${message}`),
     ...codexConfig.warnings.map((message) => `Warning — ${message}`),
     ...conflicts.map(({ path, message }) => `Warning — ${message} (${path})`),
@@ -268,6 +281,38 @@ function cmdStats(opts) {
   });
 }
 
+function effectiveCodexRouting() {
+  try {
+    const { config } = loadEffectiveConfig({ workspaceRoot: repoRoot() });
+    return { mappings: config.mappings.codex, pinnedTiers: configCodexPinned(config) };
+  } catch {
+    return { mappings: null, pinnedTiers: null };
+  }
+}
+
+async function cmdQuota(opts) {
+  if (opts.choice && !opts.ack) {
+    throw new Error('--choice requires --ack <item-id>.');
+  }
+  if (opts.ack) {
+    const result = acknowledgeCodexQuotaAlert({ id: opts.ack, choice: opts.choice });
+    return { ok: true, acked: opts.ack, choice: opts.choice ?? null, scopeKey: result.scopeKey };
+  }
+  return readCodexQuota({
+    offline: opts.offline,
+    sessionsDir: opts['codex-sessions-dir'],
+    ...effectiveCodexRouting(),
+  });
+}
+
+function formatQuotaCommand(result) {
+  if (result?.acked) {
+    const choice = result.choice ? ` (choice: ${result.choice})` : '';
+    return `Acknowledged ${result.acked}${choice}.`;
+  }
+  return formatQuota(result);
+}
+
 const COMMANDS = {
   install: {
     flags: [
@@ -297,10 +342,9 @@ const COMMANDS = {
     format: formatDoctor,
   },
   quota: {
-    flags: ['offline', 'codex-sessions-dir:'],
-    run: (opts) =>
-      readCodexQuota({ offline: opts.offline, sessionsDir: opts['codex-sessions-dir'] }),
-    format: formatQuota,
+    flags: ['offline', 'codex-sessions-dir:', 'ack:', 'choice:'],
+    run: cmdQuota,
+    format: formatQuotaCommand,
   },
   stats: {
     flags: ['days:', 'workspace:', 'all', 'include-codex-sessions', 'codex-sessions-dir:'],

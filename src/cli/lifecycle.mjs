@@ -1,3 +1,4 @@
+import { emitPassiveCodexHeartbeat } from '../agy-codex/quota.mjs';
 import { collectUniqueWaitIds, waitForBatchJobs } from '../runtime/jobs/batch-wait.mjs';
 import {
   DEFAULT_WAIT_TIMEOUT,
@@ -63,9 +64,16 @@ function attachSignalCancel(jobId, getRoot) {
   };
 }
 
+function maybeTerminateSignaled(sig, job, status) {
+  if (!sig?.state.triggered || sig.state.signaledWorker || status !== 'running') return;
+  if (!job.worker_started_at) return;
+  terminateVerifiedWorker(job);
+  sig.state.signaledWorker = true;
+}
+
 export async function waitForSingleJob(
   initialId,
-  { root = repoRoot(), budget, cancelOnSignal = false } = {}
+  { root = repoRoot(), budget, cancelOnSignal = false, emitHeartbeat = false } = {}
 ) {
   let jobRoot = root;
   const findTarget = (lookupId) => {
@@ -96,14 +104,12 @@ export async function waitForSingleJob(
       job = findTarget(targetId);
       if (!job) die('job record disappeared from state.json');
       status = liveJobStatus(job);
-      if (sig?.state.triggered && !sig.state.signaledWorker && status === 'running') {
-        if (job.worker_started_at) {
-          terminateVerifiedWorker(job);
-          sig.state.signaledWorker = true;
-        }
-      }
+      maybeTerminateSignaled(sig, job, status);
     }
-    return renderJobResponse(job, { root: jobRoot });
+    renderJobResponse(job, { root: jobRoot });
+    if (emitHeartbeat && status !== 'running') {
+      await emitPassiveCodexHeartbeat(job);
+    }
   } finally {
     sig?.detach();
   }
@@ -120,7 +126,11 @@ export async function cmdWait(opts) {
   if (ids.length > 1) {
     return waitForBatchJobs(ids, { root: jobRoot, budget });
   }
-  return waitForSingleJob(ids[0] || null, { root: jobRoot, budget });
+  return waitForSingleJob(ids[0] || null, {
+    root: jobRoot,
+    budget,
+    emitHeartbeat: !opts.json,
+  });
 }
 
 export function cmdObserve(opts) {
@@ -129,7 +139,7 @@ export function cmdObserve(opts) {
   renderJobResponse(job, { observeOnly: true, root });
 }
 
-export function cmdResult(opts) {
+export async function cmdResult(opts) {
   const root = repoRoot();
   const id = opts._[0] || opts.id || null;
   let jobRoot = root;
@@ -162,10 +172,11 @@ export function cmdResult(opts) {
     );
   }
   renderJobResponse(job, { root: jobRoot });
+  if (!opts.json) await emitPassiveCodexHeartbeat(job);
   process.exitCode = job.status === 'attention' ? 5 : 0;
 }
 
-export function cmdStatus(opts) {
+export async function cmdStatus(opts) {
   const root = repoRoot();
   const id = opts._[0] || opts.id || null;
 
@@ -179,6 +190,7 @@ export function cmdStatus(opts) {
       if (!opts.json) process.stderr.write(interactiveResumeLine(job));
     }
     process.stdout.write(JSON.stringify(job, null, 2) + '\n');
+    if (!opts.json && job.status !== 'running') await emitPassiveCodexHeartbeat(job);
     process.exitCode = JOB_EXIT_CODES[job.status] ?? 1;
     return;
   }

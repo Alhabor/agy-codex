@@ -11,8 +11,10 @@ import {
 } from '../../src/agy-codex/rule-profiles.mjs';
 
 test('each profile renders its routing and a round-trippable header', () => {
-  assert.deepEqual(RULE_PROFILES, ['eco', 'balanced', 'thorough', 'astra']);
+  assert.deepEqual(RULE_PROFILES, ['auto', 'eco', 'balanced', 'thorough', 'astra']);
+  assert.equal(DEFAULT_PROFILE, 'auto');
   const expected = {
+    auto: ['workhorse/low', 'workhorse/medium', 'flagship/high', 'flagship/high', 'flagship/high'],
     eco: ['sol/low', 'sol/medium', 'sol/low', 'sol/high'],
     balanced: ['sol/low', 'sol/high', 'sol/medium', 'sol/high'],
     thorough: ['sol/low', 'astra/high', 'sol/high', 'astra/high'],
@@ -55,7 +57,7 @@ test('each profile renders its routing and a round-trippable header', () => {
     assert.match(rule, /`node "<path>\/bin\/agy-codex\.mjs" doctor` using the absolute CLI path/u);
     assert.match(rule, /Git checkouts use `agy-codex upgrade` or `node .* upgrade`/u);
     assert.match(rule, /For npm installs, use the package manager update and reinstall commands/u);
-    assert.match(rule, /`models_cache\.json`.*new reasoning levels without manual config edits/u);
+    assert.match(rule, /`models_cache\.json`.*new reasoning levels.*without manual config edits/u);
     assert.match(rule, /WaitMsBeforeAsync: 500/u);
     assert.match(rule, /NotificationTimeoutSeconds: 300/u);
     assert.doesNotMatch(rule, /gpt-\d|local config defaults to max/iu);
@@ -84,15 +86,21 @@ test('profiles delegate verifiable frontend work and keep large reports out of c
   for (const profile of RULE_PROFILES) {
     const rule = renderCollaborationRule({ profile });
     assert.match(rule, /color palette, typography, layout\/UX direction.*real-device acceptance/u);
-    assert.match(rule, /interaction bug fixes.*a11y.*iOS Safari.*WeChat WebView.*BFCache/u);
-    assert.match(rule, /performance.*dead-CSS pruning.*Playwright\/Node/u);
+    if (profile === 'auto') {
+      assert.match(rule, /AGY handles routine engineering implementation, UI\/frontend/u);
+      assert.match(rule, /Adaptive Implementation Split.*autopilot\.posture/u);
+      assert.match(rule, /^5\. .*`flagship`\/`high`.*`flagship`\/`ultra`/mu);
+    } else {
+      assert.match(rule, /interaction bug fixes.*a11y.*iOS Safari.*WeChat WebView.*BFCache/u);
+      assert.match(rule, /performance.*dead-CSS pruning.*Playwright\/Node/u);
+      assert.match(rule, /`abundant`.*non-visual.*>1 file or 40\+ lines.*test or command/u);
+      if (profile === 'eco') assert.match(rule, /^5\. .*Sol audit tier/mu);
+      else assert.match(rule, /^5\. .*`astra`\/`high`.*`astra`\/`ultra`/mu);
+    }
     assert.match(rule, /Forbid unrequested visual, layout, palette, or styling drift unless/u);
-    assert.match(rule, /`abundant`.*non-visual.*>1 file or 40\+ lines.*test or command/u);
     assert.match(rule, /trivial edits under two minutes.*renames.*docs.*unaligned requirements/u);
     assert.match(rule, /^5\. .*link\/reference.*query-plan.*chaos\/fuzz.*I\/O-.*compute-heavy/mu);
     assert.match(rule, /^5\. .*background.*`send --readonly --restricted`.*in-memory scripts/mu);
-    if (profile === 'eco') assert.match(rule, /^5\. .*Sol audit tier/mu);
-    else assert.match(rule, /^5\. .*`astra`\/`high`.*`astra`\/`ultra`/mu);
     assert.match(rule, /`ultra`.*cannot write workspace files.*jobs\/<id>\.result\.md/u);
     assert.match(rule, /writable blueprint.*scratch file.*<= 2 KB.*P0\/P1.*report path/u);
     assert.match(rule, /30–60m.*`cospan send`.*120m.*NEVER pass `--effort persistent`/u);
@@ -103,8 +111,12 @@ test('profiles delegate verifiable frontend work and keep large reports out of c
 test('design review precedes implementation without changing profile model routing', () => {
   for (const profile of RULE_PROFILES) {
     const rule = renderCollaborationRule({ profile });
-    const model = profile === 'eco' ? 'sol' : 'astra';
-    assert.match(rule, /deep refactors +\| After read-only review, `continue` or `fork`/u);
+    const model = profile === 'eco' ? 'sol' : profile === 'auto' ? 'flagship' : 'astra';
+    if (profile === 'auto') {
+      assert.match(rule, /creative ceiling +\| After read-only review, `continue` or `fork`/u);
+    } else {
+      assert.match(rule, /deep refactors +\| After read-only review, `continue` or `fork`/u);
+    }
     assert.ok(rule.includes(`send --readonly --restricted --to codex --model ${model}`));
     assert.match(
       rule,
@@ -112,7 +124,7 @@ test('design review precedes implementation without changing profile model routi
     );
     assert.match(rule, /inspect the codebase.*trade-offs.*aligned with the user.*warm session/u);
     assert.match(rule, /continue --id <job-id> --writable --restricted.*fork.*competing designs/u);
-    if (profile === 'astra' || profile === 'thorough') {
+    if (profile === 'auto' || profile === 'astra' || profile === 'thorough') {
       assert.match(rule, /leave the architecture open.*challenge assumptions.*test each design/u);
     }
   }
@@ -270,9 +282,9 @@ test('the wait recipe keeps Windows jobs attached and bounds POSIX waits', () =>
 
 test('profile validation and default asset retain their public contracts', () => {
   assert.equal(validateProfileName(' EcO  '), 'eco');
-  assert.throws(() => validateProfileName('fast'), /Choose eco, balanced, thorough/u);
+  assert.throws(() => validateProfileName('fast'), /Choose auto, eco, balanced, thorough, astra/u);
   assert.equal(parseRuleHeader(''), null);
   assert.equal(parseRuleHeader('\n' + renderCollaborationRule()), null);
   const asset = fs.readFileSync(new URL('../../assets/agy-codex-rule.md', import.meta.url), 'utf8');
-  assert.equal(asset, renderCollaborationRule({ profile: 'balanced', permissions: 'restricted' }));
+  assert.equal(asset, renderCollaborationRule({ profile: 'auto', permissions: 'restricted' }));
 });

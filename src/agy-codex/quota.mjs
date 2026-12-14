@@ -4,6 +4,12 @@ import path from 'node:path';
 import { resolveCodexHome } from '../runtime/targets/codex-models-cache.mjs';
 import { PACKAGE_VERSION } from '../runtime/targets/package-bin.mjs';
 import { buildSpawnCommand, resolveTargetBinary } from '../runtime/targets/registry.mjs';
+import {
+  buildAutopilotContext,
+  evaluateQuotaPacing,
+  formatAutopilotLines,
+  runPassiveHeartbeat,
+} from './autopilot.mjs';
 
 const HOUR = 3600;
 const MAX_RESPONSE_BYTES = 2 * 1024 * 1024;
@@ -28,11 +34,13 @@ function sensitiveValues(raw) {
 }
 
 function redactProjected(data, secrets) {
-  if (!secrets.length) return data;
   for (const [key, value] of Object.entries(data)) {
     if (value && typeof value === 'object') redactProjected(value, secrets);
-    else if (typeof value === 'string' && secrets.some((s) => value.includes(s))) {
-      data[key] = '[redacted]';
+    else if (typeof value === 'string') {
+      data[key] =
+        secrets.length && secrets.some((s) => value.includes(s))
+          ? '[redacted]'
+          : value.replace(TOKEN, '[redacted]');
     }
   }
   return data;
@@ -485,9 +493,26 @@ async function readLive(binary, env, timeoutMs) {
   }
 }
 
-function report(source, { ordinary, ...data }, liveError, secrets) {
-  const quota = { ok: source !== 'unavailable', source, live_error: liveError, ...data };
-  return redactProjected({ ...quota, advisory: advisory(quota, ordinary) }, secrets);
+function report(source, { ordinary, ...data }, liveError, secrets, context = {}) {
+  const base = { ok: source !== 'unavailable', source, live_error: liveError, ...data };
+  const { windows, pacing } = evaluateQuotaPacing(base, ordinary);
+  const quota = { ...base, windows };
+  const { models, autopilot } = buildAutopilotContext({ ...context, quota, pacing });
+  return redactProjected(
+    { ...quota, advisory: advisory(quota, ordinary), pacing, models, autopilot },
+    secrets
+  );
+}
+
+function hasLiveQuotaPayload(data) {
+  return Boolean(
+    data.windows.length ||
+    data.credits ||
+    data.plan_type ||
+    data.reset_credits ||
+    data.individual_limit ||
+    denied(data)
+  );
 }
 
 export async function readCodexQuota({
@@ -498,8 +523,11 @@ export async function readCodexQuota({
   env = process.env,
   now,
   codexBinary,
+  mappings = null,
+  pinnedTiers = null,
 } = {}) {
   const home = resolveCodexHome(codexHome, env);
+  const context = { codexHome: home, env, mappings, pinnedTiers };
   let liveError = null;
   let secrets = [];
   if (!offline) {
@@ -509,16 +537,9 @@ export async function readCodexQuota({
       const sampled = now ?? Date.now();
       secrets = sensitiveValues(result);
       const data = normalize(result ?? {}, sampled);
-      if (
-        data.windows.length ||
-        data.credits ||
-        data.plan_type ||
-        data.reset_credits ||
-        data.individual_limit ||
-        denied(data)
-      ) {
+      if (hasLiveQuotaPayload(data)) {
         data.captured_at = new Date(sampled).toISOString();
-        return report('live', data, null, secrets);
+        return report('live', data, null, secrets, context);
       }
       liveError = error ?? 'Codex did not return ChatGPT rate limits for this account.';
     } catch {
@@ -527,13 +548,18 @@ export async function readCodexQuota({
   }
   const sampled = now ?? Date.now();
   const data = readCache(path.resolve(sessionsDir || path.join(home, 'sessions')), sampled);
-  if (data) return report('offline_cache', data, liveError, secrets);
+  if (data) return report('offline_cache', data, liveError, secrets, context);
   return report(
     'unavailable',
     { captured_at: null, ...normalize({}, sampled) },
     liveError,
-    secrets
+    secrets,
+    context
   );
+}
+
+export function emitPassiveCodexHeartbeat(job, options = {}) {
+  return runPassiveHeartbeat(job, readCodexQuota, options);
 }
 
 function duration(seconds) {
@@ -608,7 +634,8 @@ export function formatQuota(data, { compact = false } = {}) {
   lines.push(
     ...formatCards(data, compact),
     `Advisory: ${advice.tier} · suggested effort: ${advice.recommended_effort}`,
-    ...advice.notes.map((note) => `  ${note}`)
+    ...advice.notes.map((note) => `  ${note}`),
+    ...formatAutopilotLines(data, { compact })
   );
   return lines.join('\n');
 }

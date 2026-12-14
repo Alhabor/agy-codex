@@ -1,5 +1,12 @@
-import { readCodexModelsCache } from '../runtime/targets/codex-models-cache.mjs';
-import { configCodexHome, resolveTargetRouting } from '../runtime/targets/config.mjs';
+import {
+  readCodexModelsCache,
+  resolveCodexSemanticRole,
+} from '../runtime/targets/codex-models-cache.mjs';
+import {
+  configCodexContext,
+  configCodexHome,
+  resolveTargetRouting,
+} from '../runtime/targets/config.mjs';
 import { PROFILE_DETAILS } from './rule-profiles.mjs';
 
 const legacyAstra = { model: 'astra', askModel: 'astra', effort: 'high', askEffort: 'low' };
@@ -22,6 +29,54 @@ export function astraEfforts(config, pending) {
     );
   }
   return efforts;
+}
+
+export function autoEfforts(config, pendingMappings = null) {
+  const codexHome = configCodexHome(config);
+  const context = configCodexContext(config, { codexHome });
+  const { models } = readCodexModelsCache(codexHome);
+  const merged = { ...config?.mappings?.codex, ...(pendingMappings ?? {}) };
+  const baseMappings = pendingMappings
+    ? resolveTargetRouting('codex', { mappings: { codex: merged } }, { codexHome }).mappings
+    : config?.mappings?.codex;
+  const effectivePinned = new Set(context.pinnedTiers ?? []);
+  for (const [tier, slug] of Object.entries(pendingMappings ?? {})) {
+    if (slug === 'auto') effectivePinned.delete(tier);
+    else if (slug) effectivePinned.add(tier);
+  }
+  const flagshipSlug =
+    resolveCodexSemanticRole(
+      'flagship',
+      models,
+      baseMappings,
+      context.apiKeyMode,
+      effectivePinned
+    ) ?? baseMappings?.astra;
+  const workhorseSlug =
+    resolveCodexSemanticRole(
+      'workhorse',
+      models,
+      baseMappings,
+      context.apiKeyMode,
+      effectivePinned
+    ) ?? baseMappings?.sol;
+  const levelsFor = (slug) =>
+    models.find((entry) => entry.slug === slug)?.supported_reasoning_levels;
+  const flagship = planAstraEfforts(levelsFor(flagshipSlug));
+  if (!flagship) {
+    throw new Error(
+      `${flagshipSlug} only advertises persistent. Choose a model with a routine effort via ` +
+        '`--model-map astra=<slug>`.'
+    );
+  }
+  const workhorse = planAstraEfforts(levelsFor(workhorseSlug)) ?? planAstraEfforts(null);
+  return { flagship, workhorse };
+}
+
+export function profileEfforts(profile, config, mappings = null) {
+  if (profile === 'astra') return astraEfforts(config, mappings?.astra);
+  if (profile === 'auto') return autoEfforts(config, mappings);
+  return undefined;
 }
 
 export function planAstraEfforts(advertised) {

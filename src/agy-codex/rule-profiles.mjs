@@ -1,7 +1,7 @@
 import { cliCommandPrefix } from '../runtime/targets/package-bin.mjs';
 
-export const RULE_PROFILES = Object.freeze(['eco', 'balanced', 'thorough', 'astra']);
-export const DEFAULT_PROFILE = 'balanced';
+export const RULE_PROFILES = Object.freeze(['auto', 'eco', 'balanced', 'thorough', 'astra']);
+export const DEFAULT_PROFILE = 'auto';
 
 export const CODEX_DISPATCH_RULE =
   '**Never invoke raw `codex exec` directly** or through shell scripts, helper wrappers, ' +
@@ -10,24 +10,48 @@ export const CODEX_DISPATCH_RULE =
   'Route every headless Codex invocation through `cospan` ' +
   '(`send`, `continue`, `fork`, `ask`, or `flow`).';
 
-export function renderQuotaPolicy(cmd) {
+export function renderQuotaPolicy(cmd, profile) {
   // Keep the installed command's shell quoting, including escaped PowerShell apostrophes.
   const script = /cospan\.mjs(?=["']$)/u;
   const cli = script.test(cmd) ? cmd.replace(script, 'agy-codex.mjs') : 'agy-codex';
-  return [
+  const lines = [
     `**Codex quota.** Run \`${cli} quota --json\` (read-only, zero model tokens) when asked ` +
-      'about remaining usage, reset times or reset credits (重置卡), and before heavy ' +
-      'multi-job runs or `astra` bursts at `max` or `ultra`. Check `source` and `advisory`. ' +
-      'Offline snapshots may be stale and cannot show reset credits.',
+      'about remaining usage, reset times or reset credits (重置卡), and before non-trivial ' +
+      'batches, multi-job runs, or `flagship`/`astra` bursts at `max` or `ultra`. Check ' +
+      '`source`, `advisory`, `pacing`, and `autopilot`. Offline snapshots may be stale and ' +
+      'cannot show reset credits.',
     '',
-    '- `abundant`, a reset soon or a credit expiring within 48h allows profile defaults ' +
-      'or higher effort for hard tasks while quota is available. Flag expiring credits.',
-    '- `tight` calls for `sol` with `low` or `medium` effort. Reserve Codex for high-stakes ' +
-      'audits and stuck loops.',
+    '- `surplus` / `abundant` (low burn pace, near reset, or a credit expiring within 48h): ' +
+      'profile defaults or higher effort for hard tasks are fine while quota is available. ' +
+      'Flag expiring credits.',
+    ...(profile === 'auto'
+      ? [
+          '- `balanced` (steady pace): AGY leads routine implementation (~60–70% target: ' +
+            'standard multi-file features, UI, scripts, tests, docs, normal refactors); reserve ' +
+            'Codex `flagship` for Design-First architecture, high-stakes readonly audits, ' +
+            '2-failure stuck loops, and high-ceiling creative/algorithm work.',
+          '- `conserve` (burning ahead of weekly pace): AGY automatically absorbs ~80%+ of ' +
+            'coding; limit Codex to high-stakes readonly audits, stuck loops, and explicit user ' +
+            'requests. Avoid `max`/`ultra` unless confirmed.',
+        ]
+      : []),
+    '- `tight` calls for `workhorse` (`sol`) with `low` or `medium` effort. Reserve Codex for ' +
+      'high-stakes audits and stuck loops.',
     '- `exhausted` always takes priority. Pause Codex dispatch and report the reset time ' +
       'and whether reset credits are available. **Never automatically consume or redeem a ' +
       'reset credit.**',
-  ].join('\n');
+    ...(profile === 'auto'
+      ? [
+          `- **Hands-off model & pacing notices.** Same-family minor updates auto-resolve via ` +
+            '`models_cache.json` silently. Only when `autopilot.ask_user` (or a passive ' +
+            '`[agy-codex]` stderr notice) surfaces a structural change (new model family or ' +
+            'workhorse generation, retiring configured model, severe over-pace/exhaustion, or ' +
+            'expiring reset credit), ask the user concisely once, apply on approval, and run ' +
+            `\`${cli} quota --ack <id>\` so the user is never asked twice.`,
+        ]
+      : []),
+  ];
+  return lines.join('\n');
 }
 
 export function renderCodexDelegationTracks(cmd, waitFlag = '') {
@@ -56,8 +80,10 @@ export function renderCodexDelegationTracks(cmd, waitFlag = '') {
 }
 
 function architecturePolicy(profile) {
-  const model = profile === 'eco' ? 'Sol' : 'Astra';
-  const auditCommand = `send --readonly --restricted --to codex --model ${model.toLowerCase()}`;
+  const isAuto = profile === 'auto';
+  const model = profile === 'eco' ? 'Sol' : isAuto ? 'Astra (`flagship`)' : 'Astra';
+  const modelArg = profile === 'eco' ? 'sol' : isAuto ? 'flagship' : 'astra';
+  const auditCommand = `send --readonly --restricted --to codex --model ${modelArg}`;
   const fallback = profile ? '' : 'Use Sol instead under the `eco` profile. ';
   const review =
     '**Design first.** For complex architecture, concurrency, algorithms, 3D or physics ' +
@@ -65,14 +91,19 @@ function architecturePolicy(profile) {
     `designs with trade-offs (\`${auditCommand}\`). `;
   const depth = ['eco', 'balanced'].includes(profile)
     ? ''
-    : 'AGY must leave the architecture open. Ask Astra to identify constraints, challenge ' +
+    : 'AGY must leave the architecture open. Ask the reviewer to identify constraints, challenge ' +
       'assumptions and explain how to test each design before choosing one. ';
+  const followUp = isAuto
+    ? 'Once aligned with the user, implement routine modules locally in AGY (especially in ' +
+      '`balanced`/`conserve` postures) or continue complex/stateful work in that exact warm ' +
+      'session with `continue --id <job-id> --writable --restricted` or `fork` competing designs. '
+    : 'Once aligned with the user, implement in that exact warm session with ' +
+      '`continue --id <job-id> --writable --restricted` or `fork` competing designs. ';
   return (
     review +
     fallback +
     depth +
-    'Once aligned with the user, implement in that exact warm session with ' +
-    '`continue --id <job-id> --writable --restricted` or `fork` competing designs. ' +
+    followUp +
     'Read-only access persists until explicitly changed with `--writable`.'
   );
 }
@@ -81,7 +112,7 @@ export function renderCodexPolicy(cmd, profile) {
   return [
     architecturePolicy(profile),
     CODEX_DISPATCH_RULE,
-    renderQuotaPolicy(cmd),
+    renderQuotaPolicy(cmd, profile),
     '**Headless time limits.** Budget 30–60m for routine `cospan send` jobs (default 60m, ' +
       'hard ceiling 120m). Cap effort at `max` for complex builds or `ultra` for large audits. ' +
       '**NEVER pass `--effort persistent` for routine jobs.** Only when the user explicitly ' +
@@ -143,6 +174,56 @@ function routing(tiers) {
 const quick = { model: 'sol', effort: 'low' };
 
 export const PROFILE_DETAILS = {
+  auto: {
+    label: 'Autopilot',
+    defaultEffort: 'medium',
+    summary:
+      'Balance Antigravity and Codex automatically from live quota pacing and ' +
+      'auto-discovered models.',
+    bestFor:
+      'Hands-off day-to-day work that preserves flagship quality without draining Codex early.',
+    routing: [
+      {
+        task: 'Quick sanity check / trade-off Q&A',
+        command: 'ask',
+        model: 'workhorse',
+        effort: 'low',
+        alternative: (t) => `\`flagship\`/\`${t('low', 'flagship')}\` in \`surplus\``,
+      },
+      {
+        task: 'Scoped build (when offloading in surplus/balanced)',
+        command: 'send',
+        model: 'workhorse',
+        effort: 'medium',
+        alternative: (t) =>
+          `\`flagship\`/\`${t('high', 'flagship')}\` in \`surplus\`; ` +
+          'keep in AGY during `conserve`',
+      },
+      {
+        task: 'High-stakes plan/diff adversarial audit',
+        command: audit,
+        model: 'flagship',
+        effort: 'high',
+        alternative: (t) => `\`workhorse\`/\`${t('medium', 'workhorse')}\` in \`tight\``,
+      },
+      {
+        task: 'Complex architecture, concurrency, algorithms, creative ceiling',
+        command: 'continue',
+        model: 'flagship',
+        effort: 'high',
+        alternative: (t) =>
+          `up to \`${t('max', 'flagship')}\` for hard tasks in \`surplus\`/\`balanced\``,
+      },
+      {
+        task: 'Repo-wide empirical verification / chaos audits',
+        command: audit,
+        model: 'flagship',
+        effort: 'high',
+        alternative: (t) =>
+          `\`${t('ultra', 'flagship')}\` only for repo-wide audits in \`surplus\`/\`balanced\``,
+      },
+    ],
+  },
   eco: {
     label: 'Eco',
     defaultEffort: 'medium',
@@ -268,46 +349,36 @@ function renderWaitPolicy(platform, cmd) {
   ];
 }
 
-export function renderCollaborationRule({
-  profile = DEFAULT_PROFILE,
-  permissions = 'restricted',
-  platform = 'posix',
-  cospanBin = null,
-  efforts,
-} = {}) {
-  profile = validateProfileName(profile);
-  if (!Object.hasOwn(PERMISSION_GUIDANCE, permissions)) {
-    throw new Error(`Invalid permissions "${permissions}". Choose restricted or unrestricted.`);
+function renderProactiveTriggers(profile, tier) {
+  if (profile === 'auto') {
+    return [
+      '1. **High-Stakes Read-Only Gate.** Audit plans or diffs involving persistence or ' +
+        'migrations, concurrency, locks, state machines, auth, security, permissions, payments, ' +
+        'external APIs, or core shared modules. Use `send --readonly --restricted` with ' +
+        `\`flagship\`/\`${tier('high', 'flagship')}\` ` +
+        `(or \`workhorse\`/\`${tier('medium', 'workhorse')}\` in \`tight\`).`,
+      '2. **Adaptive Implementation Split (Pacing-Driven).** Obey `autopilot.posture` from ' +
+        '`agy-codex quota --json` instead of static line counts: in `balanced`/`conserve`/' +
+        '`tight`, AGY implements routine multi-file features, UI, scripts, tests, docs and ' +
+        'normal refactors locally; in `surplus`, proactively offload verifiable multi-file ' +
+        `non-visual work to \`flagship\`/\`${tier('high', 'flagship')}\` ` +
+        `(or \`workhorse\`/\`${tier('medium', 'workhorse')}\`).`,
+      '3. **Stuck-Loop Circuit Breaker.** After two failed attempts at the same bug, test, or ' +
+        'runtime error, stop retrying. Use `send --readonly --restricted` with the exact repro ' +
+        'command and both failed hypotheses.',
+      '4. **Conflict-Free Parallel Fan-Out.** When two or more tasks have disjoint file ' +
+        'ownership and posture is `surplus` (or targeted in `balanced`), dispatch independently ' +
+        'using the platform’s wait recipe below. Trim fan-out first in `conserve`.',
+      '5. **Large-Repo Empirical Verification & Simulation Audits.** Dispatch full-repo ' +
+        'link/reference audits, large query-plan verification, chaos/fuzz testing and other ' +
+        'I/O- or compute-heavy checks in the background with `send --readonly --restricted`. ' +
+        'Use in-memory scripts to keep raw data out of Gemini’s context. Use ' +
+        `\`flagship\`/\`${tier('high', 'flagship')}\` for verification, or ` +
+        `\`flagship\`/\`${tier('ultra', 'flagship')}\` ` +
+        'for repo-wide audits only when `surplus`/`balanced`.',
+    ];
   }
-  const details = PROFILE_DETAILS[profile];
-  const tier = (level) => (profile === 'astra' ? (efforts?.[level] ?? level) : level);
-  const rows = details.routing.map((row) => ({ ...row, effort: tier(row.effort) }));
-  const cmd = cospanBin === null ? 'cospan' : cliCommandPrefix(cospanBin);
   return [
-    `<!-- agy-codex-profile: ${profile} | permissions: ${permissions} | generated by agy-codex -->`,
-    '',
-    '# AGY → Codex collaboration',
-    '',
-    '## Division of Labor & Single-Translator UX',
-    '',
-    renderCodexDelegationTracks(cmd, platform === 'win32' ? ' --wait' : ''),
-    '',
-    '- **AGY** owns requirements and user communication. For engineering tasks, AGY also ' +
-      'owns visual aesthetics, color palette, typography, layout/UX direction and visual ' +
-      'and real-device acceptance. Perform independent acceptance with `git diff` (or direct ' +
-      'inspection of modified files in non-git workspaces) and tests.',
-    '- **Codex** handles engineering implementation, reviews and debugging. Delegate frontend ' +
-      'state-machine and interaction bug fixes, accessibility (a11y), cross-browser and ' +
-      'platform compatibility (iOS Safari, WeChat WebView, BFCache), bundle and performance ' +
-      'optimization, dead-CSS pruning, and Playwright/Node automated verification scripts.',
-    '- Explain findings concisely in the user’s language. Preserve material disagreements, ' +
-      'evidence and uncertainty. Omit raw logs unless requested.',
-    '',
-    '## Proactive Auto-Trigger Policy',
-    '',
-    'Check quota and the anti-triggers below. Invoke `cospan-codex` proactively when any ' +
-      'of these signals applies.',
-    '',
     '1. **High-Stakes Read-Only Gate.** Audit plans or diffs involving persistence or ' +
       'migrations, concurrency, locks, state machines, auth, security, permissions, payments, ' +
       'external APIs, or core shared modules. Use `send --readonly --restricted` with the ' +
@@ -334,6 +405,67 @@ export function renderCollaborationRule({
         : `Use \`astra\`/\`${tier('high')}\` for verification or ` +
           `\`astra\`/\`${tier('ultra')}\` for large audits when ` +
           'available and quota allows. Otherwise use the profile’s audit tier.'),
+  ];
+}
+
+export function renderCollaborationRule({
+  profile = DEFAULT_PROFILE,
+  permissions = 'restricted',
+  platform = 'posix',
+  cospanBin = null,
+  efforts,
+} = {}) {
+  profile = validateProfileName(profile);
+  if (!Object.hasOwn(PERMISSION_GUIDANCE, permissions)) {
+    throw new Error(`Invalid permissions "${permissions}". Choose restricted or unrestricted.`);
+  }
+  const details = PROFILE_DETAILS[profile];
+  const tier = (level, model = 'flagship') => {
+    if (profile === 'astra') return efforts?.[level] ?? level;
+    if (profile !== 'auto' || !efforts) return level;
+    const roleMap = efforts.flagship || efforts.workhorse ? efforts[model] : efforts;
+    return roleMap?.[level] ?? level;
+  };
+  const rows = details.routing.map((row) => ({
+    ...row,
+    effort: tier(row.effort, row.model),
+    alternative: typeof row.alternative === 'function' ? row.alternative(tier) : row.alternative,
+  }));
+  const cmd = cospanBin === null ? 'cospan' : cliCommandPrefix(cospanBin);
+  const codexRoleLine =
+    profile === 'auto'
+      ? '- **Codex** handles high-leverage architecture reviews, adversarial audits, stuck-loop ' +
+        'debugging, creative/3D/algorithm ceiling tasks, and overflow builds when quota posture ' +
+        'is `surplus`. AGY handles routine engineering implementation, UI/frontend, scripts, ' +
+        'tests and refactors locally when posture is `balanced` or tighter.'
+      : '- **Codex** handles engineering implementation, reviews and debugging. Delegate ' +
+        'frontend state-machine and interaction bug fixes, accessibility (a11y), cross-browser ' +
+        'and platform compatibility (iOS Safari, WeChat WebView, BFCache), bundle and ' +
+        'performance optimization, dead-CSS pruning, and Playwright/Node automated verification ' +
+        'scripts.';
+  return [
+    `<!-- agy-codex-profile: ${profile} | permissions: ${permissions} | generated by agy-codex -->`,
+    '',
+    '# AGY → Codex collaboration',
+    '',
+    '## Division of Labor & Single-Translator UX',
+    '',
+    renderCodexDelegationTracks(cmd, platform === 'win32' ? ' --wait' : ''),
+    '',
+    '- **AGY** owns requirements and user communication. For engineering tasks, AGY also ' +
+      'owns visual aesthetics, color palette, typography, layout/UX direction and visual ' +
+      'and real-device acceptance. Perform independent acceptance with `git diff` (or direct ' +
+      'inspection of modified files in non-git workspaces) and tests.',
+    codexRoleLine,
+    '- Explain findings concisely in the user’s language. Preserve material disagreements, ' +
+      'evidence and uncertainty. Omit raw logs unless requested.',
+    '',
+    '## Proactive Auto-Trigger Policy',
+    '',
+    'Check quota and the anti-triggers below. Invoke `cospan-codex` proactively when any ' +
+      'of these signals applies.',
+    '',
+    ...renderProactiveTriggers(profile, tier),
     '',
     '**Anti-triggers.** Keep trivial edits under two minutes, renames, copy or docs, visual ' +
       'design polish, and unaligned requirements in AGY. Stop automatic delegation after ' +
@@ -348,8 +480,9 @@ export function renderCollaborationRule({
     '',
     renderCodexPolicy(cmd, profile),
     '',
-    'Codex’s local `models_cache.json` supplies new GPT versions for automatic routing ' +
-      'and new reasoning levels without manual config edits. Honor explicit model pins.',
+    'Codex’s local `models_cache.json` supplies new GPT versions, semantic capability roles ' +
+      '(`flagship`, `workhorse`, `light`), and new reasoning levels for automatic routing ' +
+      'without manual config edits. Honor explicit model pins.',
     '',
     'When the user says “Update agy-codex” or “帮我更新一下 agy-codex”, first run ' +
       '`agy-codex doctor`. If the shim is unavailable, run ' +

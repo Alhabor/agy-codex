@@ -3,11 +3,13 @@ import os from 'node:os';
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import {
+  CODEX_SEMANTIC_ROLES,
   CODEX_TIERS,
   checkCodexModelEffort,
   readCodexModelsCache,
   resolveCodexHome,
   resolveCodexMappings,
+  resolveCodexSemanticRole,
   usesCodexApiKey,
 } from './codex-models-cache.mjs';
 
@@ -16,12 +18,18 @@ const codexContexts = new WeakMap();
 export function configCodexHome(config) {
   return codexContexts.get(config)?.codexHome;
 }
-
+export function configCodexPinned(config) {
+  return codexContexts.get(config)?.pinnedTiers ?? null;
+}
 export function configCodexContext(config, { codexHome, env } = {}) {
   const saved = codexContexts.get(config);
   const home = resolveCodexHome(codexHome ?? saved?.codexHome, env);
   if (!env && home === saved?.codexHome) return saved;
-  return { codexHome: home, apiKeyMode: usesCodexApiKey({ codexHome: home, env }) };
+  return {
+    codexHome: home,
+    apiKeyMode: usesCodexApiKey({ codexHome: home, env }),
+    pinnedTiers: saved?.pinnedTiers ?? null,
+  };
 }
 
 export const TARGET_MODEL_SHORTCUTS = {
@@ -33,23 +41,14 @@ export const TARGET_MODEL_SHORTCUTS = {
 };
 
 export const TARGET_EFFORTS = {
-  agy: {
-    values: ['low', 'medium', 'high', 'xhigh'],
-    qualifier: '`xhigh` on `neon`, `hydrogen`',
-  },
+  agy: { values: ['low', 'medium', 'high', 'xhigh'], qualifier: '`xhigh` on `neon`, `hydrogen`' },
   codex: {
     values: ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra', 'persistent'],
     qualifier: 'use `persistent` only with a model that supports it, such as `astra`',
   },
-  claude: {
-    values: ['low', 'medium', 'high', 'xhigh', 'max'],
-  },
-  dsh: {
-    values: ['off', 'low', 'high', 'max'],
-  },
-  grok: {
-    values: ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'],
-  },
+  claude: { values: ['low', 'medium', 'high', 'xhigh', 'max'] },
+  dsh: { values: ['off', 'low', 'high', 'max'] },
+  grok: { values: ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'] },
 };
 
 export function getTargetEffortValues(targetId, codexHome, catalog) {
@@ -162,17 +161,10 @@ export function cospanHomeDir() {
 
 export const configDir = cospanHomeDir;
 
-export function targetsFilePath() {
-  return path.join(cospanHomeDir(), 'targets.json');
-}
-
-export function globalConfigFilePath() {
-  return path.join(cospanHomeDir(), 'config.json');
-}
-
-export function realpathNative(targetPath) {
-  return (fs.realpathSync.native || fs.realpathSync)(targetPath);
-}
+export const targetsFilePath = () => path.join(cospanHomeDir(), 'targets.json');
+export const globalConfigFilePath = () => path.join(cospanHomeDir(), 'config.json');
+export const realpathNative = (targetPath) =>
+  (fs.realpathSync.native || fs.realpathSync)(targetPath);
 
 export function workspaceTrajectoryDir(workspaceRoot) {
   let canonical = workspaceRoot || process.cwd();
@@ -187,9 +179,8 @@ export function workspaceTrajectoryDir(workspaceRoot) {
   return path.join(cospanHomeDir(), 'trajectories', `${baseSlug}-${hash}`);
 }
 
-export function trajectoryConfigFilePath(workspaceRoot) {
-  return path.join(workspaceTrajectoryDir(workspaceRoot), 'config.json');
-}
+export const trajectoryConfigFilePath = (workspaceRoot) =>
+  path.join(workspaceTrajectoryDir(workspaceRoot), 'config.json');
 
 export function workspaceConfigCandidates(workspaceRoot) {
   if (!workspaceRoot) return [];
@@ -339,26 +330,44 @@ export function resolveTargetRouting(targetId, config, { overrides, codexHome, e
     return { defaults, mappings };
   }
 
-  let baseline;
+  let state;
+  const loadBaseline = () => {
+    if (!state) {
+      const ctx = configCodexContext(config, { codexHome, env });
+      const catalog = readCodexModelsCache(ctx.codexHome);
+      const base = resolveCodexMappings(
+        catalog.models,
+        BUILTIN_CONFIG.mappings.codex,
+        ctx.apiKeyMode
+      );
+      state = { ctx, catalog, base };
+    }
+    return state;
+  };
   function resolve(group, field, tier) {
     const key = `${group}.codex.${field}`;
     const pin = overrides?.[key];
     const value = overrides ? pin?.value : config?.[group]?.codex?.[field];
     if (value !== undefined && value !== 'auto' && !isLegacyDefault(key, pin)) {
-      // Resolve defaults only after all shortcut mappings (including user pins) are known.
-      if (group === 'defaults' && value !== 'inherit' && Object.hasOwn(mappings, value)) {
-        return mappings[value];
+      if (group === 'defaults' && value !== 'inherit') {
+        if (Object.hasOwn(mappings, value)) return mappings[value];
+        if (CODEX_SEMANTIC_ROLES.includes(value)) {
+          const { catalog, ctx } = loadBaseline();
+          return resolveCodexSemanticRole(
+            value,
+            catalog.models,
+            mappings,
+            ctx.apiKeyMode,
+            ctx.pinnedTiers
+          );
+        }
       }
       return value;
     }
     if (value === undefined && group === 'defaults') return mappings.sol;
-    if (!baseline) {
-      const context = configCodexContext(config, { codexHome, env });
-      const { models } = readCodexModelsCache(context.codexHome);
-      baseline = resolveCodexMappings(models, BUILTIN_CONFIG.mappings.codex, context.apiKeyMode);
-    }
-    if (pin) pin.effective_value = baseline[tier];
-    return baseline[tier];
+    const resolved = loadBaseline().base[tier];
+    if (pin) pin.effective_value = resolved;
+    return resolved;
   }
   for (const tier of CODEX_TIERS) mappings[tier] = resolve('mappings', tier, tier);
   for (const field of ['model', 'askModel']) defaults[field] = resolve('defaults', field, 'sol');
@@ -409,7 +418,14 @@ export function loadEffectiveConfig({
     applyLayer('explicit', resolved, data);
   }
 
-  codexContexts.set(merged, configCodexContext(merged, { codexHome, env }));
+  const pinnedTiers = new Set(
+    CODEX_TIERS.filter((tier) => {
+      const key = `mappings.codex.${tier}`;
+      const pin = overrides[key];
+      return pin?.value && pin.value !== 'auto' && !isLegacyDefault(key, pin);
+    })
+  );
+  codexContexts.set(merged, { ...configCodexContext(merged, { codexHome, env }), pinnedTiers });
   const routing = resolveTargetRouting('codex', merged, { overrides });
   merged.mappings.codex = routing.mappings;
   merged.defaults.codex = routing.defaults;
@@ -428,9 +444,8 @@ export function resolveEffectivePermissions(
   return targetPerm ?? config?.permissions ?? BUILTIN_CONFIG.permissions;
 }
 
-export function resolveCodexDisableNotify(config) {
-  return Boolean(config?.defaults?.codex?.disableNotify);
-}
+export const resolveCodexDisableNotify = (config) =>
+  Boolean(config?.defaults?.codex?.disableNotify);
 
 export function ensureDefaultGlobalConfig() {
   const file = globalConfigFilePath();

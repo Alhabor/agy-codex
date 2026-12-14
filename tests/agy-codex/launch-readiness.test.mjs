@@ -262,21 +262,20 @@ test('doctor shows subagent model drift in text and JSON without failing --check
     path.join(codexHome, 'config.toml'),
     'model = "gpt-6.3-astra"\n[agents]\ndefault_subagent_model = "gpt-6.2-sol"\n'
   );
-  fs.writeFileSync(
-    path.join(codexHome, 'models_cache.json'),
-    JSON.stringify({ models: [{ slug: 'gpt-6.3-astra' }, { slug: 'gpt-6.2-sol' }] })
-  );
+  const cache = { models: [{ slug: 'gpt-6.3-astra' }, { slug: 'gpt-6.2-sol' }] };
+  fs.writeFileSync(path.join(codexHome, 'models_cache.json'), JSON.stringify(cache));
   const args = ['doctor', '--check', '--offline'];
   const report = resultJson(f.cli(...args, '--json'));
-  assert.equal(report.plugin.ready, true);
-  assert.equal(report.contractCheck.ok, true);
-  const { subagentModelDrift: drift, warnings } = report.codexConfig;
-  assert.equal(drift.code, 'subagent-model-version-drift');
-  assert.equal(drift.same_tier_available, false);
-  assert.ok(warnings.includes(drift.message));
+  assert.deepEqual([report.plugin.ready, report.contractCheck.ok], [true, true]);
+  const { subagentModelDrift: drift, notes, warnings } = report.codexConfig;
+  assert.deepEqual(
+    [drift.code, drift.same_tier_available, drift.severity, drift.actionable, warnings.length],
+    ['subagent-model-version-drift', false, 'info', false, 0]
+  );
+  assert.ok(notes.includes(drift.message));
   const output = f.cli(...args);
   assert.equal(output.status, 0, output.stderr);
-  assert.ok(output.stdout.includes(`Warning — ${drift.message}`));
+  assert.ok(output.stdout.includes(`Note — ${drift.message}`));
 });
 
 test('doctor reports effective workspace settings from a nested repository directory', (t) => {
@@ -310,7 +309,7 @@ test('Astra install, profile switches and doctor agree on send and ask defaults'
   const defaults = () => readJson(file).defaults.codex;
   const install = (...args) => resultJson(f.cli('install', '--no-bin-link', '--json', ...args));
   const profile = (name) => resultJson(f.cli('profile', name, '--json'));
-  assert.match(f.cli('--help').stdout, /--profile eco\|balanced\|thorough\|astra/u);
+  assert.match(f.cli('--help').stdout, /--profile auto\|eco\|balanced\|thorough\|astra/u);
   fs.mkdirSync(f.env.CODEX_HOME, { recursive: true });
   const cache = path.join(f.env.CODEX_HOME, 'models_cache.json');
   fs.writeFileSync(cache, JSON.stringify({ models: [{ slug: 'gpt-6.3-astra' }] }));

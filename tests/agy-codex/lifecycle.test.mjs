@@ -80,7 +80,7 @@ test('default install writes a restricted Codex-only bundle and stable default r
   });
   assert.equal(fs.existsSync(f.binDir), false);
   assert.deepEqual(readJson(f.stateFile), report.state);
-  assert.equal(report.state.profile, 'balanced');
+  assert.equal(report.state.profile, 'auto');
   assert.equal(report.state.withFlow, false);
   assert.equal(report.state.pluginDir, f.pluginDir);
   assert.deepEqual(report.shims, { skipped: true, reason: 'disabled' });

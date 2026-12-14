@@ -4,6 +4,8 @@ import os from 'node:os';
 import path from 'node:path';
 
 export const CODEX_TIERS = ['sol', 'terra', 'astra', 'luna'];
+export const CODEX_SEMANTIC_ROLES = ['flagship', 'workhorse', 'light'];
+const KNOWN_TIER_SET = new Set(CODEX_TIERS);
 const cache = new Map();
 
 export function parseGptGeneration(slug) {
@@ -130,6 +132,33 @@ function supportedEfforts(levels) {
   return [...efforts];
 }
 
+const SECRET_PATTERN = /eyJ[\w-]+\.[\w-]+\.[\w-]+|\bBearer\s+[\w.~+/-]+=*|\bsk-[\w-]+/giu;
+const LOCAL_PATH_PATTERN = /(?:\/(?:Users|home|var|tmp|private)\/[^\s,;)]+|[A-Za-z]:\\[^\s,;)]+)/gu;
+
+function cleanMetadataText(value, maxLen) {
+  if (typeof value !== 'string') return null;
+  const cleaned = value
+    .replace(SECRET_PATTERN, '[redacted]')
+    .replace(LOCAL_PATH_PATTERN, '[path]')
+    .replace(/\p{Cc}/gu, ' ')
+    .replace(/\s+/gu, ' ')
+    .trim();
+  if (!cleaned) return null;
+  return cleaned.length > maxLen ? `${cleaned.slice(0, maxLen - 1)}…` : cleaned;
+}
+
+function cleanModalities(values) {
+  if (!Array.isArray(values)) return [];
+  const items = [];
+  for (const item of values) {
+    if (typeof item === 'string' && /^[a-z0-9_-]{1,32}$/iu.test(item)) {
+      const normalized = item.toLowerCase();
+      if (!items.includes(normalized)) items.push(normalized);
+    }
+  }
+  return items;
+}
+
 function modelInfo(entry) {
   const slug = entry?.slug || entry?.id;
   if (!validSlug(slug)) return null;
@@ -137,6 +166,18 @@ function modelInfo(entry) {
   if (entry.visibility !== undefined) info.visibility = entry.visibility;
   if (Number.isFinite(entry.priority)) info.priority = entry.priority;
   if (typeof entry.supported_in_api === 'boolean') info.supported_in_api = entry.supported_in_api;
+  const displayName = cleanMetadataText(entry.display_name, 120);
+  if (displayName) info.display_name = displayName;
+  const description = cleanMetadataText(entry.description, 240);
+  if (description) info.description = description;
+  if (
+    typeof entry.default_reasoning_level === 'string' &&
+    /^[a-z0-9]+(?:-[a-z0-9]+)*$/u.test(entry.default_reasoning_level)
+  ) {
+    info.default_reasoning_level = entry.default_reasoning_level;
+  }
+  const modalities = cleanModalities(entry.input_modalities);
+  if (modalities.length) info.input_modalities = modalities;
   const model = upgradeTarget(entry);
   // Unrecognized retirement metadata is neither an active listing nor a usable redirect.
   if (entry.upgrade != null && !model) return null;
@@ -148,6 +189,207 @@ function modelInfo(entry) {
   const levels = supportedEfforts(entry.supported_reasoning_levels);
   if (levels.length) info.supported_reasoning_levels = levels;
   return info;
+}
+
+const FLAGSHIP_DESC = /\b(most capable|flagship|complex|deep|reasoning|professional|frontier)\b/iu;
+const WORKHORSE_DESC = /\b(everyday|go-to|coding|balanced|general|fast.*coding)\b/iu;
+const LIGHT_DESC = /\b(affordable|easier|simple|simpler|light|mini|cheap|spark|small)\b/iu;
+
+function isLegacyDescription(entry) {
+  return /\b(previous generation|legacy|older)\b/iu.test(entry?.description ?? '');
+}
+
+function capabilityDepth(entry) {
+  const levels = entry?.supported_reasoning_levels ?? [];
+  let score = 0;
+  if (levels.includes('persistent')) score += 3;
+  if (levels.includes('ultra')) score += 2;
+  if (levels.includes('max')) score += 1;
+  return score;
+}
+
+function compareUnknownCandidates(left, right) {
+  const leftGen = parseGptGeneration(left.slug);
+  const rightGen = parseGptGeneration(right.slug);
+  if (leftGen && rightGen) {
+    const diff = compareGenerations(rightGen, leftGen);
+    if (diff !== 0) return diff;
+  } else if (leftGen !== rightGen) {
+    return leftGen ? -1 : 1;
+  }
+  const depthDiff = capabilityDepth(right) - capabilityDepth(left);
+  if (depthDiff !== 0) return depthDiff;
+  return (left.priority ?? Number.MAX_VALUE) - (right.priority ?? Number.MAX_VALUE);
+}
+
+function isNewerGeneration(candidateSlug, baselineSlug) {
+  const candidate = parseGptGeneration(candidateSlug);
+  const baseline = parseGptGeneration(baselineSlug);
+  return Boolean(candidate && baseline && compareGenerations(candidate, baseline) > 0);
+}
+
+function isUnknownActiveFamily(entry) {
+  const parsed = parseGptGeneration(entry.slug);
+  return !parsed || !KNOWN_TIER_SET.has(parsed.tier);
+}
+
+function roleSummary(entry, fallbackSlug, { provisional = false, source }) {
+  return {
+    slug: entry?.slug ?? fallbackSlug,
+    provisional,
+    source,
+    ...(entry?.display_name ? { display_name: entry.display_name } : {}),
+    ...(entry?.supported_reasoning_levels
+      ? { supported_reasoning_levels: entry.supported_reasoning_levels }
+      : {}),
+    ...(entry?.default_reasoning_level
+      ? { default_reasoning_level: entry.default_reasoning_level }
+      : {}),
+    ...(entry?.input_modalities ? { input_modalities: entry.input_modalities } : {}),
+  };
+}
+
+const LIGHT_SLUG = /(?:^|[-_])(mini|nano|light|spark|luna)(?:$|[-_])/iu;
+
+function isLightEntry(entry) {
+  return LIGHT_DESC.test(entry?.description ?? '') || LIGHT_SLUG.test(entry?.slug ?? '');
+}
+
+function pickUnknownForRole(unknowns, role, usedSlugs, knownSlug) {
+  const fresh = unknowns.filter(
+    (entry) => !isLegacyDescription(entry) && !usedSlugs.has(entry.slug)
+  );
+  if (!fresh.length) return null;
+  const matcher =
+    role === 'flagship' ? FLAGSHIP_DESC : role === 'workhorse' ? WORKHORSE_DESC : LIGHT_DESC;
+  const matched = fresh.filter((entry) => {
+    const desc = entry.description ?? '';
+    if (role === 'flagship' && isLightEntry(entry)) return false;
+    if (role === 'workhorse' && isLightEntry(entry) && !WORKHORSE_DESC.test(desc)) return false;
+    if (matcher.test(desc)) return true;
+    if (role === 'flagship') return capabilityDepth(entry) >= 2 || entry.priority === 1;
+    if (role === 'workhorse') return capabilityDepth(entry) >= 1 && (entry.priority ?? 99) <= 5;
+    return false;
+  });
+  const nonLight = fresh.filter((entry) => !isLightEntry(entry));
+  const pool = matched.length ? matched : role === 'flagship' && !knownSlug ? nonLight : [];
+  pool.sort(compareUnknownCandidates);
+  const top = pool[0] ?? null;
+  if (!top) return null;
+  if (!knownSlug) return top;
+  if (isNewerGeneration(top.slug, knownSlug)) return top;
+  return null;
+}
+
+function directRolePin(mappings, role) {
+  if (!mappings || !Object.hasOwn(mappings, role)) return null;
+  return mappings[role] && mappings[role] !== 'auto' ? mappings[role] : null;
+}
+
+function fallbackActiveModel(active, role) {
+  if (!active.length) return null;
+  const pool = role === 'flagship' ? active.filter((entry) => !isLightEntry(entry)) : active;
+  return [...(pool.length ? pool : active)].sort(compareUnknownCandidates)[0] ?? null;
+}
+
+export function classifyCodexModels(
+  models = [],
+  apiKeyMode = false,
+  mappings = null,
+  pinned = null
+) {
+  const active = models.filter((entry) => isActiveCodexModel(entry, apiKeyMode));
+  const bySlug = new Map(models.map((entry) => [entry.slug, entry]));
+  const latestByTier = Object.fromEntries(
+    CODEX_TIERS.map((tier) => [tier, latestCodexModel(models, tier, apiKeyMode)])
+  );
+  const unknowns = active.filter(isUnknownActiveFamily).sort(compareUnknownCandidates);
+  const used = new Set();
+
+  const pickRole = (role, tierOrder, fallback) => {
+    const directPin = directRolePin(mappings, role);
+    if (directPin) {
+      used.add(directPin);
+      return roleSummary(bySlug.get(directPin), directPin, {
+        provisional: false,
+        source: `pin:${role}`,
+      });
+    }
+    const primaryTier = tierOrder[0];
+    const pinnedSlug = mappings?.[primaryTier];
+    const primaryLatest = latestByTier[primaryTier];
+    const latestKnown = tierOrder.map((tier) => latestByTier[tier]).find(Boolean) ?? null;
+    const explicitPin =
+      pinnedSlug &&
+      (pinned?.has?.(primaryTier) ||
+        (primaryLatest ? pinnedSlug !== primaryLatest : pinnedSlug !== fallback));
+    if (explicitPin) {
+      used.add(pinnedSlug);
+      return roleSummary(bySlug.get(pinnedSlug), pinnedSlug, {
+        provisional: false,
+        source: `pin:${primaryTier}`,
+      });
+    }
+    const unknownWinner = pickUnknownForRole(unknowns, role, used, latestKnown);
+    if (unknownWinner) {
+      used.add(unknownWinner.slug);
+      return roleSummary(unknownWinner, unknownWinner.slug, {
+        provisional: true,
+        source: 'inferred:unknown-family',
+      });
+    }
+    if (latestKnown) {
+      const matchedTier = tierOrder.find((tier) => latestByTier[tier] === latestKnown);
+      used.add(latestKnown);
+      return roleSummary(bySlug.get(latestKnown), latestKnown, {
+        provisional: false,
+        source: `tier:${matchedTier}`,
+      });
+    }
+    const activeFallback = fallbackActiveModel(active, role);
+    if (activeFallback) {
+      used.add(activeFallback.slug);
+      return roleSummary(activeFallback, activeFallback.slug, {
+        provisional: true,
+        source: 'fallback:active',
+      });
+    }
+    const fallbackSlug = pinnedSlug ?? fallback;
+    used.add(fallbackSlug);
+    return roleSummary(bySlug.get(fallbackSlug), fallbackSlug, {
+      provisional: !active.length,
+      source: 'fallback',
+    });
+  };
+
+  const flagship = pickRole('flagship', ['astra'], 'gpt-6.3-astra');
+  const workhorse = pickRole('workhorse', ['sol', 'terra'], 'gpt-6.2-sol');
+  const light = pickRole('light', ['luna', 'sol'], 'gpt-6-luna');
+
+  return {
+    active_count: active.length,
+    roles: { flagship, workhorse, light },
+    latest_by_tier: latestByTier,
+    unknown_families: unknowns.map((entry) => ({
+      slug: entry.slug,
+      ...(entry.display_name ? { display_name: entry.display_name } : {}),
+      ...(entry.priority !== undefined ? { priority: entry.priority } : {}),
+      ...(entry.supported_reasoning_levels
+        ? { supported_reasoning_levels: entry.supported_reasoning_levels }
+        : {}),
+    })),
+  };
+}
+
+export function resolveCodexSemanticRole(
+  role,
+  models = [],
+  mappings = null,
+  apiKeyMode = false,
+  pinned = null
+) {
+  if (!CODEX_SEMANTIC_ROLES.includes(role)) return null;
+  return classifyCodexModels(models, apiKeyMode, mappings, pinned).roles[role]?.slug ?? null;
 }
 
 function parseCache(text) {
