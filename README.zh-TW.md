@@ -193,7 +193,7 @@ _(Windows PowerShell 或未將 `~/.local/bin` 加入 `PATH` 時，請以 `node "
 agy-codex quota [--refresh] [--codex-only] [--agy-group gemini|3p] [--offline] [--json] [--ack <id>]
 ```
 
-`quota` 和 `doctor --quota` 透過 `agy usage --json` 查詢 AGY，不消耗模型 Token，冷啟動約需 13 秒。預設查看 Gemini，`--agy-group 3p` 可切換至 AGY 的 Claude/GPT 共用額度，與 Codex 額度彼此獨立。移除敏感資訊後，資料會在本機 `$COSPAN_HOME/agy-quota-cache.json` 快取 10 分鐘，各項額度重設時對應資料即失效。過期的每週額度資料不參與比較。更新失敗或離線時，若快取仍在 10 分鐘內，另一項仍有效的 `tight` 或 `exhausted` 限額會繼續限制派往該方的工作量。`--refresh` 強制更新，`--codex-only` 略過 AGY。離線模式與心跳檢查只讀取 AGY 快取。無法取得 AGY 資料時，僅依 Codex 的消耗節奏提供建議。
+`quota` 和 `doctor --quota` 透過 `agy usage --json` 查詢 AGY，不消耗模型 Token，冷啟動約需 13 秒。預設雙端平衡只對比你的**本機 Codex（ChatGPT 訂閱）**與 Antigravity 的 **Gemini** 額度；`--agy-group 3p` 僅用於只讀查看 Antigravity 內部的 Claude/3P 額度池（與本機 Codex 訂閱完全獨立）——`agy-codex` 底層只排程本機 `codex` CLI，未經使用者明確聲明絕不會擅自動用或切換至 AGY 內部 Claude 額度。移除敏感資訊後，資料會在本機 `$COSPAN_HOME/agy-quota-cache.json` 快取 10 分鐘，各項額度重設時對應資料即失效。過期的每週額度資料不參與比較。更新失敗或離線時，若快取仍在 10 分鐘內，另一項仍有效的 `tight` 或 `exhausted` 限額會繼續限制派往該方的工作量。`--refresh` 強制更新，`--codex-only` 略過 AGY。離線模式與心跳檢查只讀取 AGY 快取。無法取得 AGY 資料時，僅依 Codex 的消耗節奏提供建議。
 
 底層調度指令（`send`、`ask`、`wait`、`continue`、`fork`、`observe`、`result`、`cancel`、`restart`、`status`、`config`、`flow`）於 `cospan` 與 `agy-codex` 皆可使用；需要可編程工作流可於安裝時加 `--with-flow`。
 

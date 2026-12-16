@@ -193,7 +193,7 @@ _(Windows PowerShell 또는 `~/.local/bin`이 `PATH`에 없는 환경에서는 `
 agy-codex quota [--refresh] [--codex-only] [--agy-group gemini|3p] [--offline] [--json] [--ack <id>]
 ```
 
-`quota`와 `doctor --quota`는 `agy usage --json`을 사용합니다. 모델 토큰을 쓰지 않으며 콜드 스타트에 약 13초가 걸립니다. 기본값은 Gemini입니다. `--agy-group 3p`로 Codex와 별개인 AGY의 Claude/GPT 공용 할당량을 선택할 수 있습니다. 민감한 정보를 제거한 데이터는 로컬 `$COSPAN_HOME/agy-quota-cache.json`에 10분간 캐시되며 각 한도가 초기화될 때 해당 데이터가 만료됩니다. 만료된 주간 데이터는 비교에서 제외합니다. 갱신에 실패하거나 오프라인일 때도 캐시 저장 후 10분 이내에 다른 한도의 `tight` 또는 `exhausted` 상태가 여전히 유효하면 해당 쪽에 배정하는 작업량을 계속 제한합니다. `--refresh`로 다시 조회하거나 `--codex-only`로 AGY를 건너뜁니다. 오프라인 모드와 하트비트는 AGY 캐시만 사용합니다. AGY 데이터를 얻지 못하면 Codex 소진 속도만으로 판단합니다.
+`quota`와 `doctor --quota`는 `agy usage --json`을 사용합니다. 모델 토큰을 쓰지 않으며 콜드 스타트에 약 13초가 걸립니다. 기본 양방향 밸런싱은 로컬 **Codex(ChatGPT 구독)**와 Antigravity의 **Gemini** 할당량만 비교합니다. `--agy-group 3p`는 로컬 Codex와 별개인 Antigravity 내부 Claude/3P 할당량을 읽기 전용으로 확인하는 옵션이며, `agy-codex`는 로컬 `codex` CLI만 호출하고 사용자의 명시적 지시 없이는 AGY 내부 Claude 할당량을 자동으로 호출하거나 전환하지 않습니다. 민감한 정보를 제거한 데이터는 로컬 `$COSPAN_HOME/agy-quota-cache.json`에 10분간 캐시되며 각 한도가 초기화될 때 해당 데이터가 만료됩니다. 만료된 주간 데이터는 비교에서 제외합니다. 갱신에 실패하거나 오프라인일 때도 캐시 저장 후 10분 이내에 다른 한도의 `tight` 또는 `exhausted` 상태가 여전히 유효하면 해당 쪽에 배정하는 작업량을 계속 제한합니다. `--refresh`로 다시 조회하거나 `--codex-only`로 AGY를 건너뜁니다. 오프라인 모드와 하트비트는 AGY 캐시만 사용합니다. AGY 데이터를 얻지 못하면 Codex 소진 속도만으로 판단합니다.
 
 런타임 명령(`send`, `ask`, `wait`, `continue`, `fork`, `observe`, `result`, `cancel`, `restart`, `status`, `config`, `flow`)도 동일하게 사용할 수 있으며, `cospan-flow` 워크플로가 필요하면 설치 시 `--with-flow`를 추가하세요.
 

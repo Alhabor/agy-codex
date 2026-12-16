@@ -22,8 +22,10 @@ export function renderQuotaPolicy(cmd, profile) {
       'cannot show reset credits. AGY usage is cached locally for up to 10 minutes.',
     '',
     '- In `auto`, follow `autopilot.balance` for the AGY share of eligible work. Compare ' +
-      'weekly Codex and AGY headroom, giving tight 5h limits priority. Use `--agy-group 3p` ' +
-      'for AGY Claude/GPT instead of Gemini. In `single_side`, use Codex pacing alone.',
+      'weekly local Codex (ChatGPT subscription) and AGY Gemini headroom, giving tight 5h ' +
+      'limits priority. Never invoke or switch to AGY’s internal Claude (`3p`) quota without ' +
+      'explicit user declaration; pass `--agy-group 3p` only when the user explicitly opts ' +
+      'into using AGY Claude. In `single_side`, use Codex pacing alone.',
     '- Respect `codex_only` and `agy_only`. For `conserve_both`, pause fan-out and ask ' +
       'whether to wait for a reset or narrow the task. Codex effort follows `recommended`.',
     '- `surplus` / `abundant` (low burn pace, near reset, or a credit expiring within 48h): ' +

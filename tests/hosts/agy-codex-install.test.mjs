@@ -164,7 +164,8 @@ test('Antigravity slim reinstall drops flow and bundles or removes the rule', ()
     assert.match(skill, /node ["'].*agy-codex\.mjs["'] quota --json/u);
     for (const text of [skill, fs.readFileSync(rule, 'utf8')]) {
       assert.match(text, /quota --json` \(read-only, zero model tokens\)/u);
-      assert.match(text, /autopilot\.balance.*--agy-group 3p/u);
+      assert.match(text, /autopilot\.balance.*Never invoke or switch to AGY’s internal Claude/u);
+      assert.match(text, /--agy-group 3p.*explicitly opts into using AGY Claude/u);
       assert.match(text, /conserve_both/u);
       assert.match(text, /Never automatically consume or redeem a reset credit/u);
       assert.match(text, /Pause Codex dispatch.*reset time.*reset credits/u);

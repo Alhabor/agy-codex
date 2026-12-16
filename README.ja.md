@@ -193,7 +193,7 @@ _(Windows PowerShell や `~/.local/bin` が `PATH` に無い環境では、`agy-
 agy-codex quota [--refresh] [--codex-only] [--agy-group gemini|3p] [--offline] [--json] [--ack <id>]
 ```
 
-`quota` と `doctor --quota` は `agy usage --json` を使います。モデルのトークン消費はなく、コールドスタートには約 13 秒かかります。既定は Gemini です。`--agy-group 3p` で AGY の Claude/GPT 共有枠を選べます。これは Codex とは別枠です。機密情報を除いたデータはローカルの `$COSPAN_HOME/agy-quota-cache.json` に 10 分間保存します。各枠のデータはその枠のリセット時に失効し、期限切れの週次データは比較に使いません。更新に失敗した場合やオフライン時でも、保存から 10 分以内で別の枠の `tight` または `exhausted` が有効なら、その側への割り当てを引き続き制限します。`--refresh` で再取得し、`--codex-only` で AGY を省略します。オフライン時とハートビート時は AGY のキャッシュのみを使います。AGY の情報が得られない場合は Codex の利用ペースだけで判断します。
+`quota` と `doctor --quota` は `agy usage --json` を使います。モデルのトークン消費はなく、コールドスタートには約 13 秒かかります。既定の双方向バランスはローカルの **Codex（ChatGPT サブスクリプション）** と Antigravity の **Gemini** 枠のみを比較します。`--agy-group 3p` は Antigravity 内部の Claude/3P 枠を読み取り専用で確認するためのオプション（ローカル Codex とは別枠）であり、`agy-codex` はローカルの `codex` CLI のみを起動し、ユーザーの明示的な指定なしに AGY 内部の Claude 枠を自動消費・切替することはありません。機密情報を除いたデータはローカルの `$COSPAN_HOME/agy-quota-cache.json` に 10 分間保存します。各枠のデータはその枠のリセット時に失効し、期限切れの週次データは比較に使いません。更新に失敗した場合やオフライン時でも、保存から 10 分以内で別の枠の `tight` または `exhausted` が有効なら、その側への割り当てを引き続き制限します。`--refresh` で再取得し、`--codex-only` で AGY を省略します。オフライン時とハートビート時は AGY のキャッシュのみを使います。AGY の情報が得られない場合は Codex の利用ペースだけで判断します。
 
 ランタイムコマンド（`send`, `ask`, `wait`, `continue`, `fork`, `observe`, `result`, `cancel`, `restart`, `status`, `config`, `flow`）もそのまま利用可能です。`cospan-flow` ワークフローを使う場合は `--with-flow` を付けてインストールしてください。
 
