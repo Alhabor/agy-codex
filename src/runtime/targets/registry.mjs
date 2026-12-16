@@ -91,13 +91,13 @@ const CANDIDATE_SPECS = {
   },
 };
 
-function isExecutableFile(filePath, { allowNodeScript = true } = {}) {
+function isExecutableFile(filePath, { allowNodeScript = true, platform = process.platform } = {}) {
   if (!filePath) return false;
   try {
     const stat = fs.statSync(filePath);
     if (!stat.isFile()) return false;
     if (allowNodeScript && /\.(mjs|cjs|js)$/i.test(filePath)) return true;
-    if (process.platform !== 'win32') fs.accessSync(filePath, fs.constants.X_OK);
+    if (platform !== 'win32') fs.accessSync(filePath, fs.constants.X_OK);
     return true;
   } catch {
     return false;
@@ -108,14 +108,14 @@ function resolveWithExts(stem, platform = process.platform) {
   const exts = platform === 'win32' ? ['.exe', '.cmd', '.bat', ''] : [''];
   for (const ext of exts) {
     const full = stem + ext;
-    if (isExecutableFile(full)) return full;
+    if (isExecutableFile(full, { platform })) return full;
   }
   return null;
 }
 
 function whichBinary(binName, env = process.env, platform = process.platform) {
-  const pathEnv = env.PATH || '';
-  const dirs = pathEnv.split(path.delimiter).filter(Boolean);
+  const pathEnv = env.PATH ?? (platform === 'win32' ? env.Path : '') ?? '';
+  const dirs = pathEnv.split(platform === 'win32' ? ';' : ':').filter(Boolean);
   for (const rawDir of dirs) {
     const dir = rawDir.replace(/^"|"$/g, '');
     const found = resolveWithExts(path.join(dir, binName), platform);
@@ -124,11 +124,11 @@ function whichBinary(binName, env = process.env, platform = process.platform) {
   return null;
 }
 
-function fallbackCandidates(spec, platform = process.platform) {
-  const home = platform === 'win32' ? process.env.USERPROFILE || os.homedir() : os.homedir();
+function fallbackCandidates(spec, platform, env) {
+  const home = (platform === 'win32' ? env.USERPROFILE || env.HOME : env.HOME) || os.homedir();
   if (platform !== 'win32') return spec.posixFallbacks(home);
-  const appData = process.env.APPDATA || path.join(home, 'AppData', 'Roaming');
-  const localAppData = process.env.LOCALAPPDATA || path.join(home, 'AppData', 'Local');
+  const appData = env.APPDATA || path.join(home, 'AppData', 'Roaming');
+  const localAppData = env.LOCALAPPDATA || path.join(home, 'AppData', 'Local');
   return [
     ...(spec.winFallbacks ? spec.winFallbacks(home) : []),
     path.join(appData, 'npm', spec.binName),
@@ -142,13 +142,19 @@ function pinnedTargetBinary(targetId) {
   return isExecutableFile(pinned) ? pinned : null;
 }
 
-export function resolveTargetBinary(targetId, { ignorePinned = false } = {}) {
+export function resolveTargetBinary(
+  targetId,
+  { ignorePinned = false, env = process.env, platform = process.platform } = {}
+) {
   const spec = CANDIDATE_SPECS[targetId];
   if (!spec) return null;
 
-  const fromEnv = process.env[spec.envVar];
+  const fromEnv = env[spec.envVar];
   if (fromEnv) {
-    const binary = fromEnv.includes('/') || fromEnv.includes('\\') ? fromEnv : whichBinary(fromEnv);
+    const binary =
+      fromEnv.includes('/') || fromEnv.includes('\\')
+        ? resolveWithExts(fromEnv, platform)
+        : whichBinary(fromEnv, env, platform);
     return binary || fromEnv;
   }
 
@@ -157,14 +163,14 @@ export function resolveTargetBinary(targetId, { ignorePinned = false } = {}) {
     if (pinned) return pinned;
   }
 
-  const fromPath = whichBinary(spec.binName);
+  const fromPath = whichBinary(spec.binName, env, platform);
   if (fromPath) return fromPath;
 
-  for (const stem of fallbackCandidates(spec)) {
-    const found = resolveWithExts(stem);
+  for (const stem of fallbackCandidates(spec, platform, env)) {
+    const found = resolveWithExts(stem, platform);
     if (found) return found;
   }
-  return ignorePinned ? pinnedTargetBinary(targetId) : null;
+  return ignorePinned && env === process.env ? pinnedTargetBinary(targetId) : null;
 }
 
 function unwrapNodeCmdShim(binary) {
@@ -230,7 +236,7 @@ export function buildSpawnCommand(binary, args, platform = process.platform, env
     if (platform === 'win32') {
       const cmdLine = [binary, ...args].map(quoteCmdArg).join(' ');
       return {
-        cmd: process.env.ComSpec || 'cmd.exe',
+        cmd: env.ComSpec || env.COMSPEC || 'cmd.exe',
         args: ['/d', '/s', '/c', `"${cmdLine}"`],
         windowsVerbatimArguments: true,
       };

@@ -1,8 +1,37 @@
 #!/usr/bin/env node
+import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 
 const argv = process.argv.slice(2);
+if (argv[0] === 'usage') {
+  const env = process.env;
+  if (env.FAKE_AGY_USAGE_LOG)
+    fs.appendFileSync(env.FAKE_AGY_USAGE_LOG, JSON.stringify(argv) + '\n');
+  if (argv.length !== 2 || argv[1] !== '--json') process.exit(2);
+  if (env.FAKE_AGY_USAGE_TREE) {
+    const child = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 30000)'], {
+      stdio: 'ignore',
+      windowsHide: true,
+    });
+    fs.writeFileSync(env.FAKE_AGY_USAGE_TREE, JSON.stringify([process.pid, child.pid]));
+    await new Promise((resolve) => child.once('exit', resolve));
+  }
+  if (env.FAKE_AGY_USAGE_FAIL === '1') {
+    process.stderr.write('private-usage-error\n');
+    process.exit(1);
+  }
+  const bucket = {
+    id: 'gemini-weekly',
+    window: 'weekly',
+    remaining_fraction: 0.6117,
+    reset_time: '2099-01-01T00:00:00Z',
+  };
+  const groups = [{ name: 'Gemini Models', buckets: [bucket] }];
+  const response = { status: 'SUCCESS', command: { name: 'usage', data: { groups } } };
+  fs.writeSync(1, (env.FAKE_AGY_USAGE_JSON ?? JSON.stringify(response)) + '\n');
+  process.exit(0);
+}
 if (argv.includes('--version')) {
   process.stdout.write('agy version 1.5.5-fake\n');
   process.exit(0);

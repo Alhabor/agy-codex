@@ -89,6 +89,9 @@ test('profiles delegate verifiable frontend work and keep large reports out of c
     if (profile === 'auto') {
       assert.match(rule, /AGY handles routine engineering implementation, UI\/frontend/u);
       assert.match(rule, /Adaptive Implementation Split.*autopilot\.posture/u);
+      assert.match(rule, /Scoped build.*offload_routine.*autopilot\.balance.*flagship.*surplus/u);
+      assert.match(rule, /Adaptive Implementation Split.*offload_routine.*flagship.*surplus/u);
+      assert.doesNotMatch(rule, /keep in AGY during `conserve`/iu);
       assert.match(rule, /^5\. .*`flagship`\/`high`.*`flagship`\/`ultra`/mu);
     } else {
       assert.match(rule, /interaction bug fixes.*a11y.*iOS Safari.*WeChat WebView.*BFCache/u);

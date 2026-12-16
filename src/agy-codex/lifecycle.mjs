@@ -29,6 +29,7 @@ import {
   probeTargetVersion,
   resolveTargetBinary,
 } from '../runtime/targets/registry.mjs';
+import { agyQuotaCachePath } from './agy-quota.mjs';
 import { seedCodexModelWatch } from './autopilot.mjs';
 import {
   codexDispatchSettings,
@@ -488,7 +489,9 @@ export function uninstallAgyCodex({ purgeConfig = false, pluginsRoot, binDir, re
   if (pluginRemoved) fs.rmSync(pluginDir, { recursive: true });
   const shimsRemoved = unlinkCliShims({ binDir, repoRoot });
   const statePath = installStateFilePath();
-  for (const file of [statePath, watchFilePath(), ...purged]) fs.rmSync(file, { force: true });
+  for (const file of [statePath, watchFilePath(), agyQuotaCachePath(), ...purged]) {
+    fs.rmSync(file, { force: true });
+  }
   return {
     pluginDir,
     pluginRemoved,
@@ -593,6 +596,7 @@ export async function runAgyCodexDoctor({
   };
   if (check) report.contractCheck = checkTargetCliContract('codex', binary);
   const quotaOpts = {
+    includeAgy: true,
     offline,
     codexHome,
     codexBinary: binary,

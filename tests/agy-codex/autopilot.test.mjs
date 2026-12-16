@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import {
@@ -24,29 +23,14 @@ import {
   resolveCodexSemanticRole,
 } from '../../src/runtime/targets/codex-models-cache.mjs';
 import { loadEffectiveConfig } from '../../src/runtime/targets/config.mjs';
-import { rmTree, ROOT_DIR } from '../helpers/windows.mjs';
+import { tempEnv } from '../helpers/autopilot.mjs';
+import { ROOT_DIR } from '../helpers/windows.mjs';
 
 const AGY_CODEX_BIN = path.join(ROOT_DIR, 'bin', 'agy-codex.mjs');
 
 const HOUR = 3600;
 const DAY = 24 * HOUR;
 const NOW = Date.UTC(2026, 11, 14, 12, 0, 0);
-
-function tempEnv(t) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-codex-autopilot-'));
-  t.after(() => rmTree(dir));
-  const codexHome = path.join(dir, 'codex');
-  const cospanHome = path.join(dir, 'cospan');
-  fs.mkdirSync(codexHome, { recursive: true });
-  fs.mkdirSync(cospanHome, { recursive: true });
-  const prevCospanHome = process.env.COSPAN_HOME;
-  process.env.COSPAN_HOME = cospanHome;
-  t.after(() => {
-    if (prevCospanHome === undefined) delete process.env.COSPAN_HOME;
-    else process.env.COSPAN_HOME = prevCospanHome;
-  });
-  return { dir, codexHome, cospanHome, env: { ...process.env, COSPAN_HOME: cospanHome } };
-}
 
 function writeJson(file, data) {
   fs.mkdirSync(path.dirname(file), { recursive: true });

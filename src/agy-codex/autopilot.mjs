@@ -8,19 +8,20 @@ import {
   resolveCodexHome,
   usesCodexApiKey,
 } from '../runtime/targets/codex-models-cache.mjs';
+import { computeWindowPacing, balanceTargets, bothConstrainedAlert } from './balance.mjs';
 import { inspectCodexConfigToml } from './diagnostics.mjs';
 import { planAstraEfforts } from './profile-routing.mjs';
 import {
   ackWatchItem,
   claimHeartbeatState,
+  heartbeatRoute,
   isSafeWatchToken,
   readWatchScope,
   seedWatchCatalog,
 } from './watch.mjs';
 
-const HOUR = 3600;
-const DAY = 24 * HOUR;
-const SMOOTHING = 0.05;
+export { computeWindowPacing };
+
 const KNOWN_TIER_SET = new Set(CODEX_TIERS);
 
 const SEVERITY = {
@@ -32,102 +33,12 @@ const SEVERITY = {
   exhausted: 5,
 };
 
-const POSTURE_TARGETS = {
-  surplus: { agy_share: 'low', agy_share_target: 40, offload_routine: true, fanout: 'allowed' },
-  balanced: {
-    agy_share: 'primary',
-    agy_share_target: 60,
-    offload_routine: false,
-    fanout: 'targeted',
-  },
-  conserve: { agy_share: 'heavy', agy_share_target: 80, offload_routine: false, fanout: 'trim' },
-  tight: { agy_share: 'heavy', agy_share_target: 95, offload_routine: false, fanout: 'pause' },
-  exhausted: { agy_share: 'only', agy_share_target: 100, offload_routine: false, fanout: 'pause' },
-  unknown: {
-    agy_share: 'primary',
-    agy_share_target: 60,
-    offload_routine: false,
-    fanout: 'targeted',
-  },
-};
-
-function clamp(value, min, max) {
-  return Math.max(min, Math.min(max, value));
-}
-
-function round1(value) {
-  return Math.round(value * 10) / 10;
-}
-
-function round2(value) {
-  return Math.round(value * 100) / 100;
-}
-
 function isHardDenied(quota) {
   return (
     quota.ordinary_usage_allowed === false ||
     quota.rate_limit_reached_type !== null ||
     quota.spend_control_reached === true
   );
-}
-
-function windowPosture(window, paceRatio) {
-  const { remaining_percent: remaining, used_percent: used, resets_in_seconds: left } = window;
-  if (remaining === 0) return 'exhausted';
-  const nearFinalReset = left !== null && left <= 6 * HOUR && remaining >= 8;
-  if ((remaining <= 15 && !nearFinalReset) || (remaining <= 35 && paceRatio >= 1.6)) {
-    return 'tight';
-  }
-  if (remaining <= 25 || (used >= 15 && paceRatio >= 1.2)) return 'conserve';
-  const nearReset = left !== null && left <= 36 * HOUR && remaining >= 20;
-  if (nearReset || (remaining >= 50 && paceRatio <= 0.8)) return 'surplus';
-  return 'balanced';
-}
-
-export function computeWindowPacing(window) {
-  if (window && !window.expired && window.remaining_percent === 0) {
-    return {
-      status: 'exhausted',
-      elapsed_percent: null,
-      pace_ratio: null,
-      remaining_days: null,
-      daily_budget_percent: null,
-      long_window: Boolean(Number.isFinite(window.window_minutes) && window.window_minutes >= 1440),
-    };
-  }
-  const invalid =
-    !window ||
-    window.expired ||
-    !Number.isFinite(window.window_minutes) ||
-    window.window_minutes <= 0 ||
-    window.resets_in_seconds === null;
-  if (invalid) {
-    return {
-      status: 'unknown',
-      elapsed_percent: null,
-      pace_ratio: null,
-      remaining_days: null,
-      daily_budget_percent: null,
-      long_window: false,
-    };
-  }
-  const durationSec = window.window_minutes * 60;
-  const left = clamp(window.resets_in_seconds, 0, durationSec);
-  const elapsedFraction = clamp(1 - left / durationSec, 0, 1);
-  const usedFraction = clamp(window.used_percent / 100, 0, 1);
-  const paceRatio = round2((usedFraction + SMOOTHING) / (elapsedFraction + SMOOTHING));
-  const longWindow = window.window_minutes >= 1440;
-  const remainingDays = longWindow ? round2(left / DAY) : null;
-  const dailyBudget =
-    longWindow && left > 0 ? round1(Math.min(100, (window.remaining_percent * DAY) / left)) : null;
-  return {
-    status: windowPosture(window, paceRatio),
-    elapsed_percent: round1(elapsedFraction * 100),
-    pace_ratio: paceRatio,
-    remaining_days: remainingDays,
-    daily_budget_percent: dailyBudget,
-    long_window: longWindow,
-  };
 }
 
 function compareWorstWindow(left, right) {
@@ -183,7 +94,10 @@ export function evaluateQuotaPacing(quota, ordinary = 'codex') {
     posture = 'surplus';
   }
 
-  return { windows: enriched, pacing: summarizePacing(posture, governing) };
+  const weekly = freshOrdinary.find((w) => w.window_minutes === 10080);
+  const pacing = summarizePacing(posture, governing);
+  pacing.headroom_vs_pace = weekly?.pacing.headroom_vs_pace ?? null;
+  return { windows: enriched, pacing };
 }
 
 function pickEffort(roleInfo, desired) {
@@ -322,10 +236,12 @@ function collectModelPrompts({ catalog, apiKeyMode, classification, watchScope, 
   return items;
 }
 
-function collectQuotaPrompts(quota, pacing) {
+function collectQuotaPrompts(quota, pacing, balance) {
   const items = [];
   const resetKey = pacing.resets_at_epoch ?? 'unknown';
-  if (pacing.posture === 'exhausted') {
+  if (balance.bias === 'conserve_both') {
+    items.push(bothConstrainedAlert(quota.agy, pacing));
+  } else if (pacing.posture === 'exhausted') {
     const alertId = `quota:exhausted:${resetKey}`;
     const cards = quota.reset_credits?.available_count ?? 0;
     const creditNote =
@@ -349,36 +265,56 @@ function collectQuotaPrompts(quota, pacing) {
     pacing.posture === 'tight' ||
     (pacing.posture === 'conserve' && (pacing.pace_ratio ?? 0) >= 1.5)
   ) {
-    const alertId = `quota:overpace:${resetKey}`;
-    items.push({
-      alert_id: alertId,
-      kind: 'quota_overpace',
-      reason:
-        `Codex quota is burning ahead of schedule (${pacing.remaining_percent}% remaining, ` +
-        `pace ${pacing.pace_ratio}x).`,
-      suggested_action:
-        'Autopilot shifted routine work to Antigravity and kept Codex for audits and stuck loops.',
-      choices: ['keep_conserving', 'override_for_task'],
-      ack_command: `agy-codex quota --ack ${alertId}`,
-    });
+    items.push(overpacePrompt(quota, pacing, balance, resetKey));
   }
-  if (quota.source === 'live' && quota.reset_credits?.credits?.length) {
-    for (const card of quota.reset_credits.credits) {
-      if (!card.expiring_soon || !card.expires_at) continue;
-      const alertId = `credit:expiring:${card.expires_at}`;
-      items.push({
-        alert_id: alertId,
-        kind: 'expiring_credit',
-        expires_at: card.expires_at,
-        reason: `A Codex reset credit expires soon (${card.expires_at}).`,
-        suggested_action:
-          'You can use Codex generously now, or decide whether to redeem the credit before expiry.',
-        choices: ['use_generously', 'ignore'],
-        ack_command: `agy-codex quota --ack ${alertId}`,
-      });
+  if (quota.source === 'live' && balance.bias !== 'conserve_both') {
+    const constrained = ['tight', 'exhausted'].includes(pacing.posture);
+    for (const card of quota.reset_credits?.credits ?? []) {
+      if (card.expiring_soon && card.expires_at) items.push(creditPrompt(card, constrained));
     }
   }
   return items;
+}
+
+function overpacePrompt(quota, pacing, balance, resetKey) {
+  const alertId = `quota:overpace:${resetKey}`;
+  const agyExhausted = balance.bias === 'codex_only';
+  const agyTight = balance.bias === 'codex_lean' && balance.agy_share_target <= 5;
+  const agyGroup = quota.agy?.group ?? 'active';
+  const reason =
+    `Codex quota is burning ahead of schedule (${pacing.remaining_percent}% remaining, ` +
+    `pace ${pacing.pace_ratio}x)` +
+    (agyExhausted ? ` while AGY (${agyGroup}) is exhausted.` : '.');
+  let suggested = 'Limit new work and reserve Codex for audits and stuck loops.';
+  if (agyExhausted) {
+    suggested =
+      'Keep Codex on low-effort workhorse runs or narrow scope until a quota window resets.';
+  } else if (agyTight) {
+    suggested = 'Keep Codex on conservative effort and trim fan-out while AGY is tight.';
+  }
+  return {
+    alert_id: alertId,
+    kind: 'quota_overpace',
+    reason,
+    suggested_action: suggested,
+    choices: ['keep_conserving', 'override_for_task'],
+    ack_command: `agy-codex quota --ack ${alertId}`,
+  };
+}
+
+function creditPrompt(card, constrained) {
+  const alertId = `credit:expiring:${card.expires_at}`;
+  return {
+    alert_id: alertId,
+    kind: 'expiring_credit',
+    expires_at: card.expires_at,
+    reason: `A Codex reset credit expires soon (${card.expires_at}).`,
+    suggested_action: constrained
+      ? 'Decide whether to manually redeem the credit before expiry or wait for reset.'
+      : 'You can use Codex generously now, or decide whether to redeem the credit before expiry.',
+    choices: [constrained ? 'manual_redeem' : 'use_generously', 'ignore'],
+    ack_command: `agy-codex quota --ack ${alertId}`,
+  };
 }
 
 export function buildAutopilotContext({
@@ -395,6 +331,8 @@ export function buildAutopilotContext({
   const classification = classifyCodexModels(catalog.models, apiKeyMode, mappings, pinnedTiers);
   const watchScope = readWatchScope({ codexHome: home, apiKeyMode, env });
   const acked = watchScope.acked ?? {};
+  const posture = pacing.posture;
+  const targets = balanceTargets(pacing, quota.agy);
   const rawPrompts = [
     ...collectModelPrompts({
       catalog,
@@ -404,11 +342,9 @@ export function buildAutopilotContext({
       codexHome: home,
       env,
     }),
-    ...collectQuotaPrompts(quota, pacing),
+    ...collectQuotaPrompts(quota, pacing, targets.balance),
   ];
   const askUser = rawPrompts.filter((item) => !Object.hasOwn(acked, item.alert_id));
-  const posture = pacing.posture;
-  const targets = POSTURE_TARGETS[posture] ?? POSTURE_TARGETS.balanced;
 
   return {
     watchScope,
@@ -423,21 +359,38 @@ export function buildAutopilotContext({
       posture,
       confidence: posture === 'unknown' ? 'low' : quota.source === 'live' ? 'high' : 'offline',
       ...targets,
-      // Antigravity has no local quota meter, so agy_share_target is a routing target.
-      agy_share_note: 'Target split (no local Antigravity quota meter).',
       recommended: buildRecommendations(posture, classification.roles),
       ask_user: askUser,
     },
   };
 }
 
+function formatBalance(agy, balance) {
+  if (!agy) return [];
+  const { source, group, windows, stale } = agy;
+  const left = windows
+    .map((w) =>
+      w.expired ? `${w.slot} expired` : `${w.slot} ${Number(w.remaining_percent.toFixed(1))}% left`
+    )
+    .join(' · ');
+  const summary = left || (stale ? 'stale' : 'unavailable');
+  const delta = balance.delta === null ? '' : ` · weekly Δ ${balance.delta} pp`;
+  const bias = balance.mode === 'dual_side' ? ' · ' + balance.bias : '';
+  return [
+    `AGY quota (${group}, ${source}): ${summary}`,
+    `Balance: ${balance.mode}${bias}${delta} · ${balance.reason}`,
+  ];
+}
+
 export function formatAutopilotLines(data, { compact = false } = {}) {
   const { pacing, models, autopilot } = data;
   if (!autopilot || !pacing) return [];
-  const lines = [];
+  const lines = formatBalance(data.agy, autopilot.balance);
   const paceParts = [
     `posture: ${autopilot.posture}`,
-    `AGY target: ~${autopilot.agy_share_target}%`,
+    autopilot.agy_share_target === null
+      ? 'pause fan-out'
+      : `AGY target: ~${autopilot.agy_share_target}%`,
   ];
   if (pacing.pace_ratio !== null) paceParts.push(`pace: ${pacing.pace_ratio}x`);
   if (pacing.daily_budget_percent !== null) {
@@ -458,15 +411,32 @@ export function formatAutopilotLines(data, { compact = false } = {}) {
   return lines;
 }
 
-export function buildHeartbeatNotice(report, watchScope) {
+function heartbeatUpdate(report, watchScope) {
   if (!watchScope?.seeded || !report?.autopilot) return null;
   const { autopilot, pacing } = report;
-  const events = (autopilot.ask_user ?? []).map((item) => item.alert_id);
-  const notablePosture = ['conserve', 'tight', 'exhausted', 'surplus'].includes(autopilot.posture);
-  const postureChanged = notablePosture && watchScope.last_heartbeat?.posture !== autopilot.posture;
-  if (!events.length && !postureChanged) return null;
-  const signature = `${autopilot.posture}|${events.join(',')}`;
-  if (watchScope.last_heartbeat?.signature === signature) return null;
+  const { posture, balance } = autopilot;
+  const eventIds = (autopilot.ask_user ?? []).map((item) => item.alert_id);
+  const last = watchScope.last_heartbeat;
+  const { route, cleared, announce } = heartbeatRoute(last, posture, balance);
+  const signature = route + '|' + eventIds.join(',');
+  if (last?.signature === signature) return null;
+  const state = { signature, posture, eventIds };
+  const notable = ['conserve', 'tight', 'exhausted', 'surplus'].includes(posture);
+  const postureChanged = notable && last?.posture !== posture;
+  if (!eventIds.length && !postureChanged && !announce && !cleared) {
+    return { ...state, line: null };
+  }
+  const line = heartbeatLine({ autopilot, pacing, events: eventIds, cleared });
+  return { ...state, line };
+}
+
+export function buildHeartbeatNotice(report, watchScope) {
+  const notice = heartbeatUpdate(report, watchScope);
+  return notice?.line ? notice : null;
+}
+
+function heartbeatLine({ autopilot, pacing, events, cleared }) {
+  const { group, bias, mode } = autopilot.balance ?? {};
   const parts = [];
   if (pacing.remaining_percent !== null) {
     const pace = pacing.pace_ratio !== null ? `, pace ${pacing.pace_ratio}x` : '';
@@ -474,15 +444,12 @@ export function buildHeartbeatNotice(report, watchScope) {
   } else {
     parts.push(`posture -> ${autopilot.posture}`);
   }
+  if (cleared) parts.push(cleared);
+  else if (mode === 'dual_side') parts.push(`AGY ${group}: ${bias}`);
   if (events.length) {
     parts.push(`ask user: ${events.join(', ')}`);
   }
-  return {
-    signature,
-    posture: autopilot.posture,
-    eventIds: events,
-    line: `[agy-codex] ${parts.join(' | ')} (run \`agy-codex quota --json\` for details).`,
-  };
+  return `[agy-codex] ${parts.join(' | ')} (run \`agy-codex quota --json\` for details).`;
 }
 
 export function seedCodexModelWatch({ codexHome, env = process.env, now = Date.now() } = {}) {
@@ -515,6 +482,8 @@ export async function runPassiveHeartbeat(
   {
     codexHome,
     sessionsDir,
+    agyHome,
+    agyGroup,
     mappings = null,
     env = process.env,
     now = Date.now(),
@@ -533,17 +502,20 @@ export async function runPassiveHeartbeat(
     }
     const quota = await readOfflineQuota({
       offline: true,
+      includeAgy: true,
+      agyHome,
+      agyGroup,
       codexHome: home,
       sessionsDir,
       mappings,
       env,
       now,
     });
-    const notice = buildHeartbeatNotice(quota, watchScope);
+    const notice = heartbeatUpdate(quota, watchScope);
     if (!notice) return false;
     // Claim atomically under lock before writing so concurrent waiters never duplicate output.
     const { claimed } = claimHeartbeatState({ codexHome: home, apiKeyMode, env, now, ...notice });
-    if (!claimed) return false;
+    if (!claimed || !notice.line) return false;
     write(`${notice.line}\n`);
     return true;
   } catch {

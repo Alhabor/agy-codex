@@ -164,6 +164,8 @@ test('Antigravity slim reinstall drops flow and bundles or removes the rule', ()
     assert.match(skill, /node ["'].*agy-codex\.mjs["'] quota --json/u);
     for (const text of [skill, fs.readFileSync(rule, 'utf8')]) {
       assert.match(text, /quota --json` \(read-only, zero model tokens\)/u);
+      assert.match(text, /autopilot\.balance.*--agy-group 3p/u);
+      assert.match(text, /conserve_both/u);
       assert.match(text, /Never automatically consume or redeem a reset credit/u);
       assert.match(text, /Pause Codex dispatch.*reset time.*reset credits/u);
       assert.match(text, /30–60m.*120m.*NEVER pass `--effort persistent`.*--timeout 4h.*12h/u);
@@ -221,6 +223,9 @@ test('localized audit docs and the packaged Codex skill use the supported CLI op
       'codex_sessions',
       'models_cache.json',
       '`auto`',
+      '`autopilot.balance`',
+      '`autopilot.offload_routine`',
+      '`autopilot.fanout`',
       'agy-codex install --profile astra',
       'agy-codex profile astra',
       '--model astra --effort persistent',

@@ -19,18 +19,23 @@ export function renderQuotaPolicy(cmd, profile) {
       'about remaining usage, reset times or reset credits (重置卡), and before non-trivial ' +
       'batches, multi-job runs, or `flagship`/`astra` bursts at `max` or `ultra`. Check ' +
       '`source`, `advisory`, `pacing`, and `autopilot`. Offline snapshots may be stale and ' +
-      'cannot show reset credits.',
+      'cannot show reset credits. AGY usage is cached locally for up to 10 minutes.',
     '',
+    '- In `auto`, follow `autopilot.balance` for the AGY share of eligible work. Compare ' +
+      'weekly Codex and AGY headroom, giving tight 5h limits priority. Use `--agy-group 3p` ' +
+      'for AGY Claude/GPT instead of Gemini. In `single_side`, use Codex pacing alone.',
+    '- Respect `codex_only` and `agy_only`. For `conserve_both`, pause fan-out and ask ' +
+      'whether to wait for a reset or narrow the task. Codex effort follows `recommended`.',
     '- `surplus` / `abundant` (low burn pace, near reset, or a credit expiring within 48h): ' +
       'profile defaults or higher effort for hard tasks are fine while quota is available. ' +
       'Flag expiring credits.',
     ...(profile === 'auto'
       ? [
-          '- `balanced` (steady pace): AGY leads routine implementation (~60–70% target: ' +
+          '- In `single_side`, `balanced` means AGY leads routine implementation (~60% target: ' +
             'standard multi-file features, UI, scripts, tests, docs, normal refactors); reserve ' +
             'Codex `flagship` for Design-First architecture, high-stakes readonly audits, ' +
             '2-failure stuck loops, and high-ceiling creative/algorithm work.',
-          '- `conserve` (burning ahead of weekly pace): AGY automatically absorbs ~80%+ of ' +
+          '- In `single_side`, `conserve` means AGY absorbs ~80% of routine ' +
             'coding; limit Codex to high-stakes readonly audits, stuck loops, and explicit user ' +
             'requests. Avoid `max`/`ultra` unless confirmed.',
         ]
@@ -94,8 +99,8 @@ function architecturePolicy(profile) {
     : 'AGY must leave the architecture open. Ask the reviewer to identify constraints, challenge ' +
       'assumptions and explain how to test each design before choosing one. ';
   const followUp = isAuto
-    ? 'Once aligned with the user, implement routine modules locally in AGY (especially in ' +
-      '`balanced`/`conserve` postures) or continue complex/stateful work in that exact warm ' +
+    ? 'Once aligned with the user, route routine modules by `autopilot.balance` ' +
+      'or continue complex/stateful work in that exact warm ' +
       'session with `continue --id <job-id> --writable --restricted` or `fork` competing designs. '
     : 'Once aligned with the user, implement in that exact warm session with ' +
       '`continue --id <job-id> --writable --restricted` or `fork` competing designs. ';
@@ -191,13 +196,13 @@ export const PROFILE_DETAILS = {
         alternative: (t) => `\`flagship\`/\`${t('low', 'flagship')}\` in \`surplus\``,
       },
       {
-        task: 'Scoped build (when offloading in surplus/balanced)',
+        task: 'Scoped build when `autopilot.offload_routine` is true',
         command: 'send',
         model: 'workhorse',
         effort: 'medium',
         alternative: (t) =>
-          `\`flagship\`/\`${t('high', 'flagship')}\` in \`surplus\`; ` +
-          'keep in AGY during `conserve`',
+          'Follow `autopilot.balance`. Use ' +
+          `\`flagship\`/\`${t('high', 'flagship')}\` in \`surplus\` when offloading`,
       },
       {
         task: 'High-stakes plan/diff adversarial audit',
@@ -357,17 +362,15 @@ function renderProactiveTriggers(profile, tier) {
         'external APIs, or core shared modules. Use `send --readonly --restricted` with ' +
         `\`flagship\`/\`${tier('high', 'flagship')}\` ` +
         `(or \`workhorse\`/\`${tier('medium', 'workhorse')}\` in \`tight\`).`,
-      '2. **Adaptive Implementation Split (Pacing-Driven).** Obey `autopilot.posture` from ' +
-        '`agy-codex quota --json` instead of static line counts: in `balanced`/`conserve`/' +
-        '`tight`, AGY implements routine multi-file features, UI, scripts, tests, docs and ' +
-        'normal refactors locally; in `surplus`, proactively offload verifiable multi-file ' +
-        `non-visual work to \`flagship\`/\`${tier('high', 'flagship')}\` ` +
-        `(or \`workhorse\`/\`${tier('medium', 'workhorse')}\`).`,
+      '2. **Adaptive Implementation Split (Pacing-Driven).** Use `autopilot.balance` for ' +
+        'routing and `autopilot.posture` for Codex effort. Offload routine non-visual work ' +
+        'only when `autopilot.offload_routine` is true, even in `conserve`. When offloading, ' +
+        `use \`flagship\`/\`${tier('high', 'flagship')}\` in \`surplus\`. Honor pauses first.`,
       '3. **Stuck-Loop Circuit Breaker.** After two failed attempts at the same bug, test, or ' +
         'runtime error, stop retrying. Use `send --readonly --restricted` with the exact repro ' +
         'command and both failed hypotheses.',
       '4. **Conflict-Free Parallel Fan-Out.** When two or more tasks have disjoint file ' +
-        'ownership and posture is `surplus` (or targeted in `balanced`), dispatch independently ' +
+        'ownership and `autopilot.fanout` allows it, dispatch independently ' +
         'using the platform’s wait recipe below. Trim fan-out first in `conserve`.',
       '5. **Large-Repo Empirical Verification & Simulation Audits.** Dispatch full-repo ' +
         'link/reference audits, large query-plan verification, chaos/fuzz testing and other ' +
@@ -435,9 +438,9 @@ export function renderCollaborationRule({
   const codexRoleLine =
     profile === 'auto'
       ? '- **Codex** handles high-leverage architecture reviews, adversarial audits, stuck-loop ' +
-        'debugging, creative/3D/algorithm ceiling tasks, and overflow builds when quota posture ' +
-        'is `surplus`. AGY handles routine engineering implementation, UI/frontend, scripts, ' +
-        'tests and refactors locally when posture is `balanced` or tighter.'
+        'debugging and creative/3D/algorithm ceiling tasks when quota allows. ' +
+        'AGY handles routine engineering implementation, UI/frontend, scripts, tests and ' +
+        'refactors according to the current `autopilot.balance` split.'
       : '- **Codex** handles engineering implementation, reviews and debugging. Delegate ' +
         'frontend state-machine and interaction bug fixes, accessibility (a11y), cross-browser ' +
         'and platform compatibility (iOS Safari, WeChat WebView, BFCache), bundle and ' +

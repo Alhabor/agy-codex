@@ -116,15 +116,17 @@ node "$HOME/.agy-codex/repo/bin/agy-codex.mjs" doctor --check --offline
 
 ### 5 種模式預設（隨時一鍵切換，免重裝）
 
-| 模式                | 適合對象                                                | 快速問答 (`ask`)    | 唯讀審查 (`--readonly --restricted`)                     | 一般邏輯 / 腳本 / 測試                                       | 複雜併發 / 演算法 / 重構                  |
-| ------------------- | ------------------------------------------------------- | ------------------- | -------------------------------------------------------- | ------------------------------------------------------------ | ----------------------------------------- |
-| **`auto`** _(預設)_ | **省心自動駕駛**（依額度燃盡節奏動態平衡 AGY 與 Codex） | `workhorse` / `low` | `flagship` / `high`（`tight` 降 `workhorse` / `medium`） | `balanced`/`conserve` 由 AGY 本地主力；富餘時再委派快模/旗艦 | `flagship` / `high`（節奏允許時升 `max`） |
-| **`eco`**           | **ChatGPT Plus / 省額度 / 無 `astra` 權限**             | `sol` / `low`       | `sol` / `medium`（安全/資料核心用 `sol` / `high`）       | `sol` / `low` 或 `medium`                                    | `sol` / `high`                            |
-| **`balanced`**      | **日常主力開發**（靜態 Sol 綜合性價比模式）             | `sol` / `low`       | `sol` / `high`（關鍵架構/併發用 `astra` / `high`）       | `sol` / `medium`                                             | `sol` / `high`（或 `astra` / `high`）     |
-| **`thorough`**      | **ChatGPT Pro / 高可靠專案**                            | `sol` / `low`       | `astra` / `high`                                         | `sol` / `high`                                               | `astra` / `high`                          |
-| **`astra`**         | 所有委派工作都用 Astra                                  | `astra` / `low`     | `astra` / `high`（高風險 `max`）                         | 小範圍 `medium` / 跨檔案 `high`                              | `astra` / `max`                           |
+| 模式                | 適合對象                                                | 快速問答 (`ask`)    | 唯讀審查 (`--readonly --restricted`)                     | 一般邏輯 / 腳本 / 測試                         | 複雜併發 / 演算法 / 重構                  |
+| ------------------- | ------------------------------------------------------- | ------------------- | -------------------------------------------------------- | ---------------------------------------------- | ----------------------------------------- |
+| **`auto`** _(預設)_ | **省心自動駕駛**（依額度燃盡節奏動態平衡 AGY 與 Codex） | `workhorse` / `low` | `flagship` / `high`（`tight` 降 `workhorse` / `medium`） | 依 `autopilot.balance` 建議分派給 AGY 或 Codex | `flagship` / `high`（節奏允許時升 `max`） |
+| **`eco`**           | **ChatGPT Plus / 省額度 / 無 `astra` 權限**             | `sol` / `low`       | `sol` / `medium`（安全/資料核心用 `sol` / `high`）       | `sol` / `low` 或 `medium`                      | `sol` / `high`                            |
+| **`balanced`**      | **日常主力開發**（靜態 Sol 綜合性價比模式）             | `sol` / `low`       | `sol` / `high`（關鍵架構/併發用 `astra` / `high`）       | `sol` / `medium`                               | `sol` / `high`（或 `astra` / `high`）     |
+| **`thorough`**      | **ChatGPT Pro / 高可靠專案**                            | `sol` / `low`       | `astra` / `high`                                         | `sol` / `high`                                 | `astra` / `high`                          |
+| **`astra`**         | 所有委派工作都用 Astra                                  | `astra` / `low`     | `astra` / `high`（高風險 `max`）                         | 小範圍 `medium` / 跨檔案 `high`                | `astra` / `max`                           |
 
-預設的 **`auto`（自動駕駛）** 會依即時額度燃盡節奏（`surplus` / `balanced` / `conserve` / `tight` / `exhausted`）與 `models_cache.json` 自動歸類的語意角色（`flagship` / `workhorse` / `light`）動態分工，僅在出現新模型家族、新一代快模、模型退役或臨期重置卡時主動詢問一次（可用 `agy-codex quota --ack <id>` 確認）。安裝時使用 `agy-codex install --profile astra`，安裝後可用 `agy-codex profile astra` 切換。`astra` 別名會隨 `models_cache.json` 更新，也可用 `--model-map astra=corp/astra` 固定模型。未指定時，`astra` 模式的 `send` 預設為 `astra` / `high`，`ask` 為 `astra` / `low`。若快取顯示模型不支援某個等級，安裝時會改用支援的等級。大型唯讀審查與複雜架構藍圖可用 `ultra`。
+`auto` 依 `autopilot.balance` 建議的目標分工。雙方各以每週額度週期已過的時間比例減去額度使用比例，比較哪一方較有餘裕。5 小時額度吃緊時優先考量短期限額，雙方都吃緊時暫停並詢問使用者。`posture` 和 `recommended` 仍只反映 Codex。
+
+預設的 **`auto`（自動駕駛）** 會依 Codex 額度消耗節奏（`surplus` / `balanced` / `conserve` / `tight` / `exhausted`）與 `models_cache.json` 自動歸類的語意角色（`flagship` / `workhorse` / `light`）選擇模型，僅在出現新模型家族、新一代快模、模型退役或臨期重置卡時主動詢問一次（可用 `agy-codex quota --ack <id>` 確認）。安裝時使用 `agy-codex install --profile astra`，安裝後可用 `agy-codex profile astra` 切換。`astra` 別名會隨 `models_cache.json` 更新，也可用 `--model-map astra=corp/astra` 固定模型。未指定時，`astra` 模式的 `send` 預設為 `astra` / `high`，`ask` 為 `astra` / `low`。若快取顯示模型不支援某個等級，安裝時會改用支援的等級。大型唯讀審查與複雜架構藍圖可用 `ultra`。
 
 ---
 
@@ -165,7 +167,7 @@ node "$HOME/.agy-codex/repo/bin/agy-codex.mjs" doctor --check --offline
 
 ### 5 訊號自動觸發、防空轉紅線與安全保障
 
-- **5 個高 ROI 自動觸發訊號**：① 高風險方案/異動唯讀審查（持久化、併發、權限、支付/外部 API、核心模組）→ `send --readonly --restricted`；② 額度充足時，規格明確且可自動測試的非視覺工作涉及多個檔案或至少 40 行即可委派；③ 同 Bug 失敗 2 次斷路改派只讀診斷；④ 檔案歸屬不重疊的平行任務；⑤ 以 `send --readonly --restricted` 在背景於記憶體中進行實驗或模糊測試，回報可重現的結果。
+- **5 個高 ROI 自動觸發訊號**：① 高風險方案/異動唯讀審查（持久化、併發、權限、支付/外部 API、核心模組）→ `send --readonly --restricted`；② `auto` 依 `autopilot.balance` 分工，僅在 `autopilot.offload_routine` 允許時委派規格明確且可自動測試的非視覺工作。只有靜態模式在額度充足時才參考「涉及多個檔案或至少 40 行」的標準；③ 同 Bug 失敗 2 次斷路改派只讀診斷；④ 檔案歸屬不重疊時，`auto` 依 `autopilot.fanout` 決定平行派發範圍；⑤ 以 `send --readonly --restricted` 在背景於記憶體中進行實驗或模糊測試，回報可重現的結果。
 - **4 條防空轉紅線**：2 分鐘內可完成的小修改/文案；純視覺調整（版面、CSS 或動畫）；未對齊的模糊需求；超過 2 輪的返工/互審。
 - 長篇報告在 `--readonly --restricted` 模式下先回傳摘要，再附全文，由 Cospan 將回覆儲存至 `<id>.result.md`。允許寫入時，將全文存入指定的暫存檔，只回傳摘要和檔案路徑。
 - **誠實邊界**：觸發條件、模式與 2 輪上限皆屬 `rules/AGENTS.md` 的模型規範引導，並非強制計費攔截；API 計費使用者請另於服務商後台設定預算上限。
@@ -182,10 +184,16 @@ _(Windows PowerShell 或未將 `~/.local/bin` 加入 `PATH` 時，請以 `node "
 | `agy-codex install [選項]`                                           | 安裝精簡外掛、規則、Codex 專屬沙盒與靜默預設、模型映射與 POSIX 連結（`--profile`、`--model-map`、`--with-flow`、`--no-flow`、`--unrestricted`、`--restricted`、`--keep-notify`、`--silent-notify`、`--force`、`--no-bin-link`、`--bin-link`、`--json`）                                         |
 | `agy-codex profile [auto\|eco\|balanced\|thorough\|astra]`           | 查看或切換模式（同步更新 `rules/AGENTS.md` 與 Codex 預設模型及推理層級）                                                                                                                                                                                                                        |
 | `agy-codex doctor [--check] [--ping] [--quota] [--offline] [--json]` | 檢查 Node、`codex` 契約、外掛及規則就緒狀態、本機 `models_cache.json`、`config.toml`（含 `model_provider` 與 `OPENAI_API_KEY` 狀態）與衝突路由。顯示外掛更新狀態。`--check` 檢查失敗時回傳非零退出碼。`--offline` 略過網路檢查與探測。 加上 `--quota` 可查看額度摘要，不影響 `--check` 的結果。 |
-| `agy-codex quota [--offline] [--json] [--ack <id>]`                  | 唯讀查詢剩餘額度、重設時間、燃盡節奏、語意模型角色、Autopilot 建議和重置卡，不消耗模型 Token；`--ack <id>` 可確認一次性提醒。即時查詢失敗或指定 `--offline` 時，讀取最近可用的工作階段快照。只有即時查詢能顯示重置卡。                                                                          |
+| `agy-codex quota [--offline] [--json] [--ack <id>]`                  | 查看 AGY 和 Codex 的剩餘額度、重設時間、消耗節奏、模型角色及分工建議。離線或 Codex 查詢失敗時讀取工作階段快照。只有即時查詢能顯示重置卡。用 `--ack <id>` 確認一次性提醒。                                                                                                                       |
 | `agy-codex stats [--days N] [--workspace 路徑]`                      | 零 Token 離線統計 `~/.cospan/trajectories/` 保留之 Codex 背景任務（每工作區最多保留 50 筆已結束紀錄）                                                                                                                                                                                           |
 | `agy-codex upgrade`                                                  | 說「幫我更新一下 agy-codex」，即可在乾淨的 Git 目錄執行 `git pull --ff-only`，並沿用已儲存的模式與設定重新安裝。                                                                                                                                                                                |
 | `agy-codex uninstall [--purge-config]`                               | 安全移除受管外掛與連結，保護上游安裝/共享設定與 `~/.cospan/trajectories/`                                                                                                                                                                                                                       |
+
+```text
+agy-codex quota [--refresh] [--codex-only] [--agy-group gemini|3p] [--offline] [--json] [--ack <id>]
+```
+
+`quota` 和 `doctor --quota` 透過 `agy usage --json` 查詢 AGY，不消耗模型 Token，冷啟動約需 13 秒。預設查看 Gemini，`--agy-group 3p` 可切換至 AGY 的 Claude/GPT 共用額度，與 Codex 額度彼此獨立。移除敏感資訊後，資料會在本機 `$COSPAN_HOME/agy-quota-cache.json` 快取 10 分鐘，各項額度重設時對應資料即失效。過期的每週額度資料不參與比較。更新失敗或離線時，若快取仍在 10 分鐘內，另一項仍有效的 `tight` 或 `exhausted` 限額會繼續限制派往該方的工作量。`--refresh` 強制更新，`--codex-only` 略過 AGY。離線模式與心跳檢查只讀取 AGY 快取。無法取得 AGY 資料時，僅依 Codex 的消耗節奏提供建議。
 
 底層調度指令（`send`、`ask`、`wait`、`continue`、`fork`、`observe`、`result`、`cancel`、`restart`、`status`、`config`、`flow`）於 `cospan` 與 `agy-codex` 皆可使用；需要可編程工作流可於安裝時加 `--with-flow`。
 

@@ -19,8 +19,10 @@ description: Point-to-point headless delegation to OpenAI Codex (`codex`) via co
 
 **Never invoke raw `codex exec` directly** or through shell scripts, helper wrappers, heredocs, or subprocess calls, even if earlier messages did so. This bypasses Cospan’s sandbox settings, startup gate, job tracking, and default `agy-codex stats` reporting. Route every headless Codex invocation through `cospan` (`send`, `continue`, `fork`, `ask`, or `flow`).
 
-**Codex quota.** Run `node "<skill-dir>/../../bin/agy-codex.mjs" quota --json` (read-only, zero model tokens) when asked about remaining usage, reset times or reset credits (重置卡), and before non-trivial batches, multi-job runs, or `flagship`/`astra` bursts at `max` or `ultra`. Check `source`, `advisory`, `pacing`, and `autopilot`. Offline snapshots may be stale and cannot show reset credits.
+**Codex quota.** Run `node "<skill-dir>/../../bin/agy-codex.mjs" quota --json` (read-only, zero model tokens) when asked about remaining usage, reset times or reset credits (重置卡), and before non-trivial batches, multi-job runs, or `flagship`/`astra` bursts at `max` or `ultra`. Check `source`, `advisory`, `pacing`, and `autopilot`. Offline snapshots may be stale and cannot show reset credits. AGY usage is cached locally for up to 10 minutes.
 
+- In `auto`, follow `autopilot.balance` for the AGY share of eligible work. Compare weekly Codex and AGY headroom, giving tight 5h limits priority. Use `--agy-group 3p` for AGY Claude/GPT instead of Gemini. In `single_side`, use Codex pacing alone.
+- Respect `codex_only` and `agy_only`. For `conserve_both`, pause fan-out and ask whether to wait for a reset or narrow the task. Codex effort follows `recommended`.
 - `surplus` / `abundant` (low burn pace, near reset, or a credit expiring within 48h): profile defaults or higher effort for hard tasks are fine while quota is available. Flag expiring credits.
 - `tight` calls for `workhorse` (`sol`) with `low` or `medium` effort. Reserve Codex for high-stakes audits and stuck loops.
 - `exhausted` always takes priority. Pause Codex dispatch and report the reset time and whether reset credits are available. **Never automatically consume or redeem a reset credit.**

@@ -1,22 +1,23 @@
-import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { resolveCodexHome } from '../runtime/targets/codex-models-cache.mjs';
 import { PACKAGE_VERSION } from '../runtime/targets/package-bin.mjs';
-import { buildSpawnCommand, resolveTargetBinary } from '../runtime/targets/registry.mjs';
+import { resolveTargetBinary } from '../runtime/targets/registry.mjs';
 import {
   buildAutopilotContext,
   evaluateQuotaPacing,
   formatAutopilotLines,
   runPassiveHeartbeat,
 } from './autopilot.mjs';
+import { readQuotaOutput, runQuotaProcess } from './quota-process.mjs';
+import { readAgyQuota, validAtDispatch } from './agy-quota.mjs';
+import { PRIVATE_PATH } from './watch.mjs';
+export { closeQuotaServer } from './quota-process.mjs';
 
 const HOUR = 3600;
-const MAX_RESPONSE_BYTES = 2 * 1024 * 1024;
 const MAX_TAIL_BYTES = 4 * 1024 * 1024;
 const MAX_FILES = 25;
 const MAX_DAYS = 7;
-const WINDOWS = process.platform === 'win32';
 const TOKEN = /eyJ[\w-]+\.[\w-]+\.[\w-]+|\bBearer\s+([\w.~+/-]+=*)|\bsk-[\w-]+/giu;
 
 function record(value) {
@@ -28,6 +29,18 @@ function sensitiveValues(raw) {
   const values = new Set([raw.accountId]);
   const cards = raw.rateLimitResetCredits?.credits;
   if (Array.isArray(cards)) for (const card of cards) values.add(card?.id);
+  const pending = [raw];
+  while (pending.length) {
+    for (const [key, value] of Object.entries(pending.pop())) {
+      if (value && typeof value === 'object') pending.push(value);
+      else if (
+        typeof value === 'string' &&
+        /token|secret|password|passwd|api_?key|credential|auth/iu.test(key)
+      ) {
+        values.add(value.trim());
+      }
+    }
+  }
   // A token introduced as a bearer credential may also appear bare in a public field.
   for (const [token, bearer] of JSON.stringify(raw).matchAll(TOKEN)) values.add(bearer ?? token);
   return [...values].filter((v) => typeof v === 'string' && v.trim());
@@ -38,7 +51,7 @@ function redactProjected(data, secrets) {
     if (value && typeof value === 'object') redactProjected(value, secrets);
     else if (typeof value === 'string') {
       data[key] =
-        secrets.length && secrets.some((s) => value.includes(s))
+        PRIVATE_PATH.test(value) || secrets.some((s) => value.includes(s))
           ? '[redacted]'
           : value.replace(TOKEN, '[redacted]');
     }
@@ -48,6 +61,7 @@ function redactProjected(data, secrets) {
 
 function cleanText(value) {
   if (typeof value !== 'string' || !value.trim()) return null;
+  if (PRIVATE_PATH.test(value)) return '[redacted]';
   if (/RateLimitResetCredit_|\b(?:access|refresh|id)_token\b/iu.test(value)) return null;
   return value
     .replace(TOKEN, '[redacted]')
@@ -338,7 +352,11 @@ function parseSnapshot(line, now, mtime) {
   }
   const time = Date.parse(event.timestamp);
   data.captured_at = Number.isFinite(time) ? new Date(time).toISOString() : null;
-  return { data, time: Number.isFinite(time) ? time : mtime };
+  return {
+    data,
+    secrets: sensitiveValues(event.payload),
+    time: Number.isFinite(time) ? time : mtime,
+  };
 }
 
 function readCache(dir, now) {
@@ -349,70 +367,13 @@ function readCache(dir, now) {
     const snapshot = readSnapshot(file, now);
     if (snapshot && (!latest || snapshot.time > latest.time)) latest = snapshot;
   }
-  return latest?.data ?? null;
-}
-
-function serverEnv(env, codexHome) {
-  const childEnv = {};
-  for (const [key, value] of Object.entries(env)) {
-    if (typeof value !== 'string' || value.includes('\0')) continue;
-    if (
-      /TOKEN|SECRET|PASSWORD|API_KEY|AUTHORIZATION|^NODE_(OPTIONS|PATH)$|^CODEX_HOME$/iu.test(key)
-    ) {
-      continue;
-    }
-    childEnv[key] = value;
-  }
-  childEnv.CODEX_HOME = codexHome;
-  return childEnv;
-}
-
-function stopTree(child, signal) {
-  if (!child.pid || child.pid <= 1) return;
-  if (!WINDOWS) {
-    try {
-      process.kill(-child.pid, signal);
-      return;
-    } catch {}
-  }
-  if (child.exitCode === null && child.signalCode === null) child.kill(signal);
-}
-
-export function closeQuotaServer(child, { windows = WINDOWS, run = spawnSync } = {}) {
-  // Windows needs the launcher PID to identify descendants. EOF may retire it immediately.
-  if (windows && child.pid > 1 && child.exitCode === null && child.signalCode === null) {
-    run('taskkill', ['/PID', String(child.pid), '/T', '/F'], {
-      windowsHide: true,
-      stdio: 'ignore',
-      timeout: 1000,
-    });
-  }
-  child.stdin.end();
-  child.stdout.destroy();
-  child.stderr.destroy();
-  if (!child.pid || child.exitCode !== null || child.signalCode !== null) return;
-  return new Promise((resolve) => {
-    // Allow a normal EOF shutdown before terminating the private app-server process group.
-    const term = setTimeout(() => stopTree(child, 'SIGTERM'), 50).unref();
-    const kill = setTimeout(() => stopTree(child, 'SIGKILL'), 250).unref();
-    const limit = setTimeout(done, 500).unref();
-    function done() {
-      clearTimeout(term);
-      clearTimeout(kill);
-      clearTimeout(limit);
-      child.stdin.destroy();
-      child.unref();
-      resolve();
-    }
-    child.once('exit', done);
-  });
+  return latest;
 }
 
 function queryServer(child, timeoutMs) {
   return new Promise((resolve) => {
     let expected = 1;
     let buffer = '';
-    let bytes = 0;
     const timer = setTimeout(() => fail('Codex app-server timed out.'), timeoutMs).unref();
     function finish(value) {
       if (!expected) return;
@@ -448,18 +409,19 @@ function queryServer(child, timeoutMs) {
       fail(error.code === 'ENOENT' ? 'Codex CLI not found.' : 'Could not launch Codex app-server.');
     });
     child.stdin.on('error', () => fail('Codex app-server input closed.'));
-    child.stderr.on('error', () => {}).resume();
     child.stdout.on('error', () => fail('Could not read Codex app-server output.'));
-    child.stdout.setEncoding('utf8').on('data', (chunk) => {
-      bytes += Buffer.byteLength(chunk);
-      if (bytes > MAX_RESPONSE_BYTES) return fail('Codex app-server response too large.');
-      buffer += chunk;
-      let end;
-      while (expected && (end = buffer.indexOf('\n')) >= 0) {
-        receive(buffer.slice(0, end));
-        buffer = buffer.slice(end + 1);
-      }
-    });
+    readQuotaOutput(
+      child,
+      (chunk) => {
+        buffer += chunk;
+        let end;
+        while (expected && (end = buffer.indexOf('\n')) >= 0) {
+          receive(buffer.slice(0, end));
+          buffer = buffer.slice(end + 1);
+        }
+      },
+      () => fail('Codex app-server response too large.')
+    );
     child.once('close', () => {
       if (expected && buffer) receive(buffer);
       fail('Codex app-server closed without returning rate limits.');
@@ -472,31 +434,18 @@ function queryServer(child, timeoutMs) {
   });
 }
 
-async function readLive(binary, env, timeoutMs) {
+async function readLive(binary, env, codexHome, timeoutMs) {
   if (!binary) return { error: 'Codex CLI not found.' };
   const args = ['app-server', '--listen', 'stdio://'];
-  const command = buildSpawnCommand(binary, args, process.platform, env);
-  const child = spawn(command.cmd, command.args, {
-    windowsHide: true,
-    windowsVerbatimArguments: Boolean(command.windowsVerbatimArguments),
-    detached: !WINDOWS,
-    stdio: ['pipe', 'pipe', 'pipe'],
-    env,
-  });
-  // A Node launcher can exit on EOF before its native child. The private POSIX group
-  // survives its leader, so reap any remaining members at exit even if the pipes closed.
-  if (!WINDOWS) child.once('exit', () => stopTree(child, 'SIGKILL'));
-  try {
-    return await queryServer(child, timeoutMs);
-  } finally {
-    await closeQuotaServer(child);
-  }
+  return runQuotaProcess({ binary, args, env, codexHome }, (child) =>
+    queryServer(child, timeoutMs)
+  );
 }
 
 function report(source, { ordinary, ...data }, liveError, secrets, context = {}) {
   const base = { ok: source !== 'unavailable', source, live_error: liveError, ...data };
   const { windows, pacing } = evaluateQuotaPacing(base, ordinary);
-  const quota = { ...base, windows };
+  const quota = { ...base, windows, ...(context.agy ? { agy: context.agy } : {}) };
   const { models, autopilot } = buildAutopilotContext({ ...context, quota, pacing });
   return redactProjected(
     { ...quota, advisory: advisory(quota, ordinary), pacing, models, autopilot },
@@ -515,26 +464,46 @@ function hasLiveQuotaPayload(data) {
   );
 }
 
-export async function readCodexQuota({
-  offline = false,
-  timeoutMs = 5000,
-  codexHome,
-  sessionsDir,
-  env = process.env,
-  now,
-  codexBinary,
-  mappings = null,
-  pinnedTiers = null,
-} = {}) {
+async function queryCodex({ offline, codexBinary, env, home, timeoutMs }) {
+  if (offline) return {};
+  try {
+    const binary = codexBinary ?? resolveTargetBinary('codex');
+    return await readLive(binary, env, home, timeoutMs);
+  } catch {
+    return { error: 'Could not query Codex app-server.' };
+  }
+}
+
+export async function readCodexQuota(options = {}) {
+  const {
+    offline = false,
+    timeoutMs = 5000,
+    codexHome,
+    sessionsDir,
+    env = process.env,
+    now,
+    codexBinary,
+    mappings = null,
+    pinnedTiers = null,
+    includeAgy = false,
+  } = options;
   const home = resolveCodexHome(codexHome, env);
-  const context = { codexHome: home, env, mappings, pinnedTiers };
+  const [{ result, error }, agy] = await Promise.all([
+    queryCodex({ offline, codexBinary, env, home, timeoutMs }),
+    includeAgy ? readAgyQuota(options) : null,
+  ]);
+  const sampled = now ?? Date.now();
+  const context = {
+    codexHome: home,
+    env,
+    mappings,
+    pinnedTiers,
+    agy: validAtDispatch(agy, sampled),
+  };
   let liveError = null;
   let secrets = [];
   if (!offline) {
     try {
-      const binary = codexBinary ?? resolveTargetBinary('codex');
-      const { result, error } = await readLive(binary, serverEnv(env, home), timeoutMs);
-      const sampled = now ?? Date.now();
       secrets = sensitiveValues(result);
       const data = normalize(result ?? {}, sampled);
       if (hasLiveQuotaPayload(data)) {
@@ -546,9 +515,15 @@ export async function readCodexQuota({
       liveError = 'Could not query Codex app-server.';
     }
   }
-  const sampled = now ?? Date.now();
-  const data = readCache(path.resolve(sessionsDir || path.join(home, 'sessions')), sampled);
-  if (data) return report('offline_cache', data, liveError, secrets, context);
+  const snapshot = readCache(path.resolve(sessionsDir || path.join(home, 'sessions')), sampled);
+  if (snapshot)
+    return report(
+      'offline_cache',
+      snapshot.data,
+      liveError,
+      [...secrets, ...snapshot.secrets],
+      context
+    );
   return report(
     'unavailable',
     { captured_at: null, ...normalize({}, sampled) },

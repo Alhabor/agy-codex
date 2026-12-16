@@ -7,14 +7,14 @@ import { cospanHomeDir, realpathNative } from '../runtime/targets/config.mjs';
 
 const WATCH_VERSION = 1;
 const MAX_ACKED_ITEMS = 200;
-const SENSITIVE_TEXT =
-  /eyJ[\w-]+\.[\w-]+\.[\w-]+|\bBearer\s+[\w.~+/-]+=*|\bsk-[\w-]+|(?:\/(?:Users|home|var|tmp|private)\/|[A-Za-z]:\\)/iu;
+export const PRIVATE_PATH = /\/(?:Users|home|var|tmp|private)\/|\b[A-Za-z]:[\\/]/iu;
+const SENSITIVE_TEXT = /eyJ[\w-]+\.[\w-]+\.[\w-]+|\bBearer\s+[\w.~+/-]+=*|\bsk-[\w-]+/iu;
 
 export function isSafeWatchToken(value) {
   if (typeof value !== 'string') return false;
   const trimmed = value.trim();
   if (!trimmed || trimmed.length > 160 || /[\s\p{Cc}\\]/u.test(trimmed)) return false;
-  return !trimmed.startsWith('/') && !SENSITIVE_TEXT.test(trimmed);
+  return !trimmed.startsWith('/') && !PRIVATE_PATH.test(trimmed) && !SENSITIVE_TEXT.test(trimmed);
 }
 
 function sanitizeSlugs(slugs) {
@@ -190,11 +190,14 @@ export function ackWatchItem({
   knownSlugs = [],
   now = Date.now(),
 } = {}) {
-  const itemId = typeof id === 'string' ? id.trim() : '';
-  if (!isSafeWatchToken(itemId)) {
+  const itemId = id;
+  if (!isSafeWatchToken(itemId) || itemId !== itemId.trim()) {
     throw new Error(
       'Invalid --ack alert ID. Pass an exact ask_user[].alert_id without whitespace.'
     );
+  }
+  if (choice !== null && (!isSafeWatchToken(choice) || choice !== choice.trim())) {
+    throw new Error('Invalid --choice. Pass a single non-sensitive value without whitespace.');
   }
   const iso = new Date(now).toISOString();
   const safeKnown = sanitizeSlugs(knownSlugs);
@@ -205,7 +208,7 @@ export function ackWatchItem({
     }
     scope.acked[itemId] = {
       acked_at: iso,
-      ...(choice ? { choice: String(choice).trim() } : {}),
+      ...(choice !== null ? { choice } : {}),
     };
     const inferredSlug =
       slug || (itemId.startsWith('model:new:') ? itemId.slice('model:new:'.length) : null);
@@ -216,6 +219,26 @@ export function ackWatchItem({
     scope.acked = pruneAcked(scope.acked);
     return { changed: true };
   });
+}
+
+// Older signatures omitted mode. Only use known group labels from persisted state.
+export function heartbeatRoute(last, posture, balance) {
+  const { mode = 'single_side', group, bias = 'single_side' } = balance ?? {};
+  const route = [posture, mode, group ?? 'none', bias].join('|');
+  const prior = typeof last?.signature === 'string' ? last.signature : '';
+  const fields = prior.split('|');
+  const index = ['dual_side', 'single_side'].includes(fields[1]) ? 2 : 1;
+  const restricted = ['codex_only', 'agy_only', 'conserve_both'].includes(fields[index + 1]);
+  const released = restricted && (mode === 'single_side' || bias === 'even');
+  const previousGroup = ['gemini', '3p'].includes(fields[index]) ? fields[index] : group;
+  const changed = !prior.startsWith(route + '|');
+  return {
+    route,
+    cleared: released
+      ? `AGY ${previousGroup}: cleared -> ${mode === 'single_side' ? mode : bias}`
+      : null,
+    announce: changed && mode === 'dual_side' && bias !== 'even',
+  };
 }
 
 export function claimHeartbeatState({

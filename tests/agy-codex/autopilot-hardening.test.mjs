@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { evaluateQuotaPacing } from '../../src/agy-codex/autopilot.mjs';
@@ -11,27 +10,11 @@ import { renderCollaborationRule } from '../../src/agy-codex/rule-profiles.mjs';
 import { readWatchScope } from '../../src/agy-codex/watch.mjs';
 import { classifyCodexModels } from '../../src/runtime/targets/codex-models-cache.mjs';
 import { loadEffectiveConfig } from '../../src/runtime/targets/config.mjs';
-import { rmTree } from '../helpers/windows.mjs';
+import { tempEnv } from '../helpers/autopilot.mjs';
 
 const HOUR = 3600;
 const DAY = 24 * HOUR;
 const NOW = Date.UTC(2026, 11, 14, 12, 0, 0);
-
-function tempEnv(t) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-codex-autopilot-hard-'));
-  t.after(() => rmTree(dir));
-  const codexHome = path.join(dir, 'codex');
-  const cospanHome = path.join(dir, 'cospan');
-  fs.mkdirSync(codexHome, { recursive: true });
-  fs.mkdirSync(cospanHome, { recursive: true });
-  const prev = process.env.COSPAN_HOME;
-  process.env.COSPAN_HOME = cospanHome;
-  t.after(() => {
-    if (prev === undefined) delete process.env.COSPAN_HOME;
-    else process.env.COSPAN_HOME = prev;
-  });
-  return { dir, codexHome, cospanHome, env: { ...process.env, COSPAN_HOME: cospanHome } };
-}
 
 test('round-2 hardening: pin provenance, direct flagship, windowless exhausted', () => {
   // 1. Explicit pin provenance preserves gpt-6.3-astra even when gpt-7-orion appears.

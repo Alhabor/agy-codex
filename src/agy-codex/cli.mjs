@@ -43,6 +43,7 @@ const HELP = [
   `  agy-codex profile [${RULE_PROFILES.join('|')}] [--show] [--json]`,
   '  agy-codex doctor [--check] [--ping] [--quota] [--offline] [--json]',
   '  agy-codex quota [--offline] [--json] [--codex-sessions-dir <path>]',
+  '    [--refresh] [--codex-only] [--agy-group gemini|3p]',
   '    [--ack <item-id> [--choice <value>]]',
   '  agy-codex stats [--days <n>|--all] [--workspace <path>] [--json]',
   '    [--include-codex-sessions [--codex-sessions-dir <path>]]',
@@ -58,6 +59,7 @@ const HELP = [
   '--offline skips network update checks and pings.',
   'Quota and doctor --quota read usage limits, reset times and reset credits without model calls.',
   '--offline reads only cached quota. Reset credits require a live query.',
+  '--refresh bypasses the 10-minute AGY cache. --codex-only skips AGY. Default group is gemini.',
   'Stats cover all jobs by default.',
   '--include-codex-sessions also checks for direct codex exec runs in $CODEX_HOME/sessions',
   '(default ~/.codex/sessions). Use --codex-sessions-dir to select another directory.',
@@ -291,14 +293,26 @@ function effectiveCodexRouting() {
 }
 
 async function cmdQuota(opts) {
-  if (opts.choice && !opts.ack) {
+  const agyGroup = opts['agy-group'] ?? 'gemini';
+  if (!['gemini', '3p'].includes(agyGroup)) {
+    throw new Error('--agy-group must be gemini or 3p.');
+  }
+  requireExclusive(opts, 'offline', 'refresh');
+  requireExclusive(opts, 'codex-only', 'refresh');
+  for (const flag of ['refresh', 'offline', 'codex-only', 'agy-group']) {
+    requireExclusive(opts, 'ack', flag);
+  }
+  if (opts.choice !== undefined && opts.ack === undefined) {
     throw new Error('--choice requires --ack <item-id>.');
   }
-  if (opts.ack) {
+  if (opts.ack !== undefined) {
     const result = acknowledgeCodexQuotaAlert({ id: opts.ack, choice: opts.choice });
     return { ok: true, acked: opts.ack, choice: opts.choice ?? null, scopeKey: result.scopeKey };
   }
   return readCodexQuota({
+    agyGroup,
+    includeAgy: !opts['codex-only'],
+    refresh: opts.refresh,
     offline: opts.offline,
     sessionsDir: opts['codex-sessions-dir'],
     ...effectiveCodexRouting(),
@@ -342,7 +356,15 @@ const COMMANDS = {
     format: formatDoctor,
   },
   quota: {
-    flags: ['offline', 'codex-sessions-dir:', 'ack:', 'choice:'],
+    flags: [
+      'offline',
+      'refresh',
+      'codex-only',
+      'agy-group:',
+      'codex-sessions-dir:',
+      'ack:',
+      'choice:',
+    ],
     run: cmdQuota,
     format: formatQuotaCommand,
   },

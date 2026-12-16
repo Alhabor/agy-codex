@@ -116,15 +116,17 @@ node "$HOME/.agy-codex/repo/bin/agy-codex.mjs" doctor --check --offline
 
 ### 5つのプロファイル（再インストール不要で切替可能）
 
-| プロファイル        | おすすめ対象                                                 | 簡易質問 (`ask`)    | 読み取り専用監査 (`--readonly --restricted`)                 | 標準実装 / テスト                                                  | 複雑な並行処理 / リファクタ               |
-| ------------------- | ------------------------------------------------------------ | ------------------- | ------------------------------------------------------------ | ------------------------------------------------------------------ | ----------------------------------------- |
-| **`auto`** _(既定)_ | **お任せ自動配分**（利用ペースに応じて AGY と Codex を調整） | `workhorse` / `low` | `flagship` / `high`（`tight` 時は `workhorse` / `medium`）   | `balanced`/`conserve` は AGY 中心、余裕時に `workhorse`/`flagship` | `flagship` / `high`（余裕時 `max`）       |
-| **`eco`**           | **ChatGPT Plus / 節約重視 / `astra` 非対応**                 | `sol` / `low`       | `sol` / `medium`（重要セキュリティ/データは `sol` / `high`） | `sol` / `low` または `medium`                                      | `sol` / `high`                            |
-| **`balanced`**      | **日常開発**（静的 Sol 中心のバランス型）                    | `sol` / `low`       | `sol` / `high`（重要設計/並行処理は `astra` / `high`）       | `sol` / `medium`                                                   | `sol` / `high`（または `astra` / `high`） |
-| **`thorough`**      | **ChatGPT Pro / 高信頼プロジェクト**                         | `sol` / `low`       | `astra` / `high`                                             | `sol` / `high`                                                     | `astra` / `high`                          |
-| **`astra`**         | すべての委任に Astra を使用                                  | `astra` / `low`     | `astra` / `high`（高リスク `max`）                           | 限定範囲 `medium` / 複数ファイル `high`                            | `astra` / `max`                           |
+| プロファイル        | おすすめ対象                                                 | 簡易質問 (`ask`)    | 読み取り専用監査 (`--readonly --restricted`)                 | 標準実装 / テスト                                 | 複雑な並行処理 / リファクタ               |
+| ------------------- | ------------------------------------------------------------ | ------------------- | ------------------------------------------------------------ | ------------------------------------------------- | ----------------------------------------- |
+| **`auto`** _(既定)_ | **お任せ自動配分**（利用ペースに応じて AGY と Codex を調整） | `workhorse` / `low` | `flagship` / `high`（`tight` 時は `workhorse` / `medium`）   | `autopilot.balance` の推奨に従い AGY または Codex | `flagship` / `high`（余裕時 `max`）       |
+| **`eco`**           | **ChatGPT Plus / 節約重視 / `astra` 非対応**                 | `sol` / `low`       | `sol` / `medium`（重要セキュリティ/データは `sol` / `high`） | `sol` / `low` または `medium`                     | `sol` / `high`                            |
+| **`balanced`**      | **日常開発**（静的 Sol 中心のバランス型）                    | `sol` / `low`       | `sol` / `high`（重要設計/並行処理は `astra` / `high`）       | `sol` / `medium`                                  | `sol` / `high`（または `astra` / `high`） |
+| **`thorough`**      | **ChatGPT Pro / 高信頼プロジェクト**                         | `sol` / `low`       | `astra` / `high`                                             | `sol` / `high`                                    | `astra` / `high`                          |
+| **`astra`**         | すべての委任に Astra を使用                                  | `astra` / `low`     | `astra` / `high`（高リスク `max`）                           | 限定範囲 `medium` / 複数ファイル `high`           | `astra` / `max`                           |
 
-既定の **`auto`** は利用ペース（`surplus` / `balanced` / `conserve` / `tight` / `exhausted`）と `models_cache.json` の意味ロール（`flagship` / `workhorse` / `light`）から自動配分し、新モデル系列や提供終了などの構造的変化時のみ一度だけ確認します（`agy-codex quota --ack <id>` で確認済み記録）。インストール時は `agy-codex install --profile astra`、導入後の切り替えには `agy-codex profile astra` を使います。別名 `astra` は `models_cache.json` に追従し、`--model-map astra=corp/astra` で固定できます。指定がなければ `astra` の `send` は `astra` / `high`、`ask` は `astra` / `low` です。キャッシュ上でモデルが対応していない推論レベルは、インストール時に利用可能なレベルへ調整されます。`ultra` は大規模な読み取り専用監査や複雑なアーキテクチャ設計に使います。
+`auto` は `autopilot.balance` が推奨する配分先に従います。両者の週次枠について、期間の経過率から利用率を引いた値を比較します。5 時間枠が厳しい場合はそちらを優先し、両者とも余裕がなければ作業を止めてユーザーに確認します。`posture` と `recommended` は引き続き Codex のみを対象とします。
+
+既定の **`auto`** は Codex の利用ペース（`surplus` / `balanced` / `conserve` / `tight` / `exhausted`）と `models_cache.json` の意味ロール（`flagship` / `workhorse` / `light`）からモデルを選び、新モデル系列や提供終了などの構造的変化時のみ一度だけ確認します（`agy-codex quota --ack <id>` で確認済み記録）。インストール時は `agy-codex install --profile astra`、導入後の切り替えには `agy-codex profile astra` を使います。別名 `astra` は `models_cache.json` に追従し、`--model-map astra=corp/astra` で固定できます。指定がなければ `astra` の `send` は `astra` / `high`、`ask` は `astra` / `low` です。キャッシュ上でモデルが対応していない推論レベルは、インストール時に利用可能なレベルへ調整されます。`ultra` は大規模な読み取り専用監査や複雑なアーキテクチャ設計に使います。
 
 ---
 
@@ -165,7 +167,7 @@ node "$HOME/.agy-codex/repo/bin/agy-codex.mjs" doctor --check --offline
 
 ### 5シグナル自動トリガーと安全性保証
 
-- **5つの高 ROI 自動トリガー**：① 永続化・並行処理・認証/権限・決済/外部 API・共通コアの計画/差分に対する `--readonly --restricted` 監査、② 利用枠に余裕があれば、仕様が明確で自動テスト可能な、見た目を変えない作業を複数ファイルまたは40行以上で委任、③ 同一バグ2回失敗時のサーキットブレーカー診断、④ ファイル所有権が分離された並列ファンアウト、⑤ `send --readonly --restricted` でメモリ上の実験やファズテストをバックグラウンドで行い、再現可能な結果を報告。
+- **5つの高 ROI 自動トリガー**：① 永続化・並行処理・認証/権限・決済/外部 API・共通コアの計画/差分に対する `--readonly --restricted` 監査、② `auto` では `autopilot.balance` に従い、仕様が明確で自動テスト可能な見た目を変えない作業は `autopilot.offload_routine` が許可した場合のみ委任。利用枠に余裕があるときに「複数ファイルまたは 40 行以上」を目安にするのは静的プロファイルのみ、③ 同一バグ2回失敗時のサーキットブレーカー診断、④ 担当ファイルが重ならない場合も `auto` では `autopilot.fanout` に従って並列実行の範囲を決定、⑤ `send --readonly --restricted` でメモリ上の実験やファズテストをバックグラウンドで行い、再現可能な結果を報告。
 - **4つのアンチトリガー**：2分以内の軽微な編集・ドキュメント修正、見た目だけの調整（レイアウト、CSS、アニメーション）、要件未確定のタスク、2ラウンドを超える手戻りループ。
 - 長い報告書は、`--readonly --restricted` では要約に続けて全文を返します。Cospan がその応答を `<id>.result.md` に保存します。書き込み可能な場合は、指定の一時ファイルに全文を保存し、要約とファイルのパスだけを返します。
 - **誠実な前提**：トリガー・プロファイル・2ラウンド上限は `rules/AGENTS.md` によるモデル誘導ルールであり、ハードな課金ストッパーではありません（従量課金 API 利用時はプロバイダ側の予算上限設定を推奨します）。
@@ -182,10 +184,16 @@ _(Windows PowerShell や `~/.local/bin` が `PATH` に無い環境では、`agy-
 | `agy-codex install [flags]`                                          | スリム AGY プラグイン・ルール・Codex 専用サンドボックス/通知抑制・モデルマップ・POSIX シムを導入（`--profile`, `--model-map`, `--with-flow`, `--no-flow`, `--unrestricted`, `--restricted`, `--keep-notify`, `--silent-notify`, `--force`, `--no-bin-link`, `--bin-link`, `--json`）                                                                                          |
 | `agy-codex profile [auto\|eco\|balanced\|thorough\|astra]`           | プロファイル確認・切替（管理下 `rules/AGENTS.md` と Codex の既定モデル・推論レベルを同期更新）                                                                                                                                                                                                                                                                                |
 | `agy-codex doctor [--check] [--ping] [--quota] [--offline] [--json]` | Node、`codex` の互換性、プラグインとルールの準備状態、`models_cache.json`、`config.toml`（`model_provider` と `OPENAI_API_KEY` の有無）、競合ルーターを確認。プラグインの更新状況も表示。`--check` は互換性や準備状態に問題がある場合に非ゼロで終了し、`--offline` はネットワーク確認と ping を省略。 `--quota` で利用枠の概要を表示しても `--check` の結果には影響しません。 |
-| `agy-codex quota [--offline] [--json] [--ack <id>]`                  | モデルのトークンを消費せず、残り利用枠、リセット時刻、消費ペース、意味モデル分類、Autopilot 指針、リセットクレジットを確認（`--ack <id>` で通知を確認済み記録）。リアルタイム取得に失敗した場合や `--offline` 指定時は直近の有効なセッション記録を参照します。リセットクレジットはオンラインでのみ確認できます。                                                              |
+| `agy-codex quota [--offline] [--json] [--ack <id>]`                  | AGY と Codex の残り利用枠、リセット時刻、利用ペース、モデルの役割、推奨配分を表示します。オフライン時や Codex の取得失敗時はセッション記録を参照します。リセットクレジットはリアルタイム取得時のみ表示します。`--ack <id>` で通知を確認済みにします。                                                                                                                         |
 | `agy-codex stats [--days N] [--workspace P]`                         | `~/.cospan/trajectories/` の保持済み Codex ジョブ（ワークスペースあたり最大50件）をオフライン 0 トークン集計                                                                                                                                                                                                                                                                  |
 | `agy-codex upgrade`                                                  | 「agy-codex を更新して」と頼むと、変更のない Git 作業ツリーで `git pull --ff-only` を実行し、保存済みのプロファイルと設定で再インストールします。                                                                                                                                                                                                                             |
 | `agy-codex uninstall [--purge-config]`                               | `agy-codex` 管理のプラグインとシムのみ安全に削除（上流インストール・共有設定・`trajectories/` を保護）                                                                                                                                                                                                                                                                        |
+
+```text
+agy-codex quota [--refresh] [--codex-only] [--agy-group gemini|3p] [--offline] [--json] [--ack <id>]
+```
+
+`quota` と `doctor --quota` は `agy usage --json` を使います。モデルのトークン消費はなく、コールドスタートには約 13 秒かかります。既定は Gemini です。`--agy-group 3p` で AGY の Claude/GPT 共有枠を選べます。これは Codex とは別枠です。機密情報を除いたデータはローカルの `$COSPAN_HOME/agy-quota-cache.json` に 10 分間保存します。各枠のデータはその枠のリセット時に失効し、期限切れの週次データは比較に使いません。更新に失敗した場合やオフライン時でも、保存から 10 分以内で別の枠の `tight` または `exhausted` が有効なら、その側への割り当てを引き続き制限します。`--refresh` で再取得し、`--codex-only` で AGY を省略します。オフライン時とハートビート時は AGY のキャッシュのみを使います。AGY の情報が得られない場合は Codex の利用ペースだけで判断します。
 
 ランタイムコマンド（`send`, `ask`, `wait`, `continue`, `fork`, `observe`, `result`, `cancel`, `restart`, `status`, `config`, `flow`）もそのまま利用可能です。`cospan-flow` ワークフローを使う場合は `--with-flow` を付けてインストールしてください。
 
