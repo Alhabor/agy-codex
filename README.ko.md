@@ -168,7 +168,7 @@ node "$HOME/.agy-codex/repo/bin/agy-codex.mjs" doctor --check --offline
 ### 5-시그널 자동 트리거 및 안전·호환성 보장
 
 - **5가지 고ROI 자동 신호**: ① 영속성·동시성·인증/권한·결제/외부 API·핵심 공유 모듈의 계획/diff에 대한 `--readonly --restricted` 감사, ② `auto`에서는 `autopilot.balance`에 따라 작업을 배분하고 `autopilot.offload_routine`이 허용할 때만 요구사항이 명확하고 자동 테스트가 가능한 비시각적 변경을 위임합니다. 할당량이 충분할 때 여러 파일에 걸치거나 40줄 이상이라는 기준은 정적 프로필에서만 적용합니다. ③ 동일 버그 2회 실패 시 서킷 브레이커 진단, ④ 담당 파일이 겹치지 않아도 `auto`에서는 `autopilot.fanout`에 따라 병렬 실행 범위를 결정합니다. ⑤ `send --readonly --restricted`로 백그라운드에서 메모리 내 실험이나 퍼즈 테스트를 실행해 재현 가능한 결과 보고.
-- **4가지 안티 트리거**: 2분 내 끝나는 소규모 수정/문서, 시각적 조정만 필요한 작업(레이아웃, CSS, 애니메이션), 요구사항이 모호한 작업, 2라운드 초과 재작업 루프.
+- **안티 트리거 및 양측 공회전 방지(AGY + Codex)**: 2분 내 소규모 수정, 시각적 조정, 모호한 요구사항, 2라운드 초과 재작업은 위임하지 않습니다. `auto`에서는 일반 작업을 1회 쓰기+자체 검증으로 마무리하고(일반 변경의 읽기 전용 감사 생략, 고위험 diff도 병합 전 최대 1회 `high`), **`--effort ultra` 자동 실행을 금지**하며(추론 품질 향상 없는 서브에이전트 확산이므로 명시 요청 시에만 사용), 위임 전 AGY의 소스 파일 중복 읽기를 피하고 `--stat`/요약 출력으로 검증합니다.
 - 긴 보고서는 `--readonly --restricted` 모드에서 요약에 이어 전문을 반환합니다. Cospan이 응답을 `<id>.result.md`에 저장합니다. 쓰기가 허용되면 지정된 임시 파일에 전문을 저장하고 요약과 파일 경로만 반환합니다.
 - **정직한 한계 안내**: 트리거·프로필·2라운드 제한은 `rules/AGENTS.md`의 모델 유도 규칙이며 강제 과금 차단기가 아닙니다(종량제 API 사용자는 공급자 대시보드에서 예산 한도를 별도 설정하세요).
 - **운영 안전 및 공존 보장**: `defaults.codex.permissions: "restricted"`와 `defaults.codex.effort`를 설정해 다른 Cospan 하네스에 영향을 주지 않음; 감사는 항상 `--readonly --restricted`; 규칙에 `node "<repo>/bin/cospan.mjs"`를 직접 내장해 `cospan` PATH 설정 불필요; Windows 단일 명령 `--wait` 및 PowerShell 5.1 UTF-16LE `--prompt-file` 자동 디코딩 지원; 미관리 업스트림 Cospan 플러그인과 공유 설정 보호; POSIX 로그 디렉터리 `0700` 권한 적용(이슈 제보 시 민감 경로/프롬프트 마스킹 권장).

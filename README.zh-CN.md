@@ -177,7 +177,7 @@ node "$HOME/.agy-codex/repo/bin/agy-codex.mjs" doctor --check --offline
 4. **无冲突后台并行扇出** — 在 `auto` 下，先按 `autopilot.fanout` 判断并行范围。允许并行且至少有两个任务负责的文件互不重叠时，在后台异步派发，Antigravity 主会话零轮询自动唤醒（POSIX 用 `wait --timeout 30m`，Windows 用单命令 `--wait`）。
 5. **实证审计** — 用 `send --readonly --restricted` 在后台进行内存实验或模糊测试，回报可复现的发现。
 
-**防空转红线**：AGY 2 分钟内搞定的小改动/文案/重命名；纯视觉调整（布局、CSS、样式或动效）；未与人对齐的模糊需求；超过 **2 轮** 返工/互审（剩余 P0 分歧直接呈报给人拍板）。
+**防空转与双端提效红线（AGY + Codex）**：AGY 2 分钟内搞定的小改动/文案/重命名、纯视觉调整、未对齐的模糊需求以及超过 **2 轮** 的返工/互审不派给 Codex。在 `auto` 档下：常规开发走**一趟 writable 交付+自测**（禁止对常规改动派 Codex 只读复查，高风险改动合入前最多 1 次 `high` 审计）；**默认禁止自动派 `--effort ultra`**（`ultra` 只是额外扇出子代理而不提升单模型推理质量，仅用户明确要求时使用）；派活前 AGY 只传目标与文件路径、不预读大文件再复述，验收用 `--stat`/摘要输出，每批次最多查 1 次 `quota --json`。
 
 长报告在 `--readonly --restricted` 下先返回摘要，再附全文，由 Cospan 将回复保存到 `<id>.result.md`。可写任务将全文存入指定的临时文件，只返回摘要和文件路径。
 

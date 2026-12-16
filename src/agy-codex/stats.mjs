@@ -385,6 +385,22 @@ function coachingHints(stats, unrestricted, builds, profile) {
   if (unrestricted + stats.compliance.restricted_count < stats.total_jobs) {
     hints.push('Some jobs lack a recorded permission mode.');
   }
+  const ultraCount = stats.model_effort
+    .filter(({ effort }) => effort === 'ultra')
+    .reduce((sum, row) => sum + row.count, 0);
+  if (ultraCount > 0) {
+    hints.push(
+      `${ultraCount} run(s) used ultra effort (subagent fan-out without reasoning gain). ` +
+        'Prefer high/max unless ultra was explicitly requested.'
+    );
+  }
+  if (stats.total_jobs >= 6 && stats.readonly_jobs / stats.total_jobs >= 0.4) {
+    const pct = Math.round((100 * stats.readonly_jobs) / stats.total_jobs);
+    hints.push(
+      `Read-only audits are ${pct}% of runs (${stats.readonly_jobs}/${stats.total_jobs}). ` +
+        'Use one-pass writable delivery and reserve read-only audits for high-stakes diffs.'
+    );
+  }
   return hints;
 }
 

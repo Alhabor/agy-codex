@@ -169,6 +169,7 @@ test('Antigravity slim reinstall drops flow and bundles or removes the rule', ()
       assert.match(text, /conserve_both/u);
       assert.match(text, /Never automatically consume or redeem a reset credit/u);
       assert.match(text, /Pause Codex dispatch.*reset time.*reset credits/u);
+      assert.match(text, /Never auto-dispatch `--effort ultra`/u);
       assert.match(text, /30–60m.*120m.*NEVER pass `--effort persistent`.*--timeout 4h.*12h/u);
       assert.match(
         text,

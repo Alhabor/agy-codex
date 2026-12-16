@@ -179,7 +179,7 @@ The routing rules in `~/.gemini/config/plugins/cospan/rules/AGENTS.md` use five 
 4. **Conflict-Free Parallel Fan-Out** — In `auto`, follow `autopilot.fanout` before dispatching in parallel. If permitted, ≥2 tasks with disjoint file ownership → async dispatch + host-level zero-polling wakeup (`wait --timeout 30m` on POSIX, single-command `--wait` on Windows).
 5. **Empirical audits** — Run background experiments or fuzz tests in memory with `send --readonly --restricted` and report reproducible findings.
 
-**Anti-triggers:** Trivial `< ~2 min` edits/docs/renames; purely visual polish (layout, CSS, styling or animation); ambiguous/unaligned requirements; past **2 rework/review rounds** (escalate remaining P0 disagreements to the human).
+**Anti-triggers & Anti-Busywork (AGY + Codex):** Keep trivial `< ~2 min` edits/docs/renames, purely visual polish (layout, CSS, styling or animation), ambiguous requirements, and > **2 rework/review rounds** out of Codex. In `auto`, implement and self-verify in one writable pass (skip Codex read-only audits on routine work; cap high-stakes diffs at 1 pre-merge `high` audit), **never auto-dispatch `--effort ultra`** (extra subagent fan-out without single-model reasoning gain; explicit user opt-in only), pass file paths without pre-reading full source files into AGY, and use `--stat`/summary verification output with at most one `quota --json` check per batch.
 
 For long reports with `--readonly --restricted`, return the summary followed by the full report. Cospan saves the reply in `<id>.result.md`. For writable tasks, save the report in the designated scratch file and return the summary and file path.
 

@@ -168,7 +168,7 @@ node "$HOME/.agy-codex/repo/bin/agy-codex.mjs" doctor --check --offline
 ### 5 訊號自動觸發、防空轉紅線與安全保障
 
 - **5 個高 ROI 自動觸發訊號**：① 高風險方案/異動唯讀審查（持久化、併發、權限、支付/外部 API、核心模組）→ `send --readonly --restricted`；② `auto` 依 `autopilot.balance` 分工，僅在 `autopilot.offload_routine` 允許時委派規格明確且可自動測試的非視覺工作。只有靜態模式在額度充足時才參考「涉及多個檔案或至少 40 行」的標準；③ 同 Bug 失敗 2 次斷路改派只讀診斷；④ 檔案歸屬不重疊時，`auto` 依 `autopilot.fanout` 決定平行派發範圍；⑤ 以 `send --readonly --restricted` 在背景於記憶體中進行實驗或模糊測試，回報可重現的結果。
-- **4 條防空轉紅線**：2 分鐘內可完成的小修改/文案；純視覺調整（版面、CSS 或動畫）；未對齊的模糊需求；超過 2 輪的返工/互審。
+- **防空轉與雙端提效紅線（AGY + Codex）**：2 分鐘內小修改/文案、純視覺調整、未對齊需求與超過 2 輪返工不派給 Codex；`auto` 採一趟 writable 實作加自測（常規改動不派唯讀複查，高風險改動合併前最多 1 次 `high` 審查）、**預設禁止自動派 `--effort ultra`**（僅在使用者明確要求時使用）、派活前 AGY 不預讀整個原始檔並採用 `--stat`/摘要驗收。
 - 長篇報告在 `--readonly --restricted` 模式下先回傳摘要，再附全文，由 Cospan 將回覆儲存至 `<id>.result.md`。允許寫入時，將全文存入指定的暫存檔，只回傳摘要和檔案路徑。
 - **誠實邊界**：觸發條件、模式與 2 輪上限皆屬 `rules/AGENTS.md` 的模型規範引導，並非強制計費攔截；API 計費使用者請另於服務商後台設定預算上限。
 - **安全與共存保證**：設定 `defaults.codex.permissions: "restricted"` 與 `defaults.codex.effort`（不影響其他 Cospan Harness）；唯讀審查固定帶 `--readonly --restricted`；規則內嵌 `node "<repo>/bin/cospan.mjs"`（無須設定 `cospan` PATH）；Windows 採用單指令 `--wait` 且相容 PowerShell 5.1 UTF-16LE 中文 `--prompt-file`；保護未受管上游 Cospan 外掛與共享設定；軌跡目錄於 POSIX 設為 `0700`（提 Issue 前請先遮罩敏感路徑與內容）。

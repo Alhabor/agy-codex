@@ -121,8 +121,11 @@ export function renderCodexPolicy(cmd, profile) {
     CODEX_DISPATCH_RULE,
     renderQuotaPolicy(cmd, profile),
     '**Headless time limits.** Budget 30–60m for routine `cospan send` jobs (default 60m, ' +
-      'hard ceiling 120m). Cap effort at `max` for complex builds or `ultra` for large audits. ' +
-      '**NEVER pass `--effort persistent` for routine jobs.** Only when the user explicitly ' +
+      'hard ceiling 120m). Cap automatic effort at `high` for audits/verification and `max` ' +
+      'for complex builds. **Never auto-dispatch `--effort ultra`** (it spawns extra ' +
+      'subagents without raising single-model reasoning quality; use `ultra` only when the ' +
+      'user explicitly asks for it). **NEVER pass `--effort persistent` for routine jobs.** ' +
+      'Only when the user explicitly ' +
       'requests long-running persistent exploration on a supported Codex model may AGY use ' +
       '`--effort persistent --timeout 4h` (default 4h, maximum 12h). Opt in explicitly on ' +
       'each `send`, `continue` or `fork`. Creative mode alone does not extend the timeout.',
@@ -203,15 +206,16 @@ export const PROFILE_DETAILS = {
         model: 'workhorse',
         effort: 'medium',
         alternative: (t) =>
-          'Follow `autopilot.balance`. Use ' +
-          `\`flagship\`/\`${t('high', 'flagship')}\` in \`surplus\` when offloading`,
+          'Follow `autopilot.balance`; implement + verify in one pass. ' +
+          `Use \`flagship\`/\`${t('high', 'flagship')}\` in \`surplus\` when offloading`,
       },
       {
         task: 'High-stakes plan/diff adversarial audit',
         command: audit,
         model: 'flagship',
         effort: 'high',
-        alternative: (t) => `\`workhorse\`/\`${t('medium', 'workhorse')}\` in \`tight\``,
+        alternative: (t) =>
+          `at most 1 pre-merge audit; \`workhorse\`/\`${t('medium', 'workhorse')}\` in \`tight\``,
       },
       {
         task: 'Complex architecture, concurrency, algorithms, creative ceiling',
@@ -227,7 +231,8 @@ export const PROFILE_DETAILS = {
         model: 'flagship',
         effort: 'high',
         alternative: (t) =>
-          `\`${t('ultra', 'flagship')}\` only for repo-wide audits in \`surplus\`/\`balanced\``,
+          `keep at \`${t('high', 'flagship')}\`; use \`${t('ultra', 'flagship')}\` ` +
+          'only on explicit user request',
       },
     ],
   },
@@ -363,11 +368,15 @@ function renderProactiveTriggers(profile, tier) {
         'migrations, concurrency, locks, state machines, auth, security, permissions, payments, ' +
         'external APIs, or core shared modules. Use `send --readonly --restricted` with ' +
         `\`flagship\`/\`${tier('high', 'flagship')}\` ` +
-        `(or \`workhorse\`/\`${tier('medium', 'workhorse')}\` in \`tight\`).`,
+        `(or \`workhorse\`/\`${tier('medium', 'workhorse')}\` in \`tight\`). ` +
+        'Skip Codex read-only audits for routine features, UI, scripts, tests, docs, or ' +
+        'refactors; cap at 1 pre-merge audit unless P0/P1 rework occurs.',
       '2. **Adaptive Implementation Split (Pacing-Driven).** Use `autopilot.balance` for ' +
-        'routing and `autopilot.posture` for Codex effort. Offload routine non-visual work ' +
-        'only when `autopilot.offload_routine` is true, even in `conserve`. When offloading, ' +
-        `use \`flagship\`/\`${tier('high', 'flagship')}\` in \`surplus\`. Honor pauses first.`,
+        'routing and `autopilot.posture` for Codex effort. Offload self-contained, verifiable ' +
+        'non-visual work (implement + self-verify in one pass) only when ' +
+        '`autopilot.offload_routine` is true, even in `conserve`. When offloading, use ' +
+        `\`flagship\`/\`${tier('high', 'flagship')}\` in \`surplus\`. Never split simple work ` +
+        'or invent busywork just to hit a balance ratio. Honor pauses first.',
       '3. **Stuck-Loop Circuit Breaker.** After two failed attempts at the same bug, test, or ' +
         'runtime error, stop retrying. Use `send --readonly --restricted` with the exact repro ' +
         'command and both failed hypotheses.',
@@ -378,9 +387,8 @@ function renderProactiveTriggers(profile, tier) {
         'link/reference audits, large query-plan verification, chaos/fuzz testing and other ' +
         'I/O- or compute-heavy checks in the background with `send --readonly --restricted`. ' +
         'Use in-memory scripts to keep raw data out of Gemini’s context. Use ' +
-        `\`flagship\`/\`${tier('high', 'flagship')}\` for verification, or ` +
-        `\`flagship\`/\`${tier('ultra', 'flagship')}\` ` +
-        'for repo-wide audits only when `surplus`/`balanced`.',
+        `\`flagship\`/\`${tier('high', 'flagship')}\` for verification; never auto-use ` +
+        `\`${tier('ultra', 'flagship')}\` unless explicitly requested by the user.`,
     ];
   }
   return [
@@ -412,6 +420,20 @@ function renderProactiveTriggers(profile, tier) {
           'available and quota allows. Otherwise use the profile’s audit tier.'),
   ];
 }
+
+const ANTI_BUSYWORK_LINES = [
+  '**Anti-busywork & token efficiency (AGY + Codex).**',
+  '',
+  '- **No AGY double-reading:** When delegating to Codex, pass goals, target file ' +
+    'paths/entry points, constraints, and acceptance commands—do not pre-read full source ' +
+    'files into AGY just to paraphrase them into Codex’s prompt.',
+  '- **Bounded AGY verification:** Inspect `git diff --stat`, targeted diffs, and quiet or ' +
+    'summary test output instead of dumping verbose logs into AGY’s context. Do not call ' +
+    '`observe` early on healthy jobs, and check `quota --json` at most once per non-trivial ' +
+    'batch (relying on the 10-minute cache and passive heartbeats).',
+  '- **One-pass delivery:** Implement and self-verify in one writable Codex run instead of ' +
+    'chaining read-only exploration → write → read-only re-check.',
+];
 
 export function renderCollaborationRule({
   profile = DEFAULT_PROFILE,
@@ -475,6 +497,8 @@ export function renderCollaborationRule({
     '**Anti-triggers.** Keep trivial edits under two minutes, renames, copy or docs, visual ' +
       'design polish, and unaligned requirements in AGY. Stop automatic delegation after ' +
       'two rework or review rounds.',
+    '',
+    ...ANTI_BUSYWORK_LINES,
     '',
     '## Explicit Model & Effort Routing',
     '',
