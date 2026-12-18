@@ -83,14 +83,18 @@ export function planAstraEfforts(advertised) {
   const levels = advertised?.filter((level) => level !== 'persistent');
   if (advertised?.length && !levels.length) return null;
   const desired = ['low', 'medium', 'high', 'max', 'ultra'];
+  const routine = levels?.length
+    ? desired.filter((level) => level !== 'ultra' && levels.includes(level))
+    : [];
   return Object.fromEntries(
     desired.map((level, index) => {
       if (!levels?.length || levels.includes(level)) return [level, level];
+      const pool = level === 'ultra' ? levels : routine.length ? routine : levels;
       const lower = desired
         .slice(0, index)
         .reverse()
-        .find((candidate) => levels.includes(candidate));
-      const fallback = levels.includes('medium') ? 'medium' : levels[0];
+        .find((candidate) => pool.includes(candidate));
+      const fallback = pool.includes('medium') ? 'medium' : pool[0];
       return [level, lower ?? fallback];
     })
   );

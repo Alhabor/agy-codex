@@ -196,18 +196,18 @@ export const PROFILE_DETAILS = {
       {
         task: 'Quick sanity check / trade-off Q&A',
         command: 'ask',
-        model: 'workhorse',
+        model: 'flagship',
         effort: 'low',
-        alternative: (t) => `\`flagship\`/\`${t('low', 'flagship')}\` in \`surplus\``,
+        alternative: (t) => `\`workhorse\`/\`${t('low', 'workhorse')}\` in \`conserve\`/\`tight\``,
       },
       {
-        task: 'Scoped build when `autopilot.offload_routine` is true',
+        task: 'Scoped build (>=3 files or >=100 lines, when `offload_routine` is true)',
         command: 'send',
-        model: 'workhorse',
+        model: 'flagship',
         effort: 'medium',
         alternative: (t) =>
-          'Follow `autopilot.balance`; implement + verify in one pass. ' +
-          `Use \`flagship\`/\`${t('high', 'flagship')}\` in \`surplus\` when offloading`,
+          'Follow `autopilot.balance`; 1 pass + 1 targeted verify; ' +
+          `\`workhorse\`/\`${t('low', 'workhorse')}\` in \`conserve\`/\`tight\``,
       },
       {
         task: 'High-stakes plan/diff adversarial audit',
@@ -215,7 +215,8 @@ export const PROFILE_DETAILS = {
         model: 'flagship',
         effort: 'high',
         alternative: (t) =>
-          `at most 1 pre-merge audit; \`workhorse\`/\`${t('medium', 'workhorse')}\` in \`tight\``,
+          `P0/P1 only, max 1 pre-merge audit; \`workhorse\`/\`${t('medium', 'workhorse')}\` ` +
+          'in `tight`',
       },
       {
         task: 'Complex architecture, concurrency, algorithms, creative ceiling',
@@ -223,7 +224,7 @@ export const PROFILE_DETAILS = {
         model: 'flagship',
         effort: 'high',
         alternative: (t) =>
-          `up to \`${t('max', 'flagship')}\` for hard tasks in \`surplus\`/\`balanced\``,
+          `up to \`${t('max', 'flagship')}\` only for hard tasks in \`surplus\`/\`balanced\``,
       },
       {
         task: 'Repo-wide empirical verification / chaos audits',
@@ -370,13 +371,17 @@ function renderProactiveTriggers(profile, tier) {
         `\`flagship\`/\`${tier('high', 'flagship')}\` ` +
         `(or \`workhorse\`/\`${tier('medium', 'workhorse')}\` in \`tight\`). ` +
         'Skip Codex read-only audits for routine features, UI, scripts, tests, docs, or ' +
-        'refactors; cap at 1 pre-merge audit unless P0/P1 rework occurs.',
-      '2. **Adaptive Implementation Split (Pacing-Driven).** Use `autopilot.balance` for ' +
-        'routing and `autopilot.posture` for Codex effort. Offload self-contained, verifiable ' +
-        'non-visual work (implement + self-verify in one pass) only when ' +
-        '`autopilot.offload_routine` is true, even in `conserve`. When offloading, use ' +
-        `\`flagship\`/\`${tier('high', 'flagship')}\` in \`surplus\`. Never split simple work ` +
-        'or invent busywork just to hit a balance ratio. Honor pauses first.',
+        'refactors; focus on P0/P1 only, cap at 1 pre-merge audit, and stop once P0/P1 = 0 ' +
+        '(never auto-launch Round 3+ convergence waves for P2/P3 nits).',
+      '2. **Adaptive Implementation Split (Local-First + Pacing-Driven).** Use ' +
+        '`autopilot.balance` for routing and `autopilot.recommended` for model/effort. ' +
+        'Keep small local work (<=2 files or < ~80 lines, single-file fixes, or edits whose ' +
+        'context is already loaded in AGY) directly in AGY even in `codex_lean`. Offload ' +
+        'substantial, self-contained non-visual modules (>=3 files or >=100 lines, or parallel ' +
+        'worktrees) at ' +
+        `\`flagship\`/\`${tier('medium', 'flagship')}\` (stepping down to \`workhorse\` in ` +
+        '`conserve`/`tight`) only when `autopilot.offload_routine` is true. Never split simple ' +
+        'work or invent busywork just to hit a balance ratio. Honor pauses first.',
       '3. **Stuck-Loop Circuit Breaker.** After two failed attempts at the same bug, test, or ' +
         'runtime error, stop retrying. Use `send --readonly --restricted` with the exact repro ' +
         'command and both failed hypotheses.',
@@ -424,15 +429,21 @@ function renderProactiveTriggers(profile, tier) {
 const ANTI_BUSYWORK_LINES = [
   '**Anti-busywork & token efficiency (AGY + Codex).**',
   '',
-  '- **No AGY double-reading:** When delegating to Codex, pass goals, target file ' +
-    'paths/entry points, constraints, and acceptance commands—do not pre-read full source ' +
-    'files into AGY just to paraphrase them into Codex’s prompt.',
-  '- **Bounded AGY verification:** Inspect `git diff --stat`, targeted diffs, and quiet or ' +
-    'summary test output instead of dumping verbose logs into AGY’s context. Do not call ' +
-    '`observe` early on healthy jobs, and check `quota --json` at most once per non-trivial ' +
-    'batch (relying on the 10-minute cache and passive heartbeats).',
-  '- **One-pass delivery:** Implement and self-verify in one writable Codex run instead of ' +
-    'chaining read-only exploration → write → read-only re-check.',
+  '- **No AGY double-reading & lean briefs:** Pass concise briefs (< ~2 KB target: goal, ' +
+    'invariants, target file paths, exact test command with interpreter path)—do not pre-read ' +
+    'full source files into AGY just to paraphrase them into Codex’s prompt.',
+  '- **No double-testing or throwaway checks:** When a single Codex worker already ran the ' +
+    'exact acceptance command and reported pass, inspect `git diff --stat` and targeted diff ' +
+    'lines without re-running identical tests or extra smoke/hash scripts. Run tests in AGY ' +
+    'only when Codex was sandbox-blocked, failed to verify, or when integrating parallel ' +
+    'workers.',
+  '- **Bounded observation & warm-session hygiene:** Do not call `observe` early on healthy ' +
+    'jobs, and check `quota --json` at most once per batch. Use `continue` only for 1–2 tight ' +
+    'same-scope turns (e.g. review → implement); start a fresh `send` for new waves or when a ' +
+    'parent session already ran ~20+ commands.',
+  '- **One-pass delivery & verification budget:** Batch edits first and run targeted ' +
+    'verification once at the end in a single writable Codex run instead of testing after ' +
+    'every edit or chaining explore → write → re-check.',
 ];
 
 export function renderCollaborationRule({
@@ -541,8 +552,9 @@ export function renderCollaborationRule({
     '',
     ...renderWaitPolicy(platform, cmd),
     '- Never poll in a loop.',
-    '- Independently inspect `git diff` (or directly inspect modified files in non-git ' +
-      'workspaces) and run the acceptance checks yourself.',
+    '- Independently inspect `git diff --stat` (or modified files in non-git workspaces); ' +
+      'run acceptance checks in AGY when Codex could not run them or when integrating ' +
+      'parallel workers.',
     '- Continue the exact job by ID. Never rely on `--last` ' +
       'under parallelism. Cap automatic rework at two rounds.',
     '',

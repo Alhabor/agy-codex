@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 
 const MAX_DIRTY_STATUS_LINES = 100;
@@ -117,6 +119,50 @@ export function computePorcelainDelta(before, after) {
   return changed;
 }
 
+const PY_RUNTIME_CANDIDATES = {
+  win32: [
+    '.venv/Scripts/pytest.exe',
+    'venv/Scripts/pytest.exe',
+    '.venv/Scripts/python.exe',
+    'venv/Scripts/python.exe',
+  ],
+  posix: ['.venv/bin/pytest', 'venv/bin/pytest', '.venv/bin/python', 'venv/bin/python'],
+};
+
+// Pure stat-only local runtime detection (<1ms, zero subprocesses, repo-relative paths only).
+export function detectLocalRuntime(cwd, platform = process.platform) {
+  if (!cwd) return [];
+  const hints = [];
+  const pyList = platform === 'win32' ? PY_RUNTIME_CANDIDATES.win32 : PY_RUNTIME_CANDIDATES.posix;
+  for (const rel of pyList) {
+    try {
+      if (fs.existsSync(path.join(cwd, rel))) {
+        hints.push(rel);
+        break;
+      }
+    } catch {}
+  }
+  try {
+    if (fs.existsSync(path.join(cwd, 'package.json'))) hints.push('package.json');
+  } catch {}
+  return hints;
+}
+
+function executionBudgetLine(readonly) {
+  return readonly
+    ? '- Read-only budget: inspect target files/diffs directly, keep findings concise with ' +
+        'concrete file:line evidence, and avoid throwaway smoke/hash scripts unless reproducing ' +
+        'a specific suspected bug.'
+    : '- Execution budget: batch all edits before running tests; run targeted verification ' +
+        'once after edits (plus 1 retry if fixing a failure). Skip unrequested full-suite runs, ' +
+        'throwaway smoke/hash scripts, and repeated git status/diff checks.';
+}
+
+function resolveRuntimeHints(runtimeHints, worktree, cwd) {
+  if (runtimeHints !== undefined) return runtimeHints;
+  return !worktree && cwd ? detectLocalRuntime(cwd) : [];
+}
+
 /**
  * Minimal persona-free protocol envelope (~15 lines).
  * Bypassed completely when `raw` is true (e.g., upper frameworks like HOPF).
@@ -132,6 +178,7 @@ export function wrapPrompt({
   worktree = false,
   raw = false,
   creative = false,
+  runtimeHints,
 }) {
   if (raw) return prompt;
   const forkNote = isFork ? 'This is an independent branch forked from a prior session.' : '';
@@ -153,11 +200,12 @@ export function wrapPrompt({
   if (isContinuation) {
     const modeNote = readonly
       ? '[cospan follow-up | mode: readonly — do not create, edit, or delete files]'
-      : '[cospan follow-up | mode: writable — ' +
-        'never run git commit/push/reset/checkout unless explicitly asked]';
+      : '[cospan follow-up | mode: writable — batch edits, run targeted verification once, ' +
+        'and never run git commit/push/reset/checkout unless explicitly asked]';
     return `${modeNote}${worktree ? '\n' + workspace : ''}\n\n${prompt}`;
   }
 
+  const hints = resolveRuntimeHints(runtimeHints, worktree, cwd);
   const lines = [
     '[cospan delegation context]',
     ...(isFork ? [`- ${forkNote}`] : []),
@@ -168,6 +216,10 @@ export function wrapPrompt({
       ? '- Access mode: READ-ONLY. Inspect and analyze freely; ' +
         'do NOT create, edit, or delete any files.'
       : '- Access mode: WRITABLE. You may edit workspace files needed for the task.',
+    ...(hints.length
+      ? [`- Local runtime hints: ${hints.join(', ')} (use directly; skip environment probing).`]
+      : []),
+    executionBudgetLine(readonly),
     '- Safety guardrails (default-closed unless the task explicitly asks): ' +
       'never run `git commit`, `git push`, `git reset`, `git clean`, branch switches, ' +
       'package publishes, or destructive system commands.',

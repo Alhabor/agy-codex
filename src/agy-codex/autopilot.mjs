@@ -132,17 +132,11 @@ function buildRecommendations(posture, roles) {
       audit: spec('flagship', flagship, 'high'),
     };
   }
-  if (posture === 'surplus') {
-    return {
-      quick: spec('flagship', flagship, 'low'),
-      build: spec('flagship', flagship, 'high'),
-      complex: spec('flagship', flagship, 'high'),
-      audit: spec('flagship', flagship, 'high'),
-    };
-  }
+  // Healthy quota (surplus/balanced/unknown): flagship-first with scaled efforts
+  // (low for Q&A, medium for routine builds ~3x faster than high, high for design/audit).
   return {
-    quick: spec('workhorse', workhorse, 'low'),
-    build: spec('workhorse', workhorse, 'medium'),
+    quick: spec('flagship', flagship, 'low'),
+    build: spec('flagship', flagship, 'medium'),
     complex: spec('flagship', flagship, 'high'),
     audit: spec('flagship', flagship, 'high'),
   };

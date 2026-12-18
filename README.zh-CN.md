@@ -116,13 +116,13 @@ node "$HOME/.agy-codex/repo/bin/agy-codex.mjs" doctor --check --offline
 
 ### 5 套档位怎么选？（随时一键切换，不用重装）
 
-| 档位预设            | 适合谁                                                  | 快速问答 (`ask`)    | 只读查错审计 (`--readonly --restricted`)                 | 常规逻辑 / 脚本 / 单测                       | 复杂并发 / 算法 / 重构                    |
-| ------------------- | ------------------------------------------------------- | ------------------- | -------------------------------------------------------- | -------------------------------------------- | ----------------------------------------- |
-| **`auto`** _(默认)_ | **省心自动驾驶**（按配额燃尽节奏动态平衡 AGY 与 Codex） | `workhorse` / `low` | `flagship` / `high`（`tight` 降 `workhorse` / `medium`） | 按 `autopilot.balance` 建议分给 AGY 或 Codex | `flagship` / `high`（节奏允许时升 `max`） |
-| **`eco`**           | **ChatGPT Plus / 省额度 / 无 `astra` 账号**             | `sol` / `low`       | `sol` / `medium`（安全/数据核心用 `sol` / `high`）       | `sol` / `low` 或 `medium`                    | `sol` / `high`                            |
-| **`balanced`**      | **日常主力开发**（静态 Sol 主力性价比档）               | `sol` / `low`       | `sol` / `high`（核心架构/并发用 `astra` / `high`）       | `sol` / `medium`                             | `sol` / `high`（或 `astra` / `high`）     |
-| **`thorough`**      | **ChatGPT Pro / 高可靠项目**                            | `sol` / `low`       | `astra` / `high`                                         | `sol` / `high`                               | `astra` / `high`                          |
-| **`astra`**         | 所有委派任务都用 Astra                                  | `astra` / `low`     | `astra` / `high`（高风险 `max`）                         | 小范围 `medium` / 跨文件 `high`              | `astra` / `max`                           |
+| 档位预设            | 适合谁                                                                                                            | 快速问答 (`ask`)   | 只读查错审计 (`--readonly --restricted`)                 | 常规逻辑 / 脚本 / 单测                                                    | 复杂并发 / 算法 / 重构                    |
+| ------------------- | ----------------------------------------------------------------------------------------------------------------- | ------------------ | -------------------------------------------------------- | ------------------------------------------------------------------------- | ----------------------------------------- |
+| **`auto`** _(默认)_ | **省心自动驾驶**（额度健康时默认旗舰模型按思考档位分级，紧张自动降 `workhorse`；Plus 等省额度用户首次可切 `eco`） | `flagship` / `low` | `flagship` / `high`（`tight` 降 `workhorse` / `medium`） | `≤2` 文件留 AGY；`≥3` 文件按 `autopilot.balance` 用 `flagship` / `medium` | `flagship` / `high`（节奏允许时升 `max`） |
+| **`eco`**           | **ChatGPT Plus / 省额度 / 无 `astra` 账号**                                                                       | `sol` / `low`      | `sol` / `medium`（安全/数据核心用 `sol` / `high`）       | `sol` / `low` 或 `medium`                                                 | `sol` / `high`                            |
+| **`balanced`**      | **日常主力开发**（静态 Sol 主力性价比档）                                                                         | `sol` / `low`      | `sol` / `high`（核心架构/并发用 `astra` / `high`）       | `sol` / `medium`                                                          | `sol` / `high`（或 `astra` / `high`）     |
+| **`thorough`**      | **ChatGPT Pro / 高可靠项目**                                                                                      | `sol` / `low`      | `astra` / `high`                                         | `sol` / `high`                                                            | `astra` / `high`                          |
+| **`astra`**         | 所有委派任务都用 Astra                                                                                            | `astra` / `low`    | `astra` / `high`（高风险 `max`）                         | 小范围 `medium` / 跨文件 `high`                                           | `astra` / `max`                           |
 
 `auto` 按 `autopilot.balance` 建议的目标分工。两边分别用本周额度周期已过的时间比例减去额度使用比例，比较谁更宽裕。5 小时额度吃紧时优先考虑短期限额，两边都紧张时暂停并询问用户。`posture` 和 `recommended` 仍只反映 Codex。
 

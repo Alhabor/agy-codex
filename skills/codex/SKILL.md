@@ -65,7 +65,7 @@ Always prefer the bundled `cospan` MCP tools over raw shell command calls—they
    - If `exit_code === 5` (`status === "attention"`), ask the user before calling `cospan_continue`.
 
 3. **Follow-up / Peek / Fast Q&A:**
-   - Multi-turn continuation in the same codex session: `cospan_continue` (`cwd`, `id` or `last: true`, `prompt` with only the delta instruction) -> then `cospan_wait` on the new job ID.
+   - Multi-turn continuation in the same codex session: `cospan_continue` (`cwd`, `id` or `last: true`, `prompt` with only the delta instruction) -> then `cospan_wait` on the new job ID. Use `continue` for 1–2 tight same-scope turns (e.g. review → implement); start a fresh `send` for new waves or when a parent session already ran ~20+ commands. Keep briefs concise (< ~2 KB target) with exact file paths and exact test command (including interpreter/venv path).
    - For an independent branch, call `cospan_fork` with `cwd`, `job_id` and `prompt`. Use `last: true` with optional `target: "codex"` only outside parallel runs. Collect each child with `cospan_wait`. After user agreement, pass `writable: true` and `restricted: true` on `cospan_continue` or `cospan_fork` to implement from a read-only review. For a creative implementation or render, also set `creative: true` on `cospan_fork`.
    - Mid-flight bounded snapshot (<= 8 KiB JSON with `phase` and `touched_files`): `cospan_observe` (`cwd`, `id`).
    - Fast zero-tool foreground Q&A: `cospan_ask` (`cwd`, `to: "codex"`, `prompt`).

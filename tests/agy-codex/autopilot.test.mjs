@@ -423,7 +423,7 @@ test('auto rule adapts effort levels when flagship lacks high/ultra tiers', () =
   });
   assert.match(rule, /--model flagship --effort medium/u);
   assert.doesNotMatch(rule, /--model flagship --effort high/u);
-  assert.match(rule, /autopilot\.posture/u);
+  assert.match(rule, /autopilot\.recommended/u);
   assert.match(rule, /quota --ack <id>/u);
 });
 
@@ -602,8 +602,8 @@ test('audit regressions: redaction, watch safety, role efforts, and delayed seed
       },
     },
   });
-  assert.match(rule, /--model workhorse --effort medium/u);
-  assert.doesNotMatch(rule, /--model workhorse --effort high/u);
+  assert.match(rule, /`workhorse`\/`medium`/u);
+  assert.doesNotMatch(rule, /`workhorse`\/`high`/u);
   assert.match(rule, /--model flagship --effort high/u);
 
   // 9. Install before models_cache.json exists auto-seeds later and purge removes watch.json.

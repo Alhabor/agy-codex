@@ -313,6 +313,9 @@ function finalizeCompletedWorkerJob({
         status: 'done',
         warnings: hasWarnings,
         native: runResult.native,
+        ...(!spec.readonly && !spec.worktree && Array.isArray(delta)
+          ? { changed_files_count: delta.length }
+          : {}),
         ...(runResult.payload?.usage ? { usage: runResult.payload.usage } : {}),
       };
     },

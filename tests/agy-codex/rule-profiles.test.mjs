@@ -14,7 +14,7 @@ test('each profile renders its routing and a round-trippable header', () => {
   assert.deepEqual(RULE_PROFILES, ['auto', 'eco', 'balanced', 'thorough', 'astra']);
   assert.equal(DEFAULT_PROFILE, 'auto');
   const expected = {
-    auto: ['workhorse/low', 'workhorse/medium', 'flagship/high', 'flagship/high', 'flagship/high'],
+    auto: ['flagship/low', 'flagship/medium', 'flagship/high', 'flagship/high', 'flagship/high'],
     eco: ['sol/low', 'sol/medium', 'sol/low', 'sol/high'],
     balanced: ['sol/low', 'sol/high', 'sol/medium', 'sol/high'],
     thorough: ['sol/low', 'astra/high', 'sol/high', 'astra/high'],
@@ -88,13 +88,19 @@ test('profiles delegate verifiable frontend work and keep large reports out of c
     assert.match(rule, /color palette, typography, layout\/UX direction.*real-device acceptance/u);
     if (profile === 'auto') {
       assert.match(rule, /AGY handles routine engineering implementation, UI\/frontend/u);
-      assert.match(rule, /Adaptive Implementation Split.*autopilot\.posture/u);
-      assert.match(rule, /Scoped build.*offload_routine.*autopilot\.balance.*flagship.*surplus/u);
-      assert.match(rule, /Adaptive Implementation Split.*offload_routine.*flagship.*surplus/u);
+      assert.match(rule, /Adaptive Implementation Split.*autopilot\.recommended/u);
+      assert.match(rule, /Scoped build.*offload_routine.*autopilot\.balance.*workhorse/u);
+      assert.match(
+        rule,
+        /Adaptive Implementation Split.*<=2 files.*>=3 files.*flagship`\/`medium`/u
+      );
       assert.doesNotMatch(rule, /keep in AGY during `conserve`/iu);
       assert.match(rule, /^5\. .*`flagship`\/`high`.*never auto-use `ultra`/mu);
       assert.match(rule, /Never auto-dispatch `--effort ultra`/u);
-      assert.match(rule, /No AGY double-reading.*Bounded AGY verification.*One-pass delivery/su);
+      assert.match(
+        rule,
+        /No AGY double-reading.*No double-testing.*warm-session hygiene.*One-pass delivery/su
+      );
     } else {
       assert.match(rule, /interaction bug fixes.*a11y.*iOS Safari.*WeChat WebView.*BFCache/u);
       assert.match(rule, /performance.*dead-CSS pruning.*Playwright\/Node/u);
@@ -250,7 +256,10 @@ test('installed recipes call the quoted script on POSIX and Windows', () => {
   }
   assert.doesNotMatch(posix, /`cospan (?:send|wait|continue) /u);
   assert.match(posix, /independent acceptance.*modified files in non-git workspaces/u);
-  assert.match(posix, /Independently inspect `git diff`.*modified files in non-git workspaces/u);
+  assert.match(
+    posix,
+    /Independently inspect `git diff --stat`.*modified files in non-git workspaces/u
+  );
 
   const windows = renderCollaborationRule({
     platform: 'win32',

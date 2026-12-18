@@ -25,13 +25,15 @@ Follow this guide top to bottom. Report the final outcome **in the user's langua
 
 ---
 
-## 1. Choose a Profile (Default: `balanced`)
+## 1. Choose a Profile (Default: `auto`)
 
-If the user specified a preference, map it to `--profile`:
+On a **first-time install**, if the user did not already state their Codex subscription tier or profile preference, briefly ask which tier fits their quota before installing:
 
-- `eco`: quota-conscious / ChatGPT Plus / accounts without `astra` (`sol` only)
-- `balanced` _(default)_: best daily ROI (`sol/medium` builds, `sol/high` or `astra/high` audits)
-- `thorough`: ChatGPT Pro / max rigor (`sol/high` builds, `astra/high` audits)
+- `auto` _(default)_: **Hands-off dual-engine autopilot** — uses the latest `flagship` (e.g., `gpt-6.3-astra`) at scaled efforts (`low` Q&A, `medium` scoped builds, `high` design/audits) while quota is healthy, automatically steps down to `workhorse` (`sol`) in `conserve`/`tight`, and balances local Codex vs AGY Gemini. Best for **ChatGPT Pro** or regular quota budgets.
+- `eco`: **ChatGPT Plus / strict quota conservation / accounts without `astra`** (`sol` only — avoids burning tight quotas quickly on flagship models).
+- `balanced`: static `sol`-first daily ROI (`sol/medium` builds, `sol/high` or `astra/high` audits).
+- `thorough`: ChatGPT Pro / max rigor (`sol/high` builds, `astra/high` audits).
+- `astra`: all delegated tasks on Astra.
 
 Optional flags the user may request:
 
@@ -55,7 +57,7 @@ Choose `<REPO>`: if the user provided a local checkout path, use that exact path
     git -C "$REPO" pull --ff-only
   else
     git clone https://github.com/Alhabor/agy-codex.git "$REPO"
-  fi && node "$REPO/bin/agy-codex.mjs" install --profile balanced
+  fi && node "$REPO/bin/agy-codex.mjs" install --profile auto
   ```
 
 - **Windows (PowerShell):**
@@ -68,11 +70,11 @@ Choose `<REPO>`: if the user provided a local checkout path, use that exact path
     git clone https://github.com/Alhabor/agy-codex.git $Repo
   }
   if ($LASTEXITCODE -eq 0) {
-    node "$Repo\bin\agy-codex.mjs" install --profile balanced
+    node "$Repo\bin\agy-codex.mjs" install --profile auto
   }
   ```
 
-_(Replace `--profile balanced` with the user's requested profile or extra flags. If an existing checkout already has `bin/agy-codex.mjs` and the user only asked to upgrade while preserving saved flags, `node "$REPO/bin/agy-codex.mjs" upgrade` does pull + reinstall in one command.)_
+_(Replace `--profile auto` with the user's requested profile or extra flags. If an existing checkout already has `bin/agy-codex.mjs` and the user only asked to upgrade while preserving saved flags, `node "$REPO/bin/agy-codex.mjs" upgrade` does pull + reinstall in one command.)_
 
 ---
 

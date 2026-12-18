@@ -25,7 +25,7 @@ const installedTargets = Object.keys(FAKE_FILES).map((id) => [id, { installed: t
 const discovered = Object.fromEntries(installedTargets);
 const reviewPrompt = 'Use cospan-codex in --readonly mode to review our current git diff';
 const taskPrompt =
-  'Use cospan-codex with --model workhorse --effort medium to implement a scoped backend task';
+  'Use cospan-codex with --model flagship --effort medium to implement a scoped backend task';
 const flowPrompt = 'Use cospan-flow to list or run saved cross-harness workflows in this workspace';
 
 function withTempDir(run) {

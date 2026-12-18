@@ -116,13 +116,13 @@ node "$HOME/.agy-codex/repo/bin/agy-codex.mjs" doctor --check --offline
 
 ### 5 種模式預設（隨時一鍵切換，免重裝）
 
-| 模式                | 適合對象                                                | 快速問答 (`ask`)    | 唯讀審查 (`--readonly --restricted`)                     | 一般邏輯 / 腳本 / 測試                         | 複雜併發 / 演算法 / 重構                  |
-| ------------------- | ------------------------------------------------------- | ------------------- | -------------------------------------------------------- | ---------------------------------------------- | ----------------------------------------- |
-| **`auto`** _(預設)_ | **省心自動駕駛**（依額度燃盡節奏動態平衡 AGY 與 Codex） | `workhorse` / `low` | `flagship` / `high`（`tight` 降 `workhorse` / `medium`） | 依 `autopilot.balance` 建議分派給 AGY 或 Codex | `flagship` / `high`（節奏允許時升 `max`） |
-| **`eco`**           | **ChatGPT Plus / 省額度 / 無 `astra` 權限**             | `sol` / `low`       | `sol` / `medium`（安全/資料核心用 `sol` / `high`）       | `sol` / `low` 或 `medium`                      | `sol` / `high`                            |
-| **`balanced`**      | **日常主力開發**（靜態 Sol 綜合性價比模式）             | `sol` / `low`       | `sol` / `high`（關鍵架構/併發用 `astra` / `high`）       | `sol` / `medium`                               | `sol` / `high`（或 `astra` / `high`）     |
-| **`thorough`**      | **ChatGPT Pro / 高可靠專案**                            | `sol` / `low`       | `astra` / `high`                                         | `sol` / `high`                                 | `astra` / `high`                          |
-| **`astra`**         | 所有委派工作都用 Astra                                  | `astra` / `low`     | `astra` / `high`（高風險 `max`）                         | 小範圍 `medium` / 跨檔案 `high`                | `astra` / `max`                           |
+| 模式                | 適合對象                                                                                                    | 快速問答 (`ask`)   | 唯讀審查 (`--readonly --restricted`)                     | 一般邏輯 / 腳本 / 測試                                                | 複雜併發 / 演算法 / 重構                  |
+| ------------------- | ----------------------------------------------------------------------------------------------------------- | ------------------ | -------------------------------------------------------- | --------------------------------------------------------------------- | ----------------------------------------- |
+| **`auto`** _(預設)_ | **省心自動駕駛**（額度健康時預設旗艦模型依思考層級分級，吃緊自動降 `workhorse`；Plus 使用者首次可選 `eco`） | `flagship` / `low` | `flagship` / `high`（`tight` 降 `workhorse` / `medium`） | `≤2` 檔留 AGY；`≥3` 檔依 `autopilot.balance` 用 `flagship` / `medium` | `flagship` / `high`（節奏允許時升 `max`） |
+| **`eco`**           | **ChatGPT Plus / 省額度 / 無 `astra` 權限**                                                                 | `sol` / `low`      | `sol` / `medium`（安全/資料核心用 `sol` / `high`）       | `sol` / `low` 或 `medium`                                             | `sol` / `high`                            |
+| **`balanced`**      | **日常主力開發**（靜態 Sol 綜合性價比模式）                                                                 | `sol` / `low`      | `sol` / `high`（關鍵架構/併發用 `astra` / `high`）       | `sol` / `medium`                                                      | `sol` / `high`（或 `astra` / `high`）     |
+| **`thorough`**      | **ChatGPT Pro / 高可靠專案**                                                                                | `sol` / `low`      | `astra` / `high`                                         | `sol` / `high`                                                        | `astra` / `high`                          |
+| **`astra`**         | 所有委派工作都用 Astra                                                                                      | `astra` / `low`    | `astra` / `high`（高風險 `max`）                         | 小範圍 `medium` / 跨檔案 `high`                                       | `astra` / `max`                           |
 
 `auto` 依 `autopilot.balance` 建議的目標分工。雙方各以每週額度週期已過的時間比例減去額度使用比例，比較哪一方較有餘裕。5 小時額度吃緊時優先考量短期限額，雙方都吃緊時暫停並詢問使用者。`posture` 和 `recommended` 仍只反映 Codex。
 

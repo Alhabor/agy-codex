@@ -20,8 +20,8 @@
 
 Check quota and the anti-triggers below. Invoke `cospan-codex` proactively when any of these signals applies.
 
-1. **High-Stakes Read-Only Gate.** Audit plans or diffs involving persistence or migrations, concurrency, locks, state machines, auth, security, permissions, payments, external APIs, or core shared modules. Use `send --readonly --restricted` with `flagship`/`high` (or `workhorse`/`medium` in `tight`). Skip Codex read-only audits for routine features, UI, scripts, tests, docs, or refactors; cap at 1 pre-merge audit unless P0/P1 rework occurs.
-2. **Adaptive Implementation Split (Pacing-Driven).** Use `autopilot.balance` for routing and `autopilot.posture` for Codex effort. Offload self-contained, verifiable non-visual work (implement + self-verify in one pass) only when `autopilot.offload_routine` is true, even in `conserve`. When offloading, use `flagship`/`high` in `surplus`. Never split simple work or invent busywork just to hit a balance ratio. Honor pauses first.
+1. **High-Stakes Read-Only Gate.** Audit plans or diffs involving persistence or migrations, concurrency, locks, state machines, auth, security, permissions, payments, external APIs, or core shared modules. Use `send --readonly --restricted` with `flagship`/`high` (or `workhorse`/`medium` in `tight`). Skip Codex read-only audits for routine features, UI, scripts, tests, docs, or refactors; focus on P0/P1 only, cap at 1 pre-merge audit, and stop once P0/P1 = 0 (never auto-launch Round 3+ convergence waves for P2/P3 nits).
+2. **Adaptive Implementation Split (Local-First + Pacing-Driven).** Use `autopilot.balance` for routing and `autopilot.recommended` for model/effort. Keep small local work (<=2 files or < ~80 lines, single-file fixes, or edits whose context is already loaded in AGY) directly in AGY even in `codex_lean`. Offload substantial, self-contained non-visual modules (>=3 files or >=100 lines, or parallel worktrees) at `flagship`/`medium` (stepping down to `workhorse` in `conserve`/`tight`) only when `autopilot.offload_routine` is true. Never split simple work or invent busywork just to hit a balance ratio. Honor pauses first.
 3. **Stuck-Loop Circuit Breaker.** After two failed attempts at the same bug, test, or runtime error, stop retrying. Use `send --readonly --restricted` with the exact repro command and both failed hypotheses.
 4. **Conflict-Free Parallel Fan-Out.** When two or more tasks have disjoint file ownership and `autopilot.fanout` allows it, dispatch independently using the platform’s wait recipe below. Trim fan-out first in `conserve`.
 5. **Large-Repo Empirical Verification & Simulation Audits.** Dispatch full-repo link/reference audits, large query-plan verification, chaos/fuzz testing and other I/O- or compute-heavy checks in the background with `send --readonly --restricted`. Use in-memory scripts to keep raw data out of Gemini’s context. Use `flagship`/`high` for verification; never auto-use `ultra` unless explicitly requested by the user.
@@ -30,9 +30,10 @@ Check quota and the anti-triggers below. Invoke `cospan-codex` proactively when 
 
 **Anti-busywork & token efficiency (AGY + Codex).**
 
-- **No AGY double-reading:** When delegating to Codex, pass goals, target file paths/entry points, constraints, and acceptance commands—do not pre-read full source files into AGY just to paraphrase them into Codex’s prompt.
-- **Bounded AGY verification:** Inspect `git diff --stat`, targeted diffs, and quiet or summary test output instead of dumping verbose logs into AGY’s context. Do not call `observe` early on healthy jobs, and check `quota --json` at most once per non-trivial batch (relying on the 10-minute cache and passive heartbeats).
-- **One-pass delivery:** Implement and self-verify in one writable Codex run instead of chaining read-only exploration → write → read-only re-check.
+- **No AGY double-reading & lean briefs:** Pass concise briefs (< ~2 KB target: goal, invariants, target file paths, exact test command with interpreter path)—do not pre-read full source files into AGY just to paraphrase them into Codex’s prompt.
+- **No double-testing or throwaway checks:** When a single Codex worker already ran the exact acceptance command and reported pass, inspect `git diff --stat` and targeted diff lines without re-running identical tests or extra smoke/hash scripts. Run tests in AGY only when Codex was sandbox-blocked, failed to verify, or when integrating parallel workers.
+- **Bounded observation & warm-session hygiene:** Do not call `observe` early on healthy jobs, and check `quota --json` at most once per batch. Use `continue` only for 1–2 tight same-scope turns (e.g. review → implement); start a fresh `send` for new waves or when a parent session already ran ~20+ commands.
+- **One-pass delivery & verification budget:** Batch edits first and run targeted verification once at the end in a single writable Codex run instead of testing after every edit or chaining explore → write → re-check.
 
 ## Explicit Model & Effort Routing
 
@@ -73,13 +74,13 @@ When the user says “Update agy-codex” or “帮我更新一下 agy-codex”,
 
 **Autopilot.** Balance Antigravity and Codex automatically from live quota pacing and auto-discovered models. Hands-off day-to-day work that preserves flagship quality without draining Codex early.
 
-| Task                                                            | Mode                                         | Model and effort                                                                                                                                     |
-| --------------------------------------------------------------- | -------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Quick sanity check / trade-off Q&A                              | `ask`                                        | `--model workhorse --effort low` (`flagship`/`low` in `surplus`)                                                                                     |
-| Scoped build when `autopilot.offload_routine` is true           | `send` (writable)                            | `--model workhorse --effort medium` (Follow `autopilot.balance`; implement + verify in one pass. Use `flagship`/`high` in `surplus` when offloading) |
-| High-stakes plan/diff adversarial audit                         | `send --readonly --restricted`               | `--model flagship --effort high` (at most 1 pre-merge audit; `workhorse`/`medium` in `tight`)                                                        |
-| Complex architecture, concurrency, algorithms, creative ceiling | After read-only review, `continue` or `fork` | `--model flagship --effort high` (up to `max` for hard tasks in `surplus`/`balanced`)                                                                |
-| Repo-wide empirical verification / chaos audits                 | `send --readonly --restricted`               | `--model flagship --effort high` (keep at `high`; use `ultra` only on explicit user request)                                                         |
+| Task                                                                    | Mode                                         | Model and effort                                                                                                                     |
+| ----------------------------------------------------------------------- | -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| Quick sanity check / trade-off Q&A                                      | `ask`                                        | `--model flagship --effort low` (`workhorse`/`low` in `conserve`/`tight`)                                                            |
+| Scoped build (>=3 files or >=100 lines, when `offload_routine` is true) | `send` (writable)                            | `--model flagship --effort medium` (Follow `autopilot.balance`; 1 pass + 1 targeted verify; `workhorse`/`low` in `conserve`/`tight`) |
+| High-stakes plan/diff adversarial audit                                 | `send --readonly --restricted`               | `--model flagship --effort high` (P0/P1 only, max 1 pre-merge audit; `workhorse`/`medium` in `tight`)                                |
+| Complex architecture, concurrency, algorithms, creative ceiling         | After read-only review, `continue` or `fork` | `--model flagship --effort high` (up to `max` only for hard tasks in `surplus`/`balanced`)                                           |
+| Repo-wide empirical verification / chaos audits                         | `send --readonly --restricted`               | `--model flagship --effort high` (keep at `high`; use `ultra` only on explicit user request)                                         |
 
 ## Mandatory Prompt Guardrails
 
@@ -94,5 +95,5 @@ When the user says “Update agy-codex” or “帮我更新一下 agy-codex”,
 - Dispatch via `cospan send --to codex ...`, `cospan continue --id <job-id> ...` or `cospan fork --id <job-id> ...`. Collect with `cospan wait <job-id> --timeout 30m` or batch `cospan wait <id1> <id2> --timeout 30m` using `run_command` with `WaitMsBeforeAsync: 500` and `NotificationTimeoutSeconds: 300`.
 - Exit code `2` means the job is still running. Run `cospan wait` again.
 - Never poll in a loop.
-- Independently inspect `git diff` (or directly inspect modified files in non-git workspaces) and run the acceptance checks yourself.
+- Independently inspect `git diff --stat` (or modified files in non-git workspaces); run acceptance checks in AGY when Codex could not run them or when integrating parallel workers.
 - Continue the exact job by ID. Never rely on `--last` under parallelism. Cap automatic rework at two rounds.

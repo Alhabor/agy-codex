@@ -131,8 +131,8 @@ test('round-2 hardening: adaptive alternatives, partial reinstall, and watch fil
       },
     },
   });
-  assert.doesNotMatch(rule, /`flagship`\/`low`/u);
-  assert.match(rule, /`flagship`\/`high` in `surplus`/u);
+  assert.doesNotMatch(rule, /--model flagship --effort (?:low|medium)/u);
+  assert.match(rule, /`workhorse`\/`medium` in `conserve`\/`tight`/u);
 
   // 5. Partial --model-map sol=... preserves existing pinned astra during autoEfforts planning.
   fs.writeFileSync(
