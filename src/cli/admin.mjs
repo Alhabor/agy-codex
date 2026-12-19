@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
-import { astraEfforts } from '../agy-codex/profile-routing.mjs';
+import { profileEfforts } from '../agy-codex/profile-routing.mjs';
 import { renderCollaborationRule, validateProfileName } from '../agy-codex/rule-profiles.mjs';
 import { checkAllInstalledContracts } from '../runtime/drivers/contract-check.mjs';
 import { getDriver, listActiveTargetIds } from '../runtime/drivers/index.mjs';
@@ -278,7 +278,7 @@ function installAgyRuleOptions(opts, host, platform) {
   const config = profile ? loadEffectiveConfig({ workspaceRoot: null }).config : null;
   const permissions =
     opts.restricted || !profile ? 'restricted' : resolveEffectivePermissions(config, 'codex');
-  const efforts = profile === 'astra' ? astraEfforts(config) : undefined;
+  const efforts = profileEfforts(profile, config);
   return {
     agyRuleEfforts: efforts,
     agyRuleContent: renderCollaborationRule({

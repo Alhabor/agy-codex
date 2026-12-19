@@ -15,6 +15,7 @@ import {
 } from '../runtime/jobs/contract.mjs';
 import {
   formatFlowRerunCommand,
+  serviceTierTag,
   turnMetadata,
   turnModeSuffix,
 } from '../runtime/jobs/diagnostics.mjs';
@@ -389,6 +390,7 @@ export async function cmdAsk(opts) {
   process.stderr.write(
     `[cospan] ask target=${driver.id} model=${resolvedCfg.model || 'default'}` +
       (resolvedCfg.effort ? ` effort=${resolvedCfg.effort}` : '') +
+      serviceTierTag(opts.serviceTier) +
       ` permissions=${permissions} duration=${elapsed}s\n`
   );
   process.stdout.write((parsed.response || '').trimEnd() + '\n');

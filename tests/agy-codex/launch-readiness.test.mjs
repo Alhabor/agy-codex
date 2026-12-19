@@ -335,12 +335,12 @@ test('Astra install, profile switches and doctor agree on send and ask defaults'
   const models = [{ slug: 'gpt-6.4-astra' }, { slug: 'gpt-6.3-sol' }];
   fs.writeFileSync(cache, JSON.stringify({ models }));
   assert.match(doctor().stdout, /Effective .*send gpt-6\.4-astra\/high · ask gpt-6\.4-astra\/low/u);
+  const fallback = { permissions: 'restricted', disableNotify: true, effort: 'medium' };
   for (const name of ['balanced', 'eco', 'thorough']) {
     if (name === 'eco') install('--profile', name);
     else profile(name);
-    const effort = name === 'thorough' ? 'high' : 'medium';
-    assert.deepEqual(defaults(), { permissions: 'restricted', disableNotify: true, effort });
-    assert.ok(doctor().stdout.includes(`send gpt-6.3-sol/${effort} · ask gpt-6.3-sol/low`));
+    assert.deepEqual(defaults(), fallback);
+    assert.ok(doctor().stdout.includes('send gpt-6.3-sol/medium · ask gpt-6.3-sol/low'));
     profile('astra');
     assert.deepEqual(defaults(), expected);
   }

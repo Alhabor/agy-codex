@@ -60,7 +60,7 @@ export function coachingHints(stats, unrestricted, builds, profile = installedPr
   if (builds.measuredWritable >= 6 && builds.smallWritable / builds.measuredWritable >= 0.4) {
     hints.push(
       `${builds.smallWritable}/${builds.measuredWritable} writable jobs changed <=2 files. ` +
-        'Keep small local edits in AGY to skip cross-process latency.'
+        'Keep mechanical edits in AGY. Delegate tricky logic even in a single file.'
     );
   }
   const heavyWritable = stats.model_effort

@@ -104,29 +104,39 @@ node "$HOME/.agy-codex/repo/bin/agy-codex.mjs" doctor --check --offline
 
 ## 安裝後，體驗有什麼差別？
 
-| 使用情境                                   | 安裝前（單靠 Antigravity） | 安裝後（`agy-codex` 雙模型協作）                                          |
-| ------------------------------------------ | -------------------------- | ------------------------------------------------------------------------- |
-| **改文案、小修補、網頁排版與視覺設計**     | 快速美觀                   | Antigravity 負責視覺設計。Codex 可實作範圍明確的互動邏輯，維持原有外觀。  |
-| **複雜後端邏輯、腳本、自動化測試**         | 容易反覆試錯耗時           | Antigravity 寫清楚規格交給 Codex 背景實作，完成後獨立檢視差異並跑測試驗收 |
-| **高風險方案與異動（資料庫、權限、併發）** | 單一模型易有盲點           | Antigravity 自動派發唯讀沙盒 Codex 審查，在交付前抓出實質缺陷             |
-| **同一個 Bug 修兩次還沒解決**              | 容易陷入錯誤假設迴圈       | 連續失敗 2 次自動煞車，立即請 Codex 用乾淨視角重新診斷根因                |
-| **互不衝突的兩項工作（前端 + 後端）**      | 只能逐項排隊處理           | Antigravity 本機改介面，Codex 背景同步建置或審查後端                      |
+| 使用情境                                   | 安裝前（單靠 Antigravity） | 安裝後（`agy-codex` 雙模型協作）                                         |
+| ------------------------------------------ | -------------------------- | ------------------------------------------------------------------------ |
+| **改文案、小修補、網頁排版與視覺設計**     | 快速美觀                   | Antigravity 負責視覺設計。Codex 可實作範圍明確的互動邏輯，維持原有外觀。 |
+| **複雜後端邏輯、腳本、自動化測試**         | 容易反覆試錯耗時           | Antigravity 界定工作範圍，交給 Codex 在背景實作，再檢視變更與測試結果    |
+| **高風險方案與異動（資料庫、權限、併發）** | 單一模型易有盲點           | Antigravity 自動派發唯讀沙盒 Codex 審查，在交付前抓出實質缺陷            |
+| **同一個 Bug 修兩次還沒解決**              | 容易陷入錯誤假設迴圈       | 連續失敗 2 次自動煞車，立即請 Codex 用乾淨視角重新診斷根因               |
+| **互不衝突的兩項工作（前端 + 後端）**      | 只能逐項排隊處理           | Antigravity 本機改介面，Codex 背景同步建置或審查後端                     |
 
 <a id="3-種模式預設隨時一鍵切換免重裝"></a>
 
 ### 5 種模式預設（隨時一鍵切換，免重裝）
 
-| 模式                | 適合對象                                                                                                    | 快速問答 (`ask`)   | 唯讀審查 (`--readonly --restricted`)                     | 一般邏輯 / 腳本 / 測試                                                | 複雜併發 / 演算法 / 重構                  |
-| ------------------- | ----------------------------------------------------------------------------------------------------------- | ------------------ | -------------------------------------------------------- | --------------------------------------------------------------------- | ----------------------------------------- |
-| **`auto`** _(預設)_ | **省心自動駕駛**（額度健康時預設旗艦模型依思考層級分級，吃緊自動降 `workhorse`；Plus 使用者首次可選 `eco`） | `flagship` / `low` | `flagship` / `high`（`tight` 降 `workhorse` / `medium`） | `≤2` 檔留 AGY；`≥3` 檔依 `autopilot.balance` 用 `flagship` / `medium` | `flagship` / `high`（節奏允許時升 `max`） |
-| **`eco`**           | **ChatGPT Plus / 省額度 / 無 `astra` 權限**                                                                 | `sol` / `low`      | `sol` / `medium`（安全/資料核心用 `sol` / `high`）       | `sol` / `low` 或 `medium`                                             | `sol` / `high`                            |
-| **`balanced`**      | **日常主力開發**（靜態 Sol 綜合性價比模式）                                                                 | `sol` / `low`      | `sol` / `high`（關鍵架構/併發用 `astra` / `high`）       | `sol` / `medium`                                                      | `sol` / `high`（或 `astra` / `high`）     |
-| **`thorough`**      | **ChatGPT Pro / 高可靠專案**                                                                                | `sol` / `low`      | `astra` / `high`                                         | `astra` / `medium`                                                    | `astra` / `high`                          |
-| **`astra`**         | 所有委派工作都用 Astra                                                                                      | `astra` / `low`    | `astra` / `high`                                         | 小範圍 `medium` / 跨檔案 `high`                                       | `astra` / `max`                           |
+| 模式                | 適合對象                                                                                                    | 快速問答 (`ask`)   | 唯讀審查 (`--readonly --restricted`)                     | 一般邏輯 / 腳本 / 測試                               | 複雜併發 / 演算法 / 重構                  |
+| ------------------- | ----------------------------------------------------------------------------------------------------------- | ------------------ | -------------------------------------------------------- | ---------------------------------------------------- | ----------------------------------------- |
+| **`auto`** _(預設)_ | **省心自動駕駛**（額度健康時預設旗艦模型依思考層級分級，吃緊自動降 `workhorse`；Plus 使用者首次可選 `eco`） | `flagship` / `low` | `flagship` / `high`（`tight` 降 `workhorse` / `medium`） | 機械式修改留給 AGY，棘手邏輯用 `flagship` / `medium` | `flagship` / `high`（節奏允許時升 `max`） |
+| **`eco`**           | **ChatGPT Plus / 省額度 / 無 `astra` 權限**                                                                 | `sol` / `low`      | `sol` / `medium`（安全/資料核心用 `sol` / `high`）       | `sol` / `low` 或 `medium`                            | `sol` / `high`                            |
+| **`balanced`**      | **日常主力開發**（靜態 Sol 綜合性價比模式）                                                                 | `sol` / `low`      | `sol` / `high`（關鍵架構/併發用 `astra` / `high`）       | `sol` / `medium`                                     | `sol` / `high`（或 `astra` / `high`）     |
+| **`thorough`**      | **ChatGPT Pro / 高可靠專案**                                                                                | `sol` / `low`      | `astra` / `high`                                         | `astra` / `medium`                                   | `astra` / `high`                          |
+| **`astra`**         | 所有委派工作都用 Astra                                                                                      | `astra` / `low`    | `astra` / `high`                                         | 小範圍 `medium` / 跨檔案 `high`                      | `astra` / `max`                           |
 
-`auto` 依 `autopilot.balance` 建議的目標分工。雙方各以每週額度週期已過的時間比例減去額度使用比例，比較哪一方較有餘裕。5 小時額度吃緊時優先考量短期限額，雙方都吃緊時暫停並詢問使用者。`posture` 和 `recommended` 仍只反映 Codex。
+`auto` 先評估工作的風險、判斷難度與複雜度，不設檔案數或行數門檻。視覺設計與版面配置、文案、文件、兩分鐘內能完成的簡單修改及需求釐清由 AGY 負責。機械式修改與有既定做法的例行工作即使跨多個檔案，也留給 AGY。範圍明確但邏輯棘手的工作，或根因不明的問題修復，即使只涉及一個檔案，也交給 `flagship` / `medium`（`conserve` 或 `tight` 時改用 `workhorse`）。
 
-預設的 **`auto`（自動駕駛）** 會依 Codex 額度消耗節奏（`surplus` / `balanced` / `conserve` / `tight` / `exhausted`）與 `models_cache.json` 自動歸類的語意角色（`flagship` / `workhorse` / `light`）選擇模型，僅在出現新模型家族、新一代快模、模型退役或臨期重置卡時主動詢問一次（可用 `agy-codex quota --ack <id>` 確認）。安裝時使用 `agy-codex install --profile astra`，安裝後可用 `agy-codex profile astra` 切換。`astra` 別名會隨 `models_cache.json` 更新，也可用 `--model-map astra=corp/astra` 固定模型。未指定時，`astra` 模式的 `send` 預設為 `astra` / `high`，`ask` 為 `astra` / `low`。若快取顯示模型不支援某個等級，安裝時會改用支援的等級。大型唯讀審查與複雜架構藍圖可用 `ultra`。
+依 `autopilot.balance` 分工。額度限制要求暫停時，先停止派發。可以繼續時，`codex_only` 會將符合委派條件的工作交給 Codex，即使平常優先由 AGY 處理。只有 `autopilot.offload_routine` 為真時，才委派工作量較大的非視覺例行工作，例如開發獨立模組或在個別工作樹中實作功能。
+
+雙方各以每週額度週期已過的時間比例減去額度使用比例，比較哪一方較有餘裕。5 小時額度吃緊時優先考量短期限額，雙方都吃緊時暫停並詢問使用者。`posture` 和 `recommended` 仍只反映 Codex。
+
+預設的 **`auto`（自動駕駛）** 會依 Codex 額度消耗節奏（`surplus` / `balanced` / `conserve` / `tight` / `exhausted`）與 `models_cache.json` 自動歸類的語意角色（`flagship` / `workhorse` / `light`）選擇模型，僅在出現新模型家族、新一代快模、模型退役或臨期重置卡時主動詢問一次（可用 `agy-codex quota --ack <id>` 確認）。安裝時使用 `agy-codex install --profile astra`，安裝後可用 `agy-codex profile astra` 切換。`astra` 別名會隨 `models_cache.json` 更新，也可用 `--model-map astra=corp/astra` 固定模型。未指定時，`astra` 模式的 `send` 預設為 `astra` / `high`，`ask` 為 `astra` / `low`。若快取顯示模型不支援某個等級，安裝時會改用支援的等級。大型唯讀審查與複雜架構設計僅在使用者明確要求時使用 `ultra`。
+
+### 單次調整 Codex 速度
+
+僅在使用者明確要求時為當前回合指定速度。Codex 的 `send`、`ask`、`continue`、`fork` 和 `restart` 都支援 `--service-tier fast|standard|inherit`（MCP 欄位為 `service_tier`）。例如，`cospan send --to codex --service-tier fast --prompt "…"` 會要求使用快速模式。這項設定不會沿用到下一回合，也不會變更模型、推理層級或已儲存的預設值。
+
+省略參數或使用 `inherit` 即可沿用 Codex 原生設定。`--service-tier standard` 會傳入 `service_tier="default"`，需要 Codex CLI 支援 `"default"`。若舊版僅接受 `fast` 或 `flex`，請省略參數或使用 `inherit`。快速模式的可用性與用量取決於模型和訂閱方案。
 
 ---
 
@@ -167,8 +177,13 @@ node "$HOME/.agy-codex/repo/bin/agy-codex.mjs" doctor --check --offline
 
 ### 5 訊號自動觸發、防空轉紅線與安全保障
 
-- **5 個高 ROI 自動觸發訊號**：① 高風險方案/異動唯讀審查（持久化、併發、權限、支付/外部 API、核心模組）→ `send --readonly --restricted`；② `auto` 依 `autopilot.balance` 分工，僅在 `autopilot.offload_routine` 允許時委派規格明確且可自動測試的非視覺工作。只有靜態模式在額度充足時才參考「涉及多個檔案或至少 40 行」的標準；③ 同 Bug 失敗 2 次斷路改派只讀診斷；④ 檔案歸屬不重疊時，`auto` 依 `autopilot.fanout` 決定平行派發範圍；⑤ 以 `send --readonly --restricted` 在背景於記憶體中進行實驗或模糊測試，回報可重現的結果。
-- **防空轉與雙端提效紅線（AGY + Codex）**：2 分鐘內小修改/文案、純視覺調整、未對齊需求與超過 2 輪返工不派給 Codex；`auto` 採一趟 writable 實作加自測（常規改動不派唯讀複查，高風險改動合併前最多 1 次 `high` 審查）、**預設禁止自動派 `--effort ultra`**（僅在使用者明確要求時使用）、派活前 AGY 不預讀整個原始檔並採用 `--stat`/摘要驗收。
+1. **高風險審查** — 持久化、併發、權限、付款、外部 API 或共用核心模組的設計與變更使用 `send --readonly --restricted`。
+2. **可驗證的實作** — `auto` 依前述風險與複雜度分工。只有靜態模式在額度充足時才參考「涉及多個檔案或至少 40 行」的標準。委派時列明檔案範圍和驗收指令。
+3. **診斷** — 同一問題修復失敗兩次後，附上重現指令與兩個失敗的假設，改請 Codex 進行唯讀診斷。
+4. **平行執行** — 工作負責的檔案互不重疊且 `autopilot.fanout` 允許時，`auto` 才會平行派發。
+5. **實驗與驗證** — 用 `send --readonly --restricted` 在背景於記憶體中進行實驗或模糊測試，回報可重現的結果。`auto` 使用 `flagship` / `high`。
+
+- **委派上限** — 返工或交互審查最多兩輪。`auto` 在一次可寫入的工作中完成實作與自我驗證。一般變更略過唯讀審查，高風險變更合併前最多審查一次，只查 P0/P1 問題。禁止自動派發 `--effort ultra`，僅在使用者明確要求時使用。AGY 無須預讀整份原始碼，驗收時檢視 `--stat` 與驗證摘要。
 - 長篇報告在 `--readonly --restricted` 模式下先回傳摘要，再附全文，由 Cospan 將回覆儲存至 `<id>.result.md`。允許寫入時，將全文存入指定的暫存檔，只回傳摘要和檔案路徑。
 - **誠實邊界**：觸發條件、模式與 2 輪上限皆屬 `rules/AGENTS.md` 的模型規範引導，並非強制計費攔截；API 計費使用者請另於服務商後台設定預算上限。
 - **安全與共存保證**：設定 `defaults.codex.permissions: "restricted"` 與 `defaults.codex.effort`（不影響其他 Cospan Harness）；唯讀審查固定帶 `--readonly --restricted`；規則內嵌 `node "<repo>/bin/cospan.mjs"`（無須設定 `cospan` PATH）；Windows 採用單指令 `--wait` 且相容 PowerShell 5.1 UTF-16LE 中文 `--prompt-file`；保護未受管上游 Cospan 外掛與共享設定；軌跡目錄於 POSIX 設為 `0700`（提 Issue 前請先遮罩敏感路徑與內容）。

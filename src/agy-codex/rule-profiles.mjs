@@ -1,14 +1,31 @@
 import { cliCommandPrefix } from '../runtime/targets/package-bin.mjs';
+import {
+  ANTI_BUSYWORK_LINES,
+  CODEX_DISPATCH_RULE,
+  CODEX_SPEED_GUIDANCE,
+  DEFAULT_PROFILE,
+  PARALLEL_GUIDANCE,
+  PERMISSION_GUIDANCE,
+  PROFILE_DETAILS,
+  ROUTING_GUIDANCE,
+  RULE_PROFILES,
+} from './rule-content.mjs';
 
-export const RULE_PROFILES = Object.freeze(['auto', 'eco', 'balanced', 'thorough', 'astra']);
-export const DEFAULT_PROFILE = 'auto';
+export { CODEX_DISPATCH_RULE, DEFAULT_PROFILE, PROFILE_DETAILS, RULE_PROFILES };
 
-export const CODEX_DISPATCH_RULE =
-  '**Never invoke raw `codex exec` directly** or through shell scripts, helper wrappers, ' +
-  'heredocs, or subprocess calls, even if earlier messages did so. This bypasses Cospan’s ' +
-  'sandbox settings, startup gate, job tracking, and default `agy-codex stats` reporting. ' +
-  'Route every headless Codex invocation through `cospan` ' +
-  '(`send`, `continue`, `fork`, `ask`, or `flow`).';
+function balancePolicy(profile) {
+  const optIn =
+    'Never invoke or switch to AGY’s internal Claude (`3p`) quota without explicit user ' +
+    'declaration. Pass `--agy-group 3p` only when the user explicitly opts into using AGY Claude.';
+  if (profile && profile !== 'auto') return ['- ' + optIn];
+  return [
+    '- When the active profile uses `autopilot.balance`, compare weekly local Codex ' +
+      '(ChatGPT subscription) and AGY Gemini headroom, giving tight 5h limits priority. ' +
+      optIn,
+    '- For `conserve_both`, pause fan-out and ask whether to wait for a reset or narrow the ' +
+      'task. In `single_side`, use Codex pacing alone.',
+  ];
+}
 
 export function renderQuotaPolicy(cmd, profile) {
   // Keep the installed command's shell quoting, including escaped PowerShell apostrophes.
@@ -21,28 +38,18 @@ export function renderQuotaPolicy(cmd, profile) {
       '`source`, `advisory`, `pacing`, and `autopilot`. Offline snapshots may be stale and ' +
       'cannot show reset credits. AGY usage is cached locally for up to 10 minutes.',
     '',
-    '- In `auto`, follow `autopilot.balance` for the AGY share of eligible work. Compare ' +
-      'weekly local Codex (ChatGPT subscription) and AGY Gemini headroom, giving tight 5h ' +
-      'limits priority. Never invoke or switch to AGY’s internal Claude (`3p`) quota without ' +
-      'explicit user declaration; pass `--agy-group 3p` only when the user explicitly opts ' +
-      'into using AGY Claude. In `single_side`, use Codex pacing alone.',
-    '- Respect `codex_only` and `agy_only`. For `conserve_both`, pause fan-out and ask ' +
-      'whether to wait for a reset or narrow the task. Codex effort follows `recommended`.',
+    ...balancePolicy(profile),
     '- `surplus` / `abundant` (low burn pace, near reset, or a credit expiring within 48h): ' +
       'profile defaults or higher effort for hard tasks are fine while quota is available. ' +
       'Flag expiring credits.',
     ...(profile === 'auto'
       ? [
-          '- In `single_side`, `balanced` means AGY leads routine implementation (~60% target: ' +
-            'standard multi-file features, UI, scripts, tests, docs, normal refactors); reserve ' +
-            'Codex `flagship` for Design-First architecture, high-stakes readonly audits, ' +
-            '2-failure stuck loops, and high-ceiling creative/algorithm work.',
-          '- In `single_side`, `conserve` means AGY absorbs ~80% of routine ' +
-            'coding; limit Codex to high-stakes readonly audits, stuck loops, and explicit user ' +
-            'requests. Avoid `max`/`ultra` unless confirmed.',
+          '- Respect `agy_only`. In `single_side`, AGY leads routine work in `balanced` ' +
+            '(~60% target) and `conserve` (~80%). Keep high-judgment work eligible for Codex ' +
+            'and follow `autopilot.recommended` for model and effort.',
         ]
       : []),
-    '- `tight` calls for `workhorse` (`sol`) with `low` or `medium` effort. Reserve Codex for ' +
+    '- `tight` calls for `workhorse` (`sol`) with `low` or `medium` effort. Prioritize ' +
       'high-stakes audits and stuck loops.',
     '- `exhausted` always takes priority. Pause Codex dispatch and report the reset time ' +
       'and whether reset credits are available. **Never automatically consume or redeem a ' +
@@ -101,7 +108,7 @@ function architecturePolicy(profile) {
     : 'AGY must leave the architecture open. Ask the reviewer to identify constraints, challenge ' +
       'assumptions and explain how to test each design before choosing one. ';
   const followUp = isAuto
-    ? 'Once aligned with the user, route routine modules by `autopilot.balance` ' +
+    ? 'Once aligned with the user, apply the implementation split to routine modules ' +
       'or continue complex/stateful work in that exact warm ' +
       'session with `continue --id <job-id> --writable --restricted` or `fork` competing designs. '
     : 'Once aligned with the user, implement in that exact warm session with ' +
@@ -144,7 +151,7 @@ export function renderCodexPolicy(cmd, profile) {
       'Playwright, use `--approve-for-me` only on an initial writable Codex `send`. ' +
       'Guardian automatically reviews requests within `workspace-write` and may deny them. ' +
       'It forces restricted mode and conflicts with `--unrestricted`. A `restart` replays ' +
-      'the original options. A `continue` or `fork` cannot request Guardian.',
+      'the original Guardian setting. A `continue` or `fork` cannot request Guardian.',
     '**Choose the host.** Stay in Antigravity + Cospan for cross-ecosystem or personal ' +
       'tools, parallel fan-out, adversarial cross-review and quota or stats tracking. ' +
       'Proactively recommend the native Codex App or `codex` TUI for a single visual, 3D ' +
@@ -168,149 +175,6 @@ export function renderCodexPolicy(cmd, profile) {
       'workers so they read the report directly from disk.',
   ].join('\n\n');
 }
-
-const audit = 'send --readonly --restricted';
-const ROUTING_TASKS = [
-  ['Quick sanity check / trade-off Q&A', 'ask'],
-  ['Plan or Diff adversarial review', audit],
-  ['Standard logic, scripts, or test build', 'send'],
-  ['Complex concurrency, algorithms, or deep refactors', 'continue'],
-];
-
-function routing(tiers) {
-  return ROUTING_TASKS.map(([task, command], index) => ({ task, command, ...tiers[index] }));
-}
-
-const quick = { model: 'sol', effort: 'low' };
-
-export const PROFILE_DETAILS = {
-  auto: {
-    label: 'Autopilot',
-    defaultEffort: 'medium',
-    summary:
-      'Balance Antigravity and Codex automatically from live quota pacing and ' +
-      'auto-discovered models.',
-    bestFor:
-      'Hands-off day-to-day work that preserves flagship quality without draining Codex early.',
-    routing: [
-      {
-        task: 'Quick sanity check / trade-off Q&A',
-        command: 'ask',
-        model: 'flagship',
-        effort: 'low',
-        alternative: (t) => `\`workhorse\`/\`${t('low', 'workhorse')}\` in \`conserve\`/\`tight\``,
-      },
-      {
-        task: 'Scoped build (>=3 files or >=100 lines, when `offload_routine` is true)',
-        command: 'send',
-        model: 'flagship',
-        effort: 'medium',
-        alternative: (t) =>
-          'Follow `autopilot.balance`; 1 pass + 1 targeted verify; ' +
-          `\`workhorse\`/\`${t('low', 'workhorse')}\` in \`conserve\`/\`tight\``,
-      },
-      {
-        task: 'High-stakes plan/diff adversarial audit',
-        command: audit,
-        model: 'flagship',
-        effort: 'high',
-        alternative: (t) =>
-          `P0/P1 only, max 1 pre-merge audit; \`workhorse\`/\`${t('medium', 'workhorse')}\` ` +
-          'in `tight`',
-      },
-      {
-        task: 'Complex architecture, concurrency, algorithms, creative ceiling',
-        command: 'continue',
-        model: 'flagship',
-        effort: 'high',
-        alternative: (t) =>
-          `up to \`${t('max', 'flagship')}\` only for hard tasks in \`surplus\`/\`balanced\``,
-      },
-      {
-        task: 'Repo-wide empirical verification / chaos audits',
-        command: audit,
-        model: 'flagship',
-        effort: 'high',
-        alternative: (t) =>
-          `keep at \`${t('high', 'flagship')}\`; use \`${t('ultra', 'flagship')}\` ` +
-          'only on explicit user request',
-      },
-    ],
-  },
-  eco: {
-    label: 'Eco',
-    defaultEffort: 'medium',
-    summary: 'Favor lower-effort Sol runs and escalate only when the task warrants it.',
-    bestFor: 'Routine engineering and quota-sensitive work.',
-    routing: routing([
-      quick,
-      {
-        model: 'sol',
-        effort: 'medium',
-        alternative: '`sol`/`high` for critical security or data integrity',
-      },
-      { model: 'sol', effort: 'low', alternative: 'or `sol`/`medium`' },
-      { model: 'sol', effort: 'high' },
-    ]),
-  },
-  balanced: {
-    label: 'Balanced',
-    defaultEffort: 'medium',
-    summary: 'Use medium effort for standard builds and high effort for deep work.',
-    bestFor: 'Day-to-day engineering with occasional architecture and concurrency reviews.',
-    routing: routing([
-      quick,
-      {
-        model: 'sol',
-        effort: 'high',
-        alternative: '`astra`/`high` for critical architecture/concurrency',
-      },
-      { model: 'sol', effort: 'medium' },
-      { model: 'sol', effort: 'high', alternative: 'or `astra`/`high`' },
-    ]),
-  },
-  thorough: {
-    label: 'Thorough',
-    defaultEffort: 'high',
-    summary: 'Use Astra for adversarial review and the most complex implementation.',
-    bestFor: 'High-stakes projects with complex refactors or frequent review gates.',
-    routing: [
-      ['Quick factual check', 'ask', 'sol', 'low'],
-      ['Routine autonomous development or unknown cause', 'send', 'astra', 'medium'],
-      ['Mechanical checks, packaging or existing tests', 'send', 'sol', 'low'],
-      ['Known fix or approved implementation plan', 'send', 'sol', 'medium'],
-      ['Small low-risk change requiring judgment', 'send', 'astra', 'low'],
-      ['High-stakes design or diff review', audit, 'astra', 'high'],
-      ['Concurrency, data integrity or deep refactors', 'continue', 'astra', 'high'],
-      ['Conflicting evidence after high, if supported', 'continue', 'astra', 'xhigh'],
-      [
-        'Critical blocker with a new hypothesis after xhigh, if supported',
-        'continue',
-        'astra',
-        'max',
-      ],
-    ].map(([task, command, model, effort]) => ({ task, command, model, effort })),
-  },
-  astra: {
-    label: 'Astra-first',
-    defaultEffort: 'high',
-    summary: 'Route every task to Astra and scale effort with complexity.',
-    bestFor: 'Projects with ample quota for complex builds and empirical audits.',
-    routing: [
-      ['Quick sanity check / trade-off Q&A', 'ask', 'low'],
-      ['Scoped logic, scripts, tests or interaction fixes', 'send', 'medium'],
-      ['Multi-file implementation (default)', 'send', 'high'],
-      ['Adversarial plan/diff review or empirical verification', audit, 'high'],
-      ['High-stakes architecture, security or persistence review', audit, 'high'],
-      ['Concurrency, state machines, algorithms or deep refactors', 'continue', 'max'],
-      [
-        'Repo-wide health, chaos/fuzz or parallel architecture blueprints (explicit request only)',
-        audit,
-        'ultra',
-      ],
-    ].map(([task, command, effort]) => ({ task, command, model: 'astra', effort })),
-  },
-};
 
 export function validateProfileName(raw) {
   const profile = typeof raw === 'string' ? raw.trim().toLowerCase() : '';
@@ -338,22 +202,6 @@ function renderRoutingTable(rows) {
     .map((row) => '| ' + row.map((cell, index) => cell.padEnd(widths[index])).join(' | ') + ' |')
     .join('\n');
 }
-
-const PERMISSION_GUIDANCE = {
-  restricted: [
-    'Keep the default `restricted` permissions (`read-only` for audits and reviews,',
-    '`workspace-write` for builds). Always use `send --readonly --restricted` for audits.',
-    'Pass `--restricted` on high-stakes builds and continuations to enforce the sandbox.',
-    'Never pass `--unrestricted` unless explicitly approved.',
-    'Under `restricted` mode, Codex typically has no outbound network access (unless enabled',
-    'in Codex config)—run package installs or network fetches in AGY before dispatching',
-    'offline coding or audit tasks.',
-  ].join(' '),
-  unrestricted: [
-    'The install uses `unrestricted` permissions by default. Always use',
-    '`send --readonly --restricted` for audits and reviews to enforce the sandbox.',
-  ].join(' '),
-};
 
 function renderWaitPolicy(platform, cmd) {
   const asyncOptions = 'with `WaitMsBeforeAsync: 500` and `NotificationTimeoutSeconds: 300`.';
@@ -384,30 +232,29 @@ function renderProactiveTriggers(profile, tier) {
         'external APIs, or core shared modules. Use `send --readonly --restricted` with ' +
         `\`flagship\`/\`${tier('high', 'flagship')}\` ` +
         `(or \`workhorse\`/\`${tier('medium', 'workhorse')}\` in \`tight\`). ` +
-        'Skip Codex read-only audits for routine features, UI, scripts, tests, docs, or ' +
-        'refactors; focus on P0/P1 only, cap at 1 pre-merge audit, and stop once P0/P1 = 0 ' +
-        '(never auto-launch Round 3+ convergence waves for P2/P3 nits).',
-      '2. **Adaptive Implementation Split (Local-First + Pacing-Driven).** Use ' +
-        '`autopilot.balance` for routing and `autopilot.recommended` for model/effort. ' +
-        'Keep small local work (<=2 files or < ~80 lines, single-file fixes, or edits whose ' +
-        'context is already loaded in AGY) directly in AGY even in `codex_lean`. Offload ' +
-        'substantial, self-contained non-visual modules (>=3 files or >=100 lines, or parallel ' +
-        'worktrees) at ' +
-        `\`flagship\`/\`${tier('medium', 'flagship')}\` (stepping down to \`workhorse\` in ` +
-        '`conserve`/`tight`) only when `autopilot.offload_routine` is true. Never split simple ' +
-        'work or invent busywork just to hit a balance ratio. Honor pauses first.',
+        'Focus on P0/P1 only, cap at 1 pre-merge audit, and stop once P0/P1 = 0. ' +
+        'Skip read-only audits for routine features, UI, scripts, tests, docs and refactors.',
+      '2. **Adaptive Implementation Split.** Honor quota pauses first. Route by complexity, ' +
+        'judgment and risk. Keep straightforward mechanical or known-pattern edits in AGY, ' +
+        'even across many files (renames, boilerplate, copy or config sweeps). Delegate ' +
+        'self-contained logic that needs judgment, even in one or two files, including ' +
+        'algorithms, parsers, state machines, subtle few-line changes and bugs with an unknown ' +
+        'root cause. For routine work, delegate substantial self-contained non-visual modules ' +
+        'or parallel worktrees only when `autopilot.offload_routine` is true. Follow ' +
+        '`autopilot.balance` and `autopilot.recommended.build`. Use ' +
+        `\`flagship\`/\`${tier('medium', 'flagship')}\`, stepping down to \`workhorse\` in ` +
+        '`conserve`/`tight`. Never split simple work or invent busywork to hit a balance ratio.',
       '3. **Stuck-Loop Circuit Breaker.** After two failed attempts at the same bug, test, or ' +
         'runtime error, stop retrying. Use `send --readonly --restricted` with the exact repro ' +
         'command and both failed hypotheses.',
-      '4. **Conflict-Free Parallel Fan-Out.** When two or more tasks have disjoint file ' +
+      '4. **Conflict-Free Parallel Fan-Out.** When two or more eligible tasks have disjoint file ' +
         'ownership and `autopilot.fanout` allows it, dispatch independently ' +
         'using the platform’s wait recipe below. Trim fan-out first in `conserve`.',
       '5. **Large-Repo Empirical Verification & Simulation Audits.** Dispatch full-repo ' +
         'link/reference audits, large query-plan verification, chaos/fuzz testing and other ' +
         'I/O- or compute-heavy checks in the background with `send --readonly --restricted`. ' +
         'Use in-memory scripts to keep raw data out of Gemini’s context. Use ' +
-        `\`flagship\`/\`${tier('high', 'flagship')}\` for verification; never auto-use ` +
-        `\`${tier('ultra', 'flagship')}\` unless explicitly requested by the user.`,
+        `\`flagship\`/\`${tier('high', 'flagship')}\` for verification. Never auto-use \`ultra\`.`,
     ];
   }
   return [
@@ -434,42 +281,19 @@ function renderProactiveTriggers(profile, tier) {
       'Use in-memory scripts to keep raw data out of Gemini’s context. ' +
       (profile === 'eco'
         ? 'Stay on the profile’s Sol audit tier.'
-        : `Use \`astra\`/\`${tier('high')}\` for verification or ` +
-          `\`astra\`/\`${tier('ultra')}\` for large audits only on explicit request, ` +
-          'subject to availability and quota. Otherwise use the profile’s audit tier.'),
+        : `Use \`astra\`/\`${tier('high')}\` for verification. ` +
+          (tier('ultra') === 'ultra'
+            ? 'Use `astra`/`ultra` for large audits only on explicit request when available.'
+            : 'Stay within the supported effort levels.')),
   ];
 }
 
-const ANTI_BUSYWORK_LINES = [
-  '**Anti-busywork & token efficiency (AGY + Codex).**',
-  '',
-  '- **No AGY double-reading & lean briefs:** Pass concise briefs (< ~2 KB target: goal, ' +
-    'invariants, target file paths, exact test command with interpreter path)—do not pre-read ' +
-    'full source files into AGY just to paraphrase them into Codex’s prompt.',
-  '- **No double-testing or throwaway checks:** When a single Codex worker already ran the ' +
-    'exact acceptance command and reported pass, inspect `git diff --stat` and targeted diff ' +
-    'lines without re-running identical tests or extra smoke/hash scripts. Run tests in AGY ' +
-    'only when Codex was sandbox-blocked, failed to verify, or when integrating parallel ' +
-    'workers.',
-  '- **Bounded observation & warm-session hygiene:** Do not call `observe` early on healthy ' +
-    'jobs, and check `quota --json` at most once per batch. Use `continue` only for 1–2 tight ' +
-    'same-scope turns (e.g. review → implement); start a fresh `send` for new waves or when a ' +
-    'parent session already ran ~20+ commands.',
-  '- **One-pass delivery & verification budget:** Batch edits first and run targeted ' +
-    'verification once at the end in a single writable Codex run instead of testing after ' +
-    'every edit or chaining explore → write → re-check.',
-];
-
-const PARALLEL_GUIDANCE =
-  'Prefer independent workers when parallel work saves elapsed time or preserves Gemini ' +
-  'context for follow-up. Keep shared writes serialized. In auto, codex_only takes ' +
-  'precedence over local-first preferences for eligible work. Respect quota pauses.';
-
-const ROUTING_GUIDANCE =
-  'Use explicit model and effort from the selected row. Risk overrides task size. ' +
-  'Keep the same worker for known fixes. For access or environment failures, resolve the ' +
-  'blocker instead of escalating effort. Use only supported levels. Preserve the two-failure ' +
-  'diagnostic handoff for unresolved technical causes. Stop when acceptance checks pass.\n';
+// A flat Astra plan must never change the Sol rows in a mixed-model profile.
+export function resolveRuleEffort(profile, efforts, model, level) {
+  const astra = model === 'astra' && (profile === 'astra' || profile === 'thorough');
+  if (profile !== 'auto' && !astra) return level;
+  return efforts?.[model]?.[level] ?? efforts?.[level] ?? level;
+}
 
 export function renderCollaborationRule({
   profile = DEFAULT_PROFILE,
@@ -483,12 +307,7 @@ export function renderCollaborationRule({
     throw new Error(`Invalid permissions "${permissions}". Choose restricted or unrestricted.`);
   }
   const details = PROFILE_DETAILS[profile];
-  const tier = (level, model = 'flagship') => {
-    if (profile === 'astra') return efforts?.[level] ?? level;
-    if (profile !== 'auto' || !efforts) return level;
-    const roleMap = efforts.flagship || efforts.workhorse ? efforts[model] : efforts;
-    return roleMap?.[level] ?? level;
-  };
+  const tier = (level, model = 'astra') => resolveRuleEffort(profile, efforts, model, level);
   const rows = details.routing.map((row) => ({
     ...row,
     effort: tier(row.effort, row.model),
@@ -497,10 +316,9 @@ export function renderCollaborationRule({
   const cmd = cospanBin === null ? 'cospan' : cliCommandPrefix(cospanBin);
   const codexRoleLine =
     profile === 'auto'
-      ? '- **Codex** handles high-leverage architecture reviews, adversarial audits, stuck-loop ' +
-        'debugging and creative/3D/algorithm ceiling tasks when quota allows. ' +
-        'AGY handles routine engineering implementation, UI/frontend, scripts, tests and ' +
-        'refactors according to the current `autopilot.balance` split.'
+      ? '- **Codex** handles tricky logic, root-cause debugging, high-stakes reviews and ' +
+        'complex design or creative work when quota allows. AGY leads routine implementation ' +
+        'and keeps mechanical changes local by default.'
       : '- **Codex** handles engineering implementation, reviews and debugging. Delegate ' +
         'frontend state-machine and interaction bug fixes, accessibility (a11y), cross-browser ' +
         'and platform compatibility (iOS Safari, WeChat WebView, BFCache), bundle and ' +
@@ -531,7 +349,10 @@ export function renderCollaborationRule({
     ROUTING_GUIDANCE,
     ...renderProactiveTriggers(profile, tier),
     '',
-    PARALLEL_GUIDANCE,
+    PARALLEL_GUIDANCE +
+      (profile === 'auto'
+        ? ' In auto, codex_only takes precedence over local-first preferences for eligible work.'
+        : ''),
     '',
     '**Anti-triggers.** Keep trivial edits under two minutes, renames, copy or docs, visual ' +
       'design polish, and unaligned requirements in AGY. Stop automatic delegation after ' +
@@ -563,8 +384,7 @@ export function renderCollaborationRule({
     '',
     renderRoutingTable(rows),
     '',
-    'Codex speed is independent of effort. Only on explicit request pass --service-tier fast ' +
-      'or --service-tier standard on each applicable turn (MCP: service_tier). Otherwise omit it.',
+    CODEX_SPEED_GUIDANCE,
     '',
     '## Mandatory Prompt Guardrails',
     '',

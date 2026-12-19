@@ -7,6 +7,7 @@ import {
   DEFAULT_PROFILE,
   parseRuleHeader,
   PROFILE_DETAILS,
+  resolveRuleEffort,
 } from '../../agy-codex/rule-profiles.mjs';
 import { replaceFile } from '../../runtime/jobs/state-lock.mjs';
 import {
@@ -93,7 +94,7 @@ function agySuggestedPrompts(
     const { model, effort: tier } = PROFILE_DETAILS[profile].routing.find(
       ({ command }) => command === 'send'
     );
-    const effort = efforts?.[model]?.[tier] ?? efforts?.[tier] ?? tier;
+    const effort = resolveRuleEffort(profile, efforts, model, tier);
     prompts.push(
       hasTargetFilter && (defaultPermissions === 'restricted' || managedBundle)
         ? 'Use cospan-codex in --readonly --restricted mode to review our current git diff'

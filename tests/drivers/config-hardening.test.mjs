@@ -7,6 +7,7 @@ import {
   installAgyCodex,
   readInstallState,
   switchAgyCodexProfile,
+  writeInstallState,
 } from '../../src/agy-codex/lifecycle.mjs';
 import { detectStaleConfigOverrides } from '../../src/cli/update-check.mjs';
 import { resolveCodexModelAndEffort } from '../../src/runtime/drivers/codex.mjs';
@@ -171,9 +172,12 @@ test('CLI rejects malformed defaults before launching Codex', (t) => {
   assert.equal(started(), true);
 });
 
-test('profile changes only effort and ignores temporary dispatch settings', (t) => {
+test('profile changes migrate legacy thorough effort and ignore temporary settings', (t) => {
   const f = fixture(t);
   installAgyCodex({ binDir: process.env.AGY_CODEX_BIN_DIR, noBinLink: true, profile: 'thorough' });
+  const legacy = readInstallState();
+  delete legacy.profileEffort;
+  writeInstallState(legacy);
   const global = {
     permissions: 'restricted',
     defaults: { codex: { model: 'private-model', effort: 'high', disableNotify: true } },
@@ -201,4 +205,59 @@ test('profile changes only effort and ignores temporary dispatch settings', (t) 
     /profile: eco \| permissions: restricted/u
   );
   assert.equal(f.load().config.permissions, 'unrestricted');
+  // A new thorough install can distinguish a subsequent high override from its own default.
+  switchAgyCodexProfile({ profile: 'thorough' });
+  global.defaults.codex.effort = 'high';
+  fs.writeFileSync(f.global, JSON.stringify(global));
+  switchAgyCodexProfile({ profile: 'astra' });
+  switchAgyCodexProfile({ profile: 'thorough' });
+  assert.deepEqual(JSON.parse(fs.readFileSync(f.global, 'utf8')), global);
+});
+
+test('thorough clamps only Astra routes and install suggestions to the mapped model', (t) => {
+  const f = fixture(t);
+  const slug = 'corp/astra';
+  fs.mkdirSync(process.env.CODEX_HOME, { recursive: true });
+  const cache = (levels) => {
+    const models = [
+      { slug, supported_reasoning_levels: levels },
+      { slug: 'gpt-6.3-sol', supported_reasoning_levels: ['low', 'medium'] },
+    ];
+    fs.writeFileSync(
+      path.join(process.env.CODEX_HOME, 'models_cache.json'),
+      JSON.stringify({ models })
+    );
+  };
+  cache(['high']);
+  const result = installAgyCodex({
+    noBinLink: true,
+    profile: 'thorough',
+    modelMap: `astra=${slug}`,
+  });
+  const rule = fs.readFileSync(result.results[0].rule, 'utf8');
+  assert.match(rule, /Routine autonomous development.*--model astra --effort high/u);
+  assert.doesNotMatch(rule, /--model astra --effort (low|medium|xhigh|max|ultra)/u);
+  assert.match(rule, /Quick factual check.*--model sol --effort low/u);
+  assert.match(rule, /Known fix.*--model sol --effort medium/u);
+  assert.deepEqual(JSON.parse(fs.readFileSync(f.global, 'utf8')).defaults.codex, {
+    permissions: 'restricted',
+    disableNotify: true,
+    effort: 'medium',
+  });
+  assert.match(
+    result.diagnostics.modelsCache.warnings.join(' '),
+    /xhigh → high.*max → high.*agy-codex profile thorough/u
+  );
+  cache(['high', 'xhigh']);
+  const args = ['install', '--host', 'agy', '--targets', 'codex', '--with-agy-rule'];
+  const direct = runCospan([...args, '--profile', 'thorough', '--json'], {
+    cwd: f.workspaceRoot,
+    env: process.env,
+  });
+  assert.equal(direct.code, 0, direct.stderr);
+  const [bundle] = JSON.parse(direct.stdout).results;
+  const manifest = JSON.parse(fs.readFileSync(path.join(bundle.pluginDir, 'plugin.json'), 'utf8'));
+  const updated = fs.readFileSync(bundle.rule, 'utf8');
+  assert.match(updated, /Critical blocker.*--model astra --effort xhigh/u);
+  assert.match(manifest.suggestedPrompts[1], /--model astra --effort high/u);
 });

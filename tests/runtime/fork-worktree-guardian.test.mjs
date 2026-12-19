@@ -455,13 +455,15 @@ test('unsupported commands, incompatible grants and unstable sources fail before
     assert.deepEqual(jobs(), seeded);
   }));
 
-test('bounded observations retain worktree and Guardian with oversized diagnostics', () => {
+test('bounded observations retain turn settings with oversized diagnostics', () => {
   const snapshot = boundSnapshot({
     worktree: true,
     approve_for_me: true,
+    service_tier: 'fast',
     native: Array(2000).fill('large'),
   });
   assert.ok(Buffer.byteLength(JSON.stringify(snapshot) + '\n') <= 8192);
   assert.equal(snapshot.approve_for_me, true);
   assert.equal(snapshot.worktree, true);
+  assert.equal(snapshot.service_tier, 'fast');
 });

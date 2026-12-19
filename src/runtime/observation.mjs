@@ -60,6 +60,7 @@ function fallbackMinimalSnapshot(out) {
     allow_network: out.allow_network,
     worktree: out.worktree,
     approve_for_me: out.approve_for_me,
+    service_tier: out.service_tier,
     add_dirs_count: out.add_dirs_count,
     images_count: out.images_count,
     result_file: excerpt(out.result_file || out.details?.result || '', 512).text,

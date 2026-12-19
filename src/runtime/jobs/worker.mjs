@@ -20,6 +20,7 @@ import {
   workspaceTrajectoryDir,
 } from '../targets/config.mjs';
 import { die, durationToMs } from './contract.mjs';
+import { serviceTierMetadata, serviceTierTag } from './diagnostics.mjs';
 import { withStateLock } from './state-lock.mjs';
 import {
   finishJob,
@@ -194,7 +195,7 @@ function spawnAndRegisterJob(opts, driver, root) {
     persistent_lane: opts.persistentLane === true,
     model: resolvedCfg.model,
     effort: resolvedCfg.effort,
-    ...(opts.serviceTier ? { service_tier: opts.serviceTier } : {}),
+    ...serviceTierMetadata(opts.serviceTier),
     model_inherit: resolvedCfg.model === null,
     effort_inherit: driver.id !== 'agy' && resolvedCfg.effort === null,
     timeout,
@@ -285,8 +286,9 @@ function finalizeCompletedWorkerJob({
   const permTag = spec.permissions || 'unrestricted';
   const sessionTag = runResult.payload?.conversation_id || 'none';
   process.stderr.write(
-    `[cospan] target=${driver.id} model=${spec.model || 'default'}${effortTag} ` +
-      `permissions=${permTag} duration=${elapsed}s session=${sessionTag}\n`
+    `[cospan] target=${driver.id} model=${spec.model || 'default'}${effortTag}` +
+      serviceTierTag(spec.service_tier) +
+      ` permissions=${permTag} duration=${elapsed}s session=${sessionTag}\n`
   );
 
   const job = finishJob(

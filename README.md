@@ -104,13 +104,13 @@ node "$HOME/.agy-codex/repo/bin/agy-codex.mjs" doctor --check --offline
 
 ## What Changes After Installing?
 
-| Situation                                         | Before (Antigravity alone)           | After (`agy-codex`)                                                                                                |
-| ------------------------------------------------- | ------------------------------------ | ------------------------------------------------------------------------------------------------------------------ |
-| **Quick edits, docs, UI & visual design**         | Fast & aesthetic                     | Antigravity handles visual design. Codex can fix interaction logic while preserving the existing appearance.       |
-| **Heavy backend logic, scripts & tests**          | Multiple slow edit-test loops        | Antigravity writes a tight spec, hands the build to Codex in the background, then independently reviews & tests it |
-| **Risky plans & changes (auth, DB, concurrency)** | Single-model blind spots             | Antigravity automatically runs a read-only sandboxed Codex review to catch real bugs before shipping               |
-| **Stuck on the same bug twice**                   | Easy to loop on the same wrong guess | After 2 failed attempts, Antigravity automatically asks Codex for a fresh root-cause diagnosis                     |
-| **Independent tasks (e.g. UI + backend)**         | Sequential                           | Antigravity works on UI locally while Codex builds/audits the backend in parallel                                  |
+| Situation                                         | Before (Antigravity alone)           | After (`agy-codex`)                                                                                          |
+| ------------------------------------------------- | ------------------------------------ | ------------------------------------------------------------------------------------------------------------ |
+| **Quick edits, docs, UI & visual design**         | Fast & aesthetic                     | Antigravity handles visual design. Codex can fix interaction logic while preserving the existing appearance. |
+| **Heavy backend logic, scripts & tests**          | Multiple slow edit-test loops        | Antigravity scopes the work, delegates the build to Codex, then reviews the diff and test results            |
+| **Risky plans & changes (auth, DB, concurrency)** | Single-model blind spots             | Antigravity automatically runs a read-only sandboxed Codex review to catch real bugs before shipping         |
+| **Stuck on the same bug twice**                   | Easy to loop on the same wrong guess | After 2 failed attempts, Antigravity automatically asks Codex for a fresh root-cause diagnosis               |
+| **Independent tasks (e.g. UI + backend)**         | Sequential                           | Antigravity works on UI locally while Codex builds/audits the backend in parallel                            |
 
 <a id="choose-a-profile-eco--balanced--thorough"></a>
 
@@ -118,19 +118,29 @@ node "$HOME/.agy-codex/repo/bin/agy-codex.mjs" doctor --check --offline
 
 Switch anytime without reinstalling (`agy-codex profile eco` or just ask Antigravity):
 
-| Profile                | Best For                                                                                                                                                 | Quick Q&A (`ask`)  | Read-Only Audit (`--readonly --restricted`)                  | Standard Build / Tests                                                             | Complex Logic / Concurrency                          |
-| ---------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------ | ------------------------------------------------------------ | ---------------------------------------------------------------------------------- | ---------------------------------------------------- |
-| **`auto`** _(default)_ | **Hands-off dual-engine autopilot** (flagship-first with effort scaling + auto `workhorse` step-down; ask first-time Plus users whether to choose `eco`) | `flagship` / `low` | `flagship` / `high` (`workhorse` / `medium` in `tight`)      | `<=2` files stay in AGY; `>=3` files `flagship` / `medium` per `autopilot.balance` | `flagship` / `high` (up to `max` when pacing allows) |
-| **`eco`**              | **ChatGPT Plus** / quota-conscious / no `astra` access                                                                                                   | `sol` / `low`      | `sol` / `medium` (`sol` / `high` for critical security/data) | `sol` / `low` or `medium`                                                          | `sol` / `high`                                       |
-| **`balanced`**         | **Everyday development** (static Sol-first quality-to-cost ratio)                                                                                        | `sol` / `low`      | `sol` / `high` (`astra` / `high` for critical architecture)  | `sol` / `medium`                                                                   | `sol` / `high` (or `astra` / `high`)                 |
-| **`thorough`**         | **ChatGPT Pro** / high-stakes engineering                                                                                                                | `sol` / `low`      | `astra` / `high`                                             | `astra` / `medium`                                                                 | `astra` / `high`                                     |
-| **`astra`**            | All delegated tasks on Astra                                                                                                                             | `astra` / `low`    | `astra` / `high`                                             | scoped `medium` / multi-file `high`                                                | `astra` / `max`                                      |
+| Profile                | Best For                                                                                                                                                 | Quick Q&A (`ask`)  | Read-Only Audit (`--readonly --restricted`)                  | Standard Build / Tests                                           | Complex Logic / Concurrency                          |
+| ---------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------ | ------------------------------------------------------------ | ---------------------------------------------------------------- | ---------------------------------------------------- |
+| **`auto`** _(default)_ | **Hands-off dual-engine autopilot** (flagship-first with effort scaling + auto `workhorse` step-down; ask first-time Plus users whether to choose `eco`) | `flagship` / `low` | `flagship` / `high` (`workhorse` / `medium` in `tight`)      | AGY for mechanical edits, `flagship` / `medium` for tricky logic | `flagship` / `high` (up to `max` when pacing allows) |
+| **`eco`**              | **ChatGPT Plus** / quota-conscious / no `astra` access                                                                                                   | `sol` / `low`      | `sol` / `medium` (`sol` / `high` for critical security/data) | `sol` / `low` or `medium`                                        | `sol` / `high`                                       |
+| **`balanced`**         | **Everyday development** (static Sol-first quality-to-cost ratio)                                                                                        | `sol` / `low`      | `sol` / `high` (`astra` / `high` for critical architecture)  | `sol` / `medium`                                                 | `sol` / `high` (or `astra` / `high`)                 |
+| **`thorough`**         | **ChatGPT Pro** / high-stakes engineering                                                                                                                | `sol` / `low`      | `astra` / `high`                                             | `astra` / `medium`                                               | `astra` / `high`                                     |
+| **`astra`**            | All delegated tasks on Astra                                                                                                                             | `astra` / `low`    | `astra` / `high`                                             | scoped `medium` / multi-file `high`                              | `astra` / `max`                                      |
 
-`auto` follows the advisory target in `autopilot.balance`. It compares each side’s share of the weekly window elapsed minus the share of quota used. A tight 5-hour limit takes priority. If both sides are constrained, pause and ask the user. `posture` and `recommended` still describe Codex alone.
+`auto` weighs risk, judgment and complexity. There is no file or line threshold. AGY handles visuals, layout, copy, docs, trivial edits under two minutes and unclear requirements. It also handles mechanical changes and familiar patterns across any number of files. For tricky logic with a clear scope or a bug with an unknown cause, delegate even a single-file fix to `flagship` / `medium` (`workhorse` in `conserve` or `tight`).
+
+Follow `autopilot.balance`. Honor quota pauses first, then let `codex_only` override the preference for AGY on eligible work. Delegate substantial routine nonvisual work on a module or in a separate worktree only when `autopilot.offload_routine` is true.
+
+To compare quota headroom, `autopilot.balance` subtracts the share of quota used from the share of the weekly window elapsed for each side. A tight 5-hour limit takes priority. If both sides are constrained, pause and ask the user. `posture` and `recommended` still describe Codex alone.
 
 With **`auto`** (default), Antigravity reads Codex pacing (`surplus` / `balanced` / `conserve` / `tight` / `exhausted`) and uses semantic capability roles (`flagship`, `workhorse`, `light`) from `models_cache.json` automatically. Minor same-family model upgrades adapt silently; structural changes (new model families, new workhorse generations, retiring models, or expiring reset credits) prompt you once and can be acknowledged with `agy-codex quota --ack <id>`.
 
-Install with `agy-codex install --profile astra` or switch with `agy-codex profile astra` if you prefer fixed Astra-first routing. The `astra` shortcut follows `models_cache.json` unless pinned with `--model-map astra=corp/astra`. The fallback for `send` on `astra` is `astra` / `high`, and for `ask` it’s `astra` / `low`. If the cached model lacks a tier, the installer selects a supported effort. Reserve `ultra` for large read-only audits and architecture blueprints.
+Install with `agy-codex install --profile astra` or switch with `agy-codex profile astra` if you prefer fixed Astra-first routing. The `astra` shortcut follows `models_cache.json` unless pinned with `--model-map astra=corp/astra`. The fallback for `send` on `astra` is `astra` / `high`, and for `ask` it’s `astra` / `low`. If the cached model lacks a tier, the installer selects a supported effort. Use `ultra` only on explicit request for a large read-only audit or architecture blueprint.
+
+### Codex speed override
+
+Only set a speed when the user explicitly requests it for the current Codex turn. `send`, `ask`, `continue`, `fork` and `restart` accept `--service-tier fast|standard|inherit` (MCP `service_tier`). For example, `cospan send --to codex --service-tier fast --prompt "…"` requests Fast. The override never carries over or changes the model, reasoning effort or saved defaults.
+
+Omit the option or use `inherit` to keep the native Codex setting. `--service-tier standard` passes `service_tier="default"`, which requires a Codex CLI that accepts `"default"`. On older builds that accept only `fast` or `flex`, omit the option or use `inherit`. Fast availability and usage depend on the model and plan.
 
 ---
 
@@ -174,12 +184,12 @@ Frontier models perform best inside their native harnesses (`Model × Harness`),
 The routing rules in `~/.gemini/config/plugins/cospan/rules/AGENTS.md` use five signals.
 
 1. **High-Stakes Read-Only Gate** — Consequential plans or diffs touching persistence/migrations, concurrency/locks/state machines, auth/security, payments/APIs, or core shared modules → `send --readonly --restricted` requiring concrete `file:line` + trigger/repro.
-2. **Testable implementation** — In `auto`, follow `autopilot.balance` and delegate well-specified, testable nonvisual work only if `autopilot.offload_routine` permits it. Only static profiles use the size guideline of more than one file or at least 40 lines when quota is abundant. Specify file boundaries and automated checks, then independently review the diff and rerun the checks.
+2. **Testable implementation** — In `auto`, use the risk and complexity rules above. Only static profiles use the size guideline of more than one file or at least 40 lines when quota is abundant. Specify file boundaries and a focused acceptance check.
 3. **Stuck-Loop Circuit Breaker** — Same bug, failing test, or runtime error unresolved after **2 attempts** → stop looping, dispatch `send --readonly --restricted` with repro command and both failed hypotheses.
 4. **Conflict-Free Parallel Fan-Out** — In `auto`, follow `autopilot.fanout` before dispatching in parallel. If permitted, ≥2 tasks with disjoint file ownership → async dispatch + host-level zero-polling wakeup (`wait --timeout 30m` on POSIX, single-command `--wait` on Windows).
-5. **Empirical audits** — Run background experiments or fuzz tests in memory with `send --readonly --restricted` and report reproducible findings.
+5. **Empirical verification** — Run in-memory experiments or fuzz tests in the background with `send --readonly --restricted` and report reproducible findings. In `auto`, use `flagship` / `high`.
 
-**Anti-triggers & Anti-Busywork (AGY + Codex):** Keep trivial `< ~2 min` edits/docs/renames, purely visual polish (layout, CSS, styling or animation), ambiguous requirements, and > **2 rework/review rounds** out of Codex. In `auto`, implement and self-verify in one writable pass (skip Codex read-only audits on routine work; cap high-stakes diffs at 1 pre-merge `high` audit), **never auto-dispatch `--effort ultra`** (extra subagent fan-out without single-model reasoning gain; explicit user opt-in only), pass file paths without pre-reading full source files into AGY, and use `--stat`/summary verification output with at most one `quota --json` check per batch.
+**Limits on delegation.** Stop after two rounds of rework or review. In `auto`, implement and verify once in a single writable pass. Skip read-only audits for routine work. For high-stakes changes, run at most one pre-merge audit for P0/P1 issues only. Never dispatch `--effort ultra` automatically. It requires an explicit user request. Pass paths without pre-reading entire files into AGY, review `--stat` and the verification summary, and check `quota --json` at most once per batch.
 
 For long reports with `--readonly --restricted`, return the summary followed by the full report. Cospan saves the reply in `<id>.result.md`. For writable tasks, save the report in the designated scratch file and return the summary and file path.
 
@@ -260,7 +270,3 @@ Runtime commands (`send`, `ask`, `wait`, `continue`, `fork`, `observe`, `result`
 
 - Built on **[keli-wen/cospan](https://github.com/keli-wen/cospan)** by Keli Wen — core orchestration, CLI drivers, flow runtime, and sidebar UI come from upstream Cospan.
 - Released under the [MIT License](LICENSE). See [CUSTOMIZATIONS.md](CUSTOMIZATIONS.md) for the minimal-diff architecture and upstream rebase workflow.
-
-### Codex speed override
-
-For one Codex turn, use `cospan send --to codex --service-tier fast --prompt "…"` or pass `--service-tier standard` to request the default tier. Also available on ask, continue, fork and restart, and as MCP `service_tier`. Omit or use `inherit` to leave native settings alone. Repeat overrides only while requested. Model, effort, and saved defaults are unchanged. Fast availability and usage depend on the model and plan.

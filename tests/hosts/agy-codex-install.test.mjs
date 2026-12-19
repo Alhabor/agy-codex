@@ -163,6 +163,7 @@ test('Antigravity slim reinstall drops flow and bundles or removes the rule', ()
     assert.match(skill, /through `cospan` \(`send`, `continue`, `fork`, `ask`, or `flow`\)/u);
     assert.match(skill, /node ["'].*agy-codex\.mjs["'] quota --json/u);
     for (const text of [skill, fs.readFileSync(rule, 'utf8')]) {
+      assert.match(text, /--service-tier fast\|standard\|inherit.*service_tier.*one `send`/u);
       assert.match(text, /quota --json` \(read-only, zero model tokens\)/u);
       assert.match(text, /autopilot\.balance.*Never invoke or switch to AGY’s internal Claude/u);
       assert.match(text, /--agy-group 3p.*explicitly opts into using AGY Claude/u);
@@ -228,6 +229,10 @@ test('localized audit docs and the packaged Codex skill use the supported CLI op
       '`autopilot.balance`',
       '`autopilot.offload_routine`',
       '`autopilot.fanout`',
+      '--service-tier fast|standard|inherit',
+      '--service-tier standard',
+      '`service_tier`',
+      'service_tier="default"',
       'agy-codex install --profile astra',
       'agy-codex profile astra',
       '--model astra --effort persistent',
@@ -374,12 +379,17 @@ test('effective disableNotify reaches foreground ask, doctor ping and detached j
       const result = run(...args);
       assert.equal(result.code, 0, result.stderr);
       if (args[0] === 'doctor') assert.equal(JSON.parse(result.stdout).pings.codex.ok, true);
+      if (args[0] === 'ask')
+        assert.match(result.stderr, /ask target=codex .*service_tier=standard/u);
+      if (args[0] === 'send') assert.match(result.stderr, /job .*started .*service_tier=fast/u);
+      if (args[0] === 'continue') assert.doesNotMatch(result.stderr, /service_tier=/u);
     }
 
     const workspaceConfig = { defaults: { codex: { disableNotify: false } } };
     fs.writeFileSync(path.join(dir, 'cospan.config.json'), JSON.stringify(workspaceConfig));
     const overridden = run('ask', '--to', 'codex', '--prompt', 'hello');
     assert.equal(overridden.code, 0, overridden.stderr);
+    assert.doesNotMatch(overridden.stderr, /service_tier=/u);
 
     const calls = fs.readFileSync(argvLog, 'utf8').trim().split('\n').map(JSON.parse);
     const disabled = calls.map((args) => args.includes('notify=[]'));

@@ -141,7 +141,6 @@ test('profile switch and flow reinstall preserve explicit choices', (t) => {
       cospanBin: COSPAN_BIN,
     })
   );
-  expected.defaults.codex.effort = 'high';
   assert.deepEqual(readJson(f.configFile), expected);
   assert.equal(json(f.run('profile', '--show', '--json')).profile, 'thorough');
 

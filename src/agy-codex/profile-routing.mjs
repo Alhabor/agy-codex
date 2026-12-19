@@ -7,7 +7,7 @@ import {
   configCodexHome,
   resolveTargetRouting,
 } from '../runtime/targets/config.mjs';
-import { PROFILE_DETAILS } from './rule-profiles.mjs';
+import { PROFILE_DETAILS } from './rule-content.mjs';
 
 const legacyAstra = { model: 'astra', askModel: 'astra', effort: 'high', askEffort: 'low' };
 
@@ -21,10 +21,14 @@ export function astraEfforts(config, pending) {
           .mappings.astra;
   const { models } = readCodexModelsCache(codexHome);
   const levels = models.find((entry) => entry.slug === slug)?.supported_reasoning_levels;
+  return requireAstraEfforts(slug, levels);
+}
+
+function requireAstraEfforts(slug, levels) {
   const efforts = planAstraEfforts(levels);
   if (!efforts) {
     throw new Error(
-      `${slug} only advertises persistent. Choose a model with a routine effort via ` +
+      `${slug} only advertises ${levels.join(', ')}. Choose a model with a routine effort via ` +
         '`--model-map astra=<slug>`.'
     );
   }
@@ -62,34 +66,27 @@ export function autoEfforts(config, pendingMappings = null) {
     ) ?? baseMappings?.sol;
   const levelsFor = (slug) =>
     models.find((entry) => entry.slug === slug)?.supported_reasoning_levels;
-  const flagship = planAstraEfforts(levelsFor(flagshipSlug));
-  if (!flagship) {
-    throw new Error(
-      `${flagshipSlug} only advertises persistent. Choose a model with a routine effort via ` +
-        '`--model-map astra=<slug>`.'
-    );
-  }
+  const flagship = requireAstraEfforts(flagshipSlug, levelsFor(flagshipSlug));
   const workhorse = planAstraEfforts(levelsFor(workhorseSlug)) ?? planAstraEfforts(null);
   return { flagship, workhorse };
 }
 
 export function profileEfforts(profile, config, mappings = null) {
-  if (profile === 'astra') return astraEfforts(config, mappings?.astra);
+  if (profile === 'astra' || profile === 'thorough') return astraEfforts(config, mappings?.astra);
   if (profile === 'auto') return autoEfforts(config, mappings);
   return undefined;
 }
 
 export function planAstraEfforts(advertised) {
-  const levels = advertised?.filter((level) => level !== 'persistent');
+  // Opt-in tiers must never become fallbacks for an automatic build or audit.
+  const levels = advertised?.filter((level) => level !== 'persistent' && level !== 'ultra');
   if (advertised?.length && !levels.length) return null;
-  const desired = ['low', 'medium', 'high', 'max', 'ultra'];
-  const routine = levels?.length
-    ? desired.filter((level) => level !== 'ultra' && levels.includes(level))
-    : [];
+  const desired = ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'];
+  const routine = desired.filter((level) => levels?.includes(level));
+  const pool = routine.length ? routine : levels;
   return Object.fromEntries(
     desired.map((level, index) => {
-      if (!levels?.length || levels.includes(level)) return [level, level];
-      const pool = level === 'ultra' ? levels : routine.length ? routine : levels;
+      if (!levels?.length || advertised.includes(level)) return [level, level];
       const lower = desired
         .slice(0, index)
         .reverse()
@@ -98,6 +95,13 @@ export function planAstraEfforts(advertised) {
       return [level, lower ?? fallback];
     })
   );
+}
+
+// Older installs recorded only the profile name. Thorough used to write high.
+function previousProfileEffort(saved) {
+  if (saved?.profileEffort) return saved.profileEffort;
+  if (saved?.profile === 'thorough') return 'high';
+  return PROFILE_DETAILS[saved?.profile]?.defaultEffort;
 }
 
 // Only fields that still match the last write remain under plugin control.
@@ -119,6 +123,7 @@ export function restoreAstraDefaults(saved, current) {
 }
 
 function enterAstra(state, saved, current, efforts, mappedSol) {
+  delete state.profileEffort;
   const continuing = saved?.profile === 'astra';
   const keys = continuing ? ownedAstraFields(saved, current) : Object.keys(legacyAstra);
   const desired = { ...legacyAstra, effort: efforts.high, askEffort: efforts.low };
@@ -131,7 +136,7 @@ function enterAstra(state, saved, current, efforts, mappedSol) {
   if (
     continuing
       ? saved.preAstraProfileEffort
-      : saved && current.effort === PROFILE_DETAILS[saved.profile]?.defaultEffort
+      : saved && current.effort === previousProfileEffort(saved)
   ) {
     state.preAstraProfileEffort = true;
   }
@@ -147,10 +152,9 @@ export function profileRouting(state, saved, current, efforts, mappedSol) {
   delete state.managedAstraDefaults;
   delete state.preAstraProfileEffort;
   const effort = PROFILE_DETAILS[state.profile].defaultEffort;
+  state.profileEffort = effort;
   if (saved?.profile !== 'astra') {
-    const managed =
-      current.effort === undefined ||
-      current.effort === PROFILE_DETAILS[saved?.profile]?.defaultEffort;
+    const managed = current.effort === undefined || current.effort === previousProfileEffort(saved);
     return managed ? { effort } : {};
   }
   const restore = restoreAstraDefaults(saved, current);

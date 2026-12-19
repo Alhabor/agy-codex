@@ -107,7 +107,7 @@ node "$HOME/.agy-codex/repo/bin/agy-codex.mjs" doctor --check --offline
 | 使用场景                                       | 装之前（只用 Antigravity） | 装之后（`agy-codex` 双模型配合）                                             |
 | ---------------------------------------------- | -------------------------- | ---------------------------------------------------------------------------- |
 | **改文案、小修小补、画网页与美化界面**         | 又快又好看                 | Antigravity 负责视觉设计。Codex 可实现范围明确的交互逻辑，保持原有视觉效果。 |
-| **写复杂后台逻辑、脚本、自动化测试**           | 反复试错耗时               | Antigravity 先定清规格交给 Codex 后台写完，再由 Antigravity 独立验收并跑测试 |
+| **写复杂后台逻辑、脚本、自动化测试**           | 反复试错耗时               | Antigravity 明确任务范围，交给 Codex 后台实现，再检查改动和测试结果          |
 | **重要方案与高风险改动（数据库、权限、并发）** | 单模型容易有盲区           | Antigravity 自动派 Codex 只读审一遍，用另一个模型视角把潜在 Bug 提前揪出来   |
 | **同一个 Bug 修了两次还没好**                  | 容易沿着错误思路死磕       | 连续失败 2 次自动刹车，立刻把报错和失败思路发给 Codex 换脑子诊断             |
 | **界面和后台互不冲突的两件事**                 | 只能一件件排队做           | Antigravity 本地改界面，Codex 后台同步写/审另一块代码，效率翻倍              |
@@ -116,19 +116,29 @@ node "$HOME/.agy-codex/repo/bin/agy-codex.mjs" doctor --check --offline
 
 ### 5 套档位怎么选？（随时一键切换，不用重装）
 
-| 档位预设            | 适合谁                                                                                                            | 快速问答 (`ask`)   | 只读查错审计 (`--readonly --restricted`)                 | 常规逻辑 / 脚本 / 单测                                                    | 复杂并发 / 算法 / 重构                    |
-| ------------------- | ----------------------------------------------------------------------------------------------------------------- | ------------------ | -------------------------------------------------------- | ------------------------------------------------------------------------- | ----------------------------------------- |
-| **`auto`** _(默认)_ | **省心自动驾驶**（额度健康时默认旗舰模型按思考档位分级，紧张自动降 `workhorse`；Plus 等省额度用户首次可切 `eco`） | `flagship` / `low` | `flagship` / `high`（`tight` 降 `workhorse` / `medium`） | `≤2` 文件留 AGY；`≥3` 文件按 `autopilot.balance` 用 `flagship` / `medium` | `flagship` / `high`（节奏允许时升 `max`） |
-| **`eco`**           | **ChatGPT Plus / 省额度 / 无 `astra` 账号**                                                                       | `sol` / `low`      | `sol` / `medium`（安全/数据核心用 `sol` / `high`）       | `sol` / `low` 或 `medium`                                                 | `sol` / `high`                            |
-| **`balanced`**      | **日常主力开发**（静态 Sol 主力性价比档）                                                                         | `sol` / `low`      | `sol` / `high`（核心架构/并发用 `astra` / `high`）       | `sol` / `medium`                                                          | `sol` / `high`（或 `astra` / `high`）     |
-| **`thorough`**      | **ChatGPT Pro / 高可靠项目**                                                                                      | `sol` / `low`      | `astra` / `high`                                         | `astra` / `medium`                                                        | `astra` / `high`                          |
-| **`astra`**         | 所有委派任务都用 Astra                                                                                            | `astra` / `low`    | `astra` / `high`                                         | 小范围 `medium` / 跨文件 `high`                                           | `astra` / `max`                           |
+| 档位预设            | 适合谁                                                                                                            | 快速问答 (`ask`)   | 只读查错审计 (`--readonly --restricted`)                 | 常规逻辑 / 脚本 / 单测                             | 复杂并发 / 算法 / 重构                    |
+| ------------------- | ----------------------------------------------------------------------------------------------------------------- | ------------------ | -------------------------------------------------------- | -------------------------------------------------- | ----------------------------------------- |
+| **`auto`** _(默认)_ | **省心自动驾驶**（额度健康时默认旗舰模型按思考档位分级，紧张自动降 `workhorse`；Plus 等省额度用户首次可切 `eco`） | `flagship` / `low` | `flagship` / `high`（`tight` 降 `workhorse` / `medium`） | 机械改动留给 AGY，棘手逻辑用 `flagship` / `medium` | `flagship` / `high`（节奏允许时升 `max`） |
+| **`eco`**           | **ChatGPT Plus / 省额度 / 无 `astra` 账号**                                                                       | `sol` / `low`      | `sol` / `medium`（安全/数据核心用 `sol` / `high`）       | `sol` / `low` 或 `medium`                          | `sol` / `high`                            |
+| **`balanced`**      | **日常主力开发**（静态 Sol 主力性价比档）                                                                         | `sol` / `low`      | `sol` / `high`（核心架构/并发用 `astra` / `high`）       | `sol` / `medium`                                   | `sol` / `high`（或 `astra` / `high`）     |
+| **`thorough`**      | **ChatGPT Pro / 高可靠项目**                                                                                      | `sol` / `low`      | `astra` / `high`                                         | `astra` / `medium`                                 | `astra` / `high`                          |
+| **`astra`**         | 所有委派任务都用 Astra                                                                                            | `astra` / `low`    | `astra` / `high`                                         | 小范围 `medium` / 跨文件 `high`                    | `astra` / `max`                           |
 
-`auto` 按 `autopilot.balance` 建议的目标分工。两边分别用本周额度周期已过的时间比例减去额度使用比例，比较谁更宽裕。5 小时额度吃紧时优先考虑短期限额，两边都紧张时暂停并询问用户。`posture` 和 `recommended` 仍只反映 Codex。
+`auto` 先评估任务的风险、判断难度和复杂度，不设文件数或行数门槛。视觉与布局、文案、文档、两分钟内能完成的简单修改和需求澄清由 AGY 负责。机械改动和有现成做法的常规工作即使跨多个文件，也留给 AGY。边界清晰但逻辑棘手的任务或根因未知的修复，即使只涉及一个文件，也交给 `flagship` / `medium`（`conserve` 或 `tight` 时改用 `workhorse`）。
+
+按 `autopilot.balance` 分工。额度限制要求暂停时，先停止派发。可以继续时，`codex_only` 会将符合委派条件的任务交给 Codex，即使平时优先由 AGY 处理。只有 `autopilot.offload_routine` 为真时，才委派工作量较大的非视觉常规任务，例如独立模块开发或在单独的工作树中实现功能。
+
+两边分别用本周额度周期已过的时间比例减去额度使用比例，比较谁更宽裕。5 小时额度吃紧时优先考虑短期限额，两边都紧张时暂停并询问用户。`posture` 和 `recommended` 仍只反映 Codex。
 
 默认的 **`auto`（自动驾驶）** 会结合 Codex 额度消耗节奏（`surplus` / `balanced` / `conserve` / `tight` / `exhausted`）与 `models_cache.json` 自动识别出的语义档位（`flagship` / `workhorse` / `light`）选择模型。同族小版本升级静默生效；出现全新模型家族、新一代快模、配置模型退场或临期重置卡时，Antigravity 只主动问你一次，确认后可用 `agy-codex quota --ack <id>` 记账不再打扰。
 
-如需固定全 Astra 路由，安装时用 `agy-codex install --profile astra` 或随时运行 `agy-codex profile astra` 切换。`astra` 别名随 `models_cache.json` 更新，也可用 `--model-map astra=corp/astra` 固定模型。`astra` 档下 `send` 的兜底配置为 `astra` / `high`，`ask` 为 `astra` / `low`。如果缓存显示模型不支持某个档位，安装时会改用受支持的档位。大规模只读审计和复杂架构蓝图可用 `ultra`。
+如需固定全 Astra 路由，安装时用 `agy-codex install --profile astra` 或随时运行 `agy-codex profile astra` 切换。`astra` 别名随 `models_cache.json` 更新，也可用 `--model-map astra=corp/astra` 固定模型。`astra` 档下 `send` 的兜底配置为 `astra` / `high`，`ask` 为 `astra` / `low`。如果缓存显示模型不支持某个档位，安装时会改用受支持的档位。大规模只读审计和复杂架构设计仅在用户明确要求时使用 `ultra`。
+
+### 单轮调整 Codex 速度
+
+仅在用户明确要求时为当前轮次指定速度。Codex 的 `send`、`ask`、`continue`、`fork` 和 `restart` 都支持 `--service-tier fast|standard|inherit`（MCP 字段为 `service_tier`）。例如，`cospan send --to codex --service-tier fast --prompt "…"` 请求快速模式。此设置不延续到下一轮，也不改变模型、推理档位或已保存的默认值。
+
+省略该参数或使用 `inherit` 可沿用 Codex 原生设置。`--service-tier standard` 会传入 `service_tier="default"`，需要 Codex CLI 支持 `"default"`。如果旧版只接受 `fast` 或 `flex`，请省略该参数或使用 `inherit`。快速模式的可用性和用量取决于模型及套餐。
 
 ---
 
@@ -172,12 +182,12 @@ node "$HOME/.agy-codex/repo/bin/agy-codex.mjs" doctor --check --offline
 `~/.gemini/config/plugins/cospan/rules/AGENTS.md` 根据以下五个信号决定何时委派任务。
 
 1. **高风险只读门禁** — 重要方案或涉及持久化/迁移、并发/锁/状态机、鉴权/安全、支付/外部 API、核心公共模块的改动 → `send --readonly --restricted`，强制要求具体 `file:line` 与触发/复现路径。
-2. **可测试的实现任务** — 在 `auto` 下，按 `autopilot.balance` 分工，只有 `autopilot.offload_routine` 允许时才委派需求明确、有自动化验收的非视觉改动。仅静态档位在额度充足时参考“涉及多个文件或至少 40 行”的标准。先写清文件范围和验收命令，再由 AGY 独立检查改动并复跑测试。
+2. **可测试的实现任务** — `auto` 按上文的风险和复杂度分工。仅静态档位在额度充足时参考“涉及多个文件或至少 40 行”的标准。委派时写清文件范围和验收命令。
 3. **卡壳 2 轮断路器** — 同一 Bug/测试报错/运行异常修 **2 轮仍未收敛** → 停止死磕，派 `send --readonly --restricted` 附上复现命令与 2 种失败假设拿新根因。
 4. **无冲突后台并行扇出** — 在 `auto` 下，先按 `autopilot.fanout` 判断并行范围。允许并行且至少有两个任务负责的文件互不重叠时，在后台异步派发，Antigravity 主会话零轮询自动唤醒（POSIX 用 `wait --timeout 30m`，Windows 用单命令 `--wait`）。
-5. **实证审计** — 用 `send --readonly --restricted` 在后台进行内存实验或模糊测试，回报可复现的发现。
+5. **实验与验证** — 用 `send --readonly --restricted` 在后台进行内存实验或模糊测试，报告可复现的结果。`auto` 使用 `flagship` / `high`。
 
-**防空转与双端提效红线（AGY + Codex）**：AGY 2 分钟内搞定的小改动/文案/重命名、纯视觉调整、未对齐的模糊需求以及超过 **2 轮** 的返工/互审不派给 Codex。在 `auto` 档下：常规开发走**一趟 writable 交付+自测**（禁止对常规改动派 Codex 只读复查，高风险改动合入前最多 1 次 `high` 审计）；**默认禁止自动派 `--effort ultra`**（`ultra` 只是额外扇出子代理而不提升单模型推理质量，仅用户明确要求时使用）；派活前 AGY 只传目标与文件路径、不预读大文件再复述，验收用 `--stat`/摘要输出，每批次最多查 1 次 `quota --json`。
+**委派上限** — 返工或互审最多两轮。`auto` 在一次可写任务中完成实现和自测。常规改动跳过只读审计，高风险改动合入前最多审计一次，只查 P0/P1 问题。禁止自动派发 `--effort ultra`，仅在用户明确要求时使用。AGY 直接传递目标和文件路径，无需预读完整源码。验收时检查 `--stat` 和验证摘要，每批次最多查一次 `quota --json`。
 
 长报告在 `--readonly --restricted` 下先返回摘要，再附全文，由 Cospan 将回复保存到 `<id>.result.md`。可写任务将全文存入指定的临时文件，只返回摘要和文件路径。
 

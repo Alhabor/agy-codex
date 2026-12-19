@@ -81,21 +81,26 @@ function effortWarnings(routing, catalog, profile) {
         `Set defaults.codex.${key} to one of ${levels.join(', ')} in your Cospan config.`
     );
   }
-  if (profile === 'astra') {
+  if (profile === 'astra' || profile === 'thorough') {
     const slug = routing.mappings.astra;
-    const plan = planAstraEfforts(levelsFor(slug));
+    const levels = levelsFor(slug);
+    const plan = planAstraEfforts(levels);
     if (!plan) {
       warnings.push(
-        `${slug} only advertises persistent. Remap Astra with --model-map astra=<slug>.`
+        `${slug} only advertises ${levels.join(', ')}. Remap Astra with --model-map astra=<slug>.`
       );
       return warnings;
     }
-    const changes = Object.entries(plan).filter(([level, replacement]) => level !== replacement);
+    const routes = PROFILE_DETAILS[profile].routing;
+    const changes = Object.entries(plan).filter(
+      ([level, replacement]) =>
+        level !== replacement && routes.some((row) => row.model === 'astra' && row.effort === level)
+    );
     if (changes.length) {
       const substitutions = changes.map(([from, to]) => `${from} → ${to}`).join(', ');
       warnings.push(
         `Astra (${slug}) lacks some profile effort tiers. Use ${substitutions}. ` +
-          'Run `agy-codex profile astra` to refresh an outdated rule.'
+          `Run \`agy-codex profile ${profile}\` to refresh an outdated rule.`
       );
     }
   }

@@ -107,7 +107,7 @@ node "$HOME/.agy-codex/repo/bin/agy-codex.mjs" doctor --check --offline
 | 상황                                        | 설치 전 (Antigravity 단독) | 설치 후 (`agy-codex` 협업)                                                                                               |
 | ------------------------------------------- | -------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
 | **간단한 수정·문서·UI/디자인**              | 빠르고 깔끔함              | 시각 디자인은 Antigravity가 맡습니다. Codex는 기존 디자인을 유지하면서 범위가 명확한 상호작용 로직을 구현할 수 있습니다. |
-| **복잡한 백엔드 로직·스크립트·테스트**      | 반복 수정에 시간 소요      | Antigravity가 스펙을 정해 Codex에 백그라운드 구현을 맡긴 뒤 diff와 테스트를 독립 검증합니다                              |
+| **복잡한 백엔드 로직·스크립트·테스트**      | 반복 수정에 시간 소요      | Antigravity가 작업 범위를 정해 Codex에 구현을 맡긴 뒤 변경 사항과 테스트 결과를 확인합니다                               |
 | **위험도가 큰 설계·변경(DB·권한·동시성)**   | 단일 모델의 사각지대       | Antigravity가 읽기 전용 샌드박스 Codex 감사를 자동 실행해 배포 전 결함을 잡습니다                                        |
 | **같은 버그로 2번 연속 막혔을 때**          | 잘못된 가설에 갇히기 쉬움  | 2회 실패 시 자동 중단하고 Codex에 새로운 근본 원인 진단을 요청합니다                                                     |
 | **서로 충돌하지 않는 두 작업(UI + 백엔드)** | 순차 처리                  | Antigravity가 UI를 다듬는 동안 백그라운드에서 Codex가 백엔드 구현·감사를 병렬 수행합니다                                 |
@@ -116,17 +116,27 @@ node "$HOME/.agy-codex/repo/bin/agy-codex.mjs" doctor --check --offline
 
 ### 5가지 프로필 (재설치 없이 즉시 전환)
 
-| 프로필                | 추천 대상                                                                                                                                    | 빠른 질문 (`ask`)  | 읽기 전용 감사 (`--readonly --restricted`)               | 일반 구현 / 테스트                                                               | 복잡한 동시성 / 리팩토링               |
-| --------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- | ------------------ | -------------------------------------------------------- | -------------------------------------------------------------------------------- | -------------------------------------- |
-| **`auto`** _(기본값)_ | **자동 균형 모드** (여유 시 최신 플래그십을 추론 단계별로 사용, 부족 시 `workhorse`로 자동 하향; Plus 사용자는 최초 설치 시 `eco` 선택 권장) | `flagship` / `low` | `flagship` / `high` (`tight` 시 `workhorse` / `medium`)  | 2개 이하 파일은 AGY, 3개 이상은 `autopilot.balance`에 따라 `flagship` / `medium` | `flagship` / `high` (여유 시 `max`)    |
-| **`eco`**             | **ChatGPT Plus / 할당량 절약 / `astra` 미지원**                                                                                              | `sol` / `low`      | `sol` / `medium` (핵심 보안/데이터는 `sol` / `high`)     | `sol` / `low` 또는 `medium`                                                      | `sol` / `high`                         |
-| **`balanced`**        | **일상 개발** (정적 Sol 중심 균형 모드)                                                                                                      | `sol` / `low`      | `sol` / `high` (핵심 아키텍처/동시성은 `astra` / `high`) | `sol` / `medium`                                                                 | `sol` / `high` (또는 `astra` / `high`) |
-| **`thorough`**        | **ChatGPT Pro / 높은 안정성 중시**                                                                                                           | `sol` / `low`      | `astra` / `high`                                         | `astra` / `medium`                                                               | `astra` / `high`                       |
-| **`astra`**           | 모든 위임 작업에 Astra 사용                                                                                                                  | `astra` / `low`    | `astra` / `high`                                         | 한정된 범위 `medium` / 여러 파일 `high`                                          | `astra` / `max`                        |
+| 프로필                | 추천 대상                                                                                                                                    | 빠른 질문 (`ask`)  | 읽기 전용 감사 (`--readonly --restricted`)               | 일반 구현 / 테스트                                         | 복잡한 동시성 / 리팩토링               |
+| --------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- | ------------------ | -------------------------------------------------------- | ---------------------------------------------------------- | -------------------------------------- |
+| **`auto`** _(기본값)_ | **자동 균형 모드** (여유 시 최신 플래그십을 추론 단계별로 사용, 부족 시 `workhorse`로 자동 하향; Plus 사용자는 최초 설치 시 `eco` 선택 권장) | `flagship` / `low` | `flagship` / `high` (`tight` 시 `workhorse` / `medium`)  | 기계적인 변경은 AGY, 까다로운 로직은 `flagship` / `medium` | `flagship` / `high` (여유 시 `max`)    |
+| **`eco`**             | **ChatGPT Plus / 할당량 절약 / `astra` 미지원**                                                                                              | `sol` / `low`      | `sol` / `medium` (핵심 보안/데이터는 `sol` / `high`)     | `sol` / `low` 또는 `medium`                                | `sol` / `high`                         |
+| **`balanced`**        | **일상 개발** (정적 Sol 중심 균형 모드)                                                                                                      | `sol` / `low`      | `sol` / `high` (핵심 아키텍처/동시성은 `astra` / `high`) | `sol` / `medium`                                           | `sol` / `high` (또는 `astra` / `high`) |
+| **`thorough`**        | **ChatGPT Pro / 높은 안정성 중시**                                                                                                           | `sol` / `low`      | `astra` / `high`                                         | `astra` / `medium`                                         | `astra` / `high`                       |
+| **`astra`**           | 모든 위임 작업에 Astra 사용                                                                                                                  | `astra` / `low`    | `astra` / `high`                                         | 한정된 범위 `medium` / 여러 파일 `high`                    | `astra` / `max`                        |
 
-`auto`는 `autopilot.balance`가 권장하는 대상에 작업을 배분합니다. 양쪽의 주간 할당량 갱신 주기에서 경과한 시간의 비율과 할당량 사용률의 차이(경과율 − 사용률)를 비교합니다. 5시간 한도가 빠듯하면 이를 우선하고 양쪽 모두 여유가 없으면 작업을 멈추고 사용자에게 확인합니다. `posture`와 `recommended`는 계속 Codex에만 적용됩니다.
+`auto`는 위험도, 판단의 난이도, 작업의 복잡성을 우선합니다. 파일 수나 줄 수에는 기준을 두지 않습니다. 시각 디자인, 레이아웃, 문구, 문서, 2분 이내에 끝나는 사소한 수정과 요구사항 조율은 AGY가 맡습니다. 기계적인 변경이나 기존 패턴을 따르는 작업은 여러 파일에 걸쳐 있어도 AGY가 처리합니다. 독립적으로 구현할 수 있는 까다로운 로직이나 원인을 모르는 버그 수정은 파일 하나만 다루더라도 `flagship` / `medium`에 위임합니다. `conserve` 또는 `tight`에서는 `workhorse`를 사용합니다.
 
-기본 **`auto`** 모드는 Codex 할당량 소진 속도(`surplus` / `balanced` / `conserve` / `tight` / `exhausted`)와 `models_cache.json`의 의미 역할(`flagship` / `workhorse` / `light`)에 따라 모델을 선택하며, 새 모델 계열 출시나 모델 종료 등 구조적 변경 시에만 한 번 확인합니다(`agy-codex quota --ack <id>`로 확인 완료 처리). 설치할 때는 `agy-codex install --profile astra`를, 설치 후 전환할 때는 `agy-codex profile astra`를 사용하세요. `astra` 별칭은 `models_cache.json`을 따르며 `--model-map astra=corp/astra`로 고정할 수 있습니다. 별도 지정이 없으면 `astra`의 `send`는 `astra` / `high`, `ask`는 `astra` / `low`를 사용합니다. 캐시에 없는 추론 단계는 설치 시 모델이 지원하는 단계로 조정됩니다. `ultra`는 대규모 읽기 전용 감사와 복잡한 아키텍처 설계에 사용합니다.
+작업 배분은 `autopilot.balance`를 따릅니다. 할당량에 따른 일시 중지가 최우선입니다. 중지할 필요가 없고 `codex_only`이면 평소 AGY가 맡는 작업도 위임 가능한 범위에서 Codex에 맡깁니다. 독립 모듈이나 별도의 작업 트리에서 처리할 규모가 큰 비시각적 정형 작업은 `autopilot.offload_routine`이 참일 때만 위임합니다.
+
+양쪽의 주간 할당량 갱신 주기에서 경과한 시간의 비율과 할당량 사용률의 차이(경과율 − 사용률)를 비교합니다. 5시간 한도가 빠듯하면 이를 우선하고 양쪽 모두 여유가 없으면 작업을 멈추고 사용자에게 확인합니다. `posture`와 `recommended`는 계속 Codex에만 적용됩니다.
+
+기본 **`auto`** 모드는 Codex 할당량 소진 속도(`surplus` / `balanced` / `conserve` / `tight` / `exhausted`)와 `models_cache.json`의 의미 역할(`flagship` / `workhorse` / `light`)에 따라 모델을 선택하며, 새 모델 계열 출시나 모델 종료 등 구조적 변경 시에만 한 번 확인합니다(`agy-codex quota --ack <id>`로 확인 완료 처리). 설치할 때는 `agy-codex install --profile astra`를, 설치 후 전환할 때는 `agy-codex profile astra`를 사용하세요. `astra` 별칭은 `models_cache.json`을 따르며 `--model-map astra=corp/astra`로 고정할 수 있습니다. 별도 지정이 없으면 `astra`의 `send`는 `astra` / `high`, `ask`는 `astra` / `low`를 사용합니다. 캐시에 없는 추론 단계는 설치 시 모델이 지원하는 단계로 조정됩니다. 대규모 읽기 전용 감사와 복잡한 아키텍처 설계에는 사용자가 명시적으로 요청한 경우에만 `ultra`를 사용합니다.
+
+### 한 턴만 Codex 속도 변경하기
+
+사용자가 명시적으로 요청한 턴에만 속도를 지정하세요. Codex의 `send`, `ask`, `continue`, `fork`, `restart`에서 `--service-tier fast|standard|inherit`(MCP의 `service_tier`)를 사용할 수 있습니다. 예를 들어 `cospan send --to codex --service-tier fast --prompt "…"`로 빠른 모드를 요청합니다. 이 설정은 다음 턴에 이어지지 않으며 모델, 추론 수준, 저장된 기본값도 바꾸지 않습니다.
+
+옵션을 생략하거나 `inherit`를 지정하면 Codex 자체 설정을 따릅니다. `--service-tier standard`는 `service_tier="default"`를 전달하므로 Codex CLI가 `"default"`를 지원해야 합니다. `fast`와 `flex`만 허용하는 이전 버전에서는 옵션을 생략하거나 `inherit`를 지정하세요. 빠른 모드의 사용 가능 여부와 사용량은 모델과 요금제에 따라 다릅니다.
 
 ---
 
@@ -167,8 +177,13 @@ node "$HOME/.agy-codex/repo/bin/agy-codex.mjs" doctor --check --offline
 
 ### 5-시그널 자동 트리거 및 안전·호환성 보장
 
-- **5가지 고ROI 자동 신호**: ① 영속성·동시성·인증/권한·결제/외부 API·핵심 공유 모듈의 계획/diff에 대한 `--readonly --restricted` 감사, ② `auto`에서는 `autopilot.balance`에 따라 작업을 배분하고 `autopilot.offload_routine`이 허용할 때만 요구사항이 명확하고 자동 테스트가 가능한 비시각적 변경을 위임합니다. 할당량이 충분할 때 여러 파일에 걸치거나 40줄 이상이라는 기준은 정적 프로필에서만 적용합니다. ③ 동일 버그 2회 실패 시 서킷 브레이커 진단, ④ 담당 파일이 겹치지 않아도 `auto`에서는 `autopilot.fanout`에 따라 병렬 실행 범위를 결정합니다. ⑤ `send --readonly --restricted`로 백그라운드에서 메모리 내 실험이나 퍼즈 테스트를 실행해 재현 가능한 결과 보고.
-- **안티 트리거 및 양측 공회전 방지(AGY + Codex)**: 2분 내 소규모 수정, 시각적 조정, 모호한 요구사항, 2라운드 초과 재작업은 위임하지 않습니다. `auto`에서는 일반 작업을 1회 쓰기+자체 검증으로 마무리하고(일반 변경의 읽기 전용 감사 생략, 고위험 diff도 병합 전 최대 1회 `high`), **`--effort ultra` 자동 실행을 금지**하며(추론 품질 향상 없는 서브에이전트 확산이므로 명시 요청 시에만 사용), 위임 전 AGY의 소스 파일 중복 읽기를 피하고 `--stat`/요약 출력으로 검증합니다.
+1. **고위험 검토** — 영속성, 동시성, 인증과 권한, 결제, 외부 API, 공통 핵심 모듈의 설계와 변경 사항은 `send --readonly --restricted`로 검토합니다.
+2. **검증 가능한 구현** — `auto`에서는 앞서 설명한 위험도와 복잡성에 따라 작업을 나눕니다. 할당량이 충분할 때 여러 파일에 걸치거나 40줄 이상이라는 기준은 정적 프로필에만 적용합니다. 위임할 때는 대상 파일과 검증 명령을 명시합니다.
+3. **원인 진단** — 같은 문제를 두 번 고치지 못하면 재현 명령과 실패한 두 가설을 첨부해 읽기 전용 진단을 요청합니다.
+4. **병렬 실행** — `auto`에서는 담당 파일이 겹치지 않고 `autopilot.fanout`이 허용할 때만 병렬로 실행합니다.
+5. **실험 검증** — `send --readonly --restricted`로 메모리 내 실험이나 퍼즈 테스트를 백그라운드에서 실행하고 재현 가능한 결과를 보고합니다. `auto`에서는 `flagship` / `high`를 사용합니다.
+
+- **위임 한도** — 재작업이나 상호 검토는 최대 두 차례만 진행합니다. `auto`는 한 번의 쓰기 작업으로 구현과 자체 검증을 마칩니다. 일반 변경에는 읽기 전용 검토를 생략하며, 위험도가 높은 변경도 병합 전 P0/P1 문제만 최대 한 번 검토합니다. `--effort ultra`는 자동으로 실행하지 않으며 사용자가 명시적으로 요청할 때만 사용합니다. AGY는 위임 전에 소스 파일 전체를 미리 읽지 않고 `--stat`과 검증 요약으로 결과를 확인합니다.
 - 긴 보고서는 `--readonly --restricted` 모드에서 요약에 이어 전문을 반환합니다. Cospan이 응답을 `<id>.result.md`에 저장합니다. 쓰기가 허용되면 지정된 임시 파일에 전문을 저장하고 요약과 파일 경로만 반환합니다.
 - **정직한 한계 안내**: 트리거·프로필·2라운드 제한은 `rules/AGENTS.md`의 모델 유도 규칙이며 강제 과금 차단기가 아닙니다(종량제 API 사용자는 공급자 대시보드에서 예산 한도를 별도 설정하세요).
 - **운영 안전 및 공존 보장**: `defaults.codex.permissions: "restricted"`와 `defaults.codex.effort`를 설정해 다른 Cospan 하네스에 영향을 주지 않음; 감사는 항상 `--readonly --restricted`; 규칙에 `node "<repo>/bin/cospan.mjs"`를 직접 내장해 `cospan` PATH 설정 불필요; Windows 단일 명령 `--wait` 및 PowerShell 5.1 UTF-16LE `--prompt-file` 자동 디코딩 지원; 미관리 업스트림 Cospan 플러그인과 공유 설정 보호; POSIX 로그 디렉터리 `0700` 권한 적용(이슈 제보 시 민감 경로/프롬프트 마스킹 권장).

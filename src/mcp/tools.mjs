@@ -110,7 +110,8 @@ const WORKER_TIMEOUT = {
 const SERVICE_TIER = {
   type: 'string',
   enum: ['fast', 'standard', 'inherit'],
-  description: 'Codex only, current turn only. Omit to inherit. Use fast only on explicit request.',
+  description:
+    'Codex only. Override speed only on explicit request for this turn. Omit to inherit.',
 };
 
 const MODEL_OPTIONS = {
@@ -118,6 +119,14 @@ const MODEL_OPTIONS = {
   service_tier: SERVICE_TIER,
   effort: { type: 'string', enum: EFFORT_ENUM, description: EFFORT_PARAM_DESC },
 };
+
+function jobIdInput(description, optional = false) {
+  return {
+    type: 'object',
+    properties: { cwd: CWD_PROP, id: { type: 'string', description } },
+    required: optional ? ['cwd'] : ['cwd', 'id'],
+  };
+}
 
 export const TOOLS = [
   {
@@ -191,14 +200,7 @@ export const TOOLS = [
     description:
       'Return an immediate bounded (<= 8 KiB) JSON progress snapshot of a job ' +
       'without consuming or printing the full result body.',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        cwd: CWD_PROP,
-        id: { type: 'string', description: 'Job ID to observe.' },
-      },
-      required: ['cwd', 'id'],
-    },
+    inputSchema: jobIdInput('Job ID to observe.'),
   },
   {
     name: 'cospan_continue',
@@ -293,38 +295,17 @@ export const TOOLS = [
   {
     name: 'cospan_result',
     description: 'Read the stored deliverable output of a completed `cospan` job.',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        cwd: CWD_PROP,
-        id: { type: 'string', description: 'Completed job ID.' },
-      },
-      required: ['cwd', 'id'],
-    },
+    inputSchema: jobIdInput('Completed job ID.'),
   },
   {
     name: 'cospan_cancel',
     description: 'Safely cancel a running `cospan` job and its descendant process group.',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        cwd: CWD_PROP,
-        id: { type: 'string', description: 'Running job ID to cancel.' },
-      },
-      required: ['cwd', 'id'],
-    },
+    inputSchema: jobIdInput('Running job ID to cancel.'),
   },
   {
     name: 'cospan_status',
     description: 'List recorded `cospan` jobs in the repository or inspect one job record.',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        cwd: CWD_PROP,
-        id: { type: 'string', description: 'Optional job ID.' },
-      },
-      required: ['cwd'],
-    },
+    inputSchema: jobIdInput('Optional job ID.', true),
   },
   {
     name: 'cospan_ask',
@@ -469,7 +450,7 @@ async function runExecTool(cospanBin, cliArgs, args, cwd, env) {
   if (error) return error;
   if (args.model) cliArgs.push('--model', String(args.model));
   if (args.service_tier !== undefined) {
-    cliArgs.push('--service-tier', args.service_tier);
+    cliArgs.push('--service-tier', String(args.service_tier));
   }
   if (args.effort) cliArgs.push('--effort', String(args.effort));
   if (args.timeout) cliArgs.push('--timeout', String(args.timeout));
@@ -622,6 +603,12 @@ export async function callTool(cospanBin, name, args = {}, options = {}) {
   }
   // Some MCP clients call tools directly without validating the advertised schema.
   const props = TOOLS.find((tool) => tool.name === name).inputSchema.properties;
+  if (args.service_tier !== undefined) {
+    if (!props.service_tier) return turnError(`${name} does not support service_tier.`);
+    if (typeof args.service_tier !== 'string' || !SERVICE_TIER.enum.includes(args.service_tier)) {
+      return turnError('`service_tier` must be fast, standard or inherit.');
+    }
+  }
   for (const key of ['worktree', 'approve_for_me', 'writable']) {
     if (!Object.hasOwn(args, key)) continue;
     if (!props[key]) {

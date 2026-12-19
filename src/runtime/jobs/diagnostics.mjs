@@ -222,6 +222,18 @@ function buildRecoveryHint(job) {
   };
 }
 
+function hasSpeedOverride(tier) {
+  return tier === 'fast' || tier === 'standard';
+}
+
+export function serviceTierMetadata(tier) {
+  return hasSpeedOverride(tier) ? { service_tier: tier } : {};
+}
+
+export function serviceTierTag(tier, separator = ' ') {
+  return hasSpeedOverride(tier) ? `${separator}service_tier=${tier}` : '';
+}
+
 export function turnMetadata(job) {
   const command = humanResumeCommand(job);
   return {
@@ -236,13 +248,16 @@ export function turnMetadata(job) {
     creative: job.creative,
     persistent_lane: job.persistent_lane,
     timeout: job.timeout,
+    ...serviceTierMetadata(job.service_tier),
     ...(command ? { resume_command: command } : {}),
   };
 }
 
 export function turnModeSuffix(job) {
   return (
-    (job.worktree ? ', worktree=managed' : '') + (job.approve_for_me ? ', approval=guardian' : '')
+    (job.worktree ? ', worktree=managed' : '') +
+    (job.approve_for_me ? ', approval=guardian' : '') +
+    serviceTierTag(job.service_tier, ', ')
   );
 }
 

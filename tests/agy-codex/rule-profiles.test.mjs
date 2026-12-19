@@ -14,7 +14,14 @@ test('each profile renders its routing and a round-trippable header', () => {
   assert.deepEqual(RULE_PROFILES, ['auto', 'eco', 'balanced', 'thorough', 'astra']);
   assert.equal(DEFAULT_PROFILE, 'auto');
   const expected = {
-    auto: ['flagship/low', 'flagship/medium', 'flagship/high', 'flagship/high', 'flagship/high'],
+    auto: [
+      'flagship/low',
+      'flagship/medium',
+      'flagship/medium',
+      'flagship/high',
+      'flagship/high',
+      'flagship/high',
+    ],
     eco: ['sol/low', 'sol/medium', 'sol/low', 'sol/high'],
     balanced: ['sol/low', 'sol/high', 'sol/medium', 'sol/high'],
     thorough: [
@@ -95,26 +102,34 @@ test('Astra separates writable implementation tiers from restricted reviews and 
   assert.equal(parseRuleHeader(rule.replace('profile: astra', 'profile: unknown')), null);
 });
 
+test('auto prioritizes judgment over size and gates only routine builds on pacing', () => {
+  const rule = renderCollaborationRule();
+  assert.match(rule, /mechanical or known-pattern edits in AGY.*across many files/u);
+  assert.match(rule, /one or two files.*algorithms, parsers, state machines.*unknown root cause/u);
+  assert.match(rule, /tricky logic.*one file.*--model flagship --effort medium/u);
+  assert.match(rule, /non-visual module.*offload_routine.*--model flagship --effort medium/u);
+  assert.match(rule, /autopilot\.balance.*autopilot\.recommended\.build.*workhorse/u);
+  assert.doesNotMatch(rule, /<=2 files|>=3 files|80 lines|100 lines|40\+ lines/u);
+  assert.match(rule, /quota pauses.*codex_only takes precedence.*eligible work/u);
+  assert.match(rule, /P0\/P1 only.*1 pre-merge audit/u);
+  assert.match(rule, /two failed attempts.*both failed hypotheses/u);
+  assert.match(rule, /disjoint file ownership.*autopilot\.fanout/u);
+  assert.match(rule, /Never split simple work or invent busywork/u);
+});
+
 test('profiles delegate verifiable frontend work and keep large reports out of context', () => {
   for (const profile of RULE_PROFILES) {
     const rule = renderCollaborationRule({ profile });
     assert.match(rule, /color palette, typography, layout\/UX direction.*real-device acceptance/u);
     if (profile === 'auto') {
-      assert.match(rule, /AGY handles routine engineering implementation, UI\/frontend/u);
-      assert.match(rule, /Adaptive Implementation Split.*autopilot\.recommended/u);
-      assert.match(rule, /Scoped build.*offload_routine.*autopilot\.balance.*workhorse/u);
-      assert.match(
-        rule,
-        /Adaptive Implementation Split.*<=2 files.*>=3 files.*flagship`\/`medium`/u
-      );
-      assert.doesNotMatch(rule, /keep in AGY during `conserve`/iu);
-      assert.match(rule, /^5\. .*`flagship`\/`high`.*never auto-use `ultra`/mu);
+      assert.match(rule, /^5\. .*`flagship`\/`high`.*Never auto-use `ultra`/mu);
       assert.match(rule, /Never auto-dispatch `--effort ultra`/u);
       assert.match(
         rule,
         /No AGY double-reading.*No double-testing.*warm-session hygiene.*One-pass delivery/su
       );
     } else {
+      assert.doesNotMatch(rule, /In auto,|`auto`|codex_only|offload_routine/u);
       assert.match(rule, /interaction bug fixes.*a11y.*iOS Safari.*WeChat WebView.*BFCache/u);
       assert.match(rule, /performance.*dead-CSS pruning.*Playwright\/Node/u);
       assert.match(rule, /`abundant`.*non-visual.*>1 file or 40\+ lines.*test or command/u);
@@ -157,6 +172,10 @@ test('design review precedes implementation without changing profile model routi
 test('the Codex skill and AGY rule distinguish engineering from creative delegation', () => {
   const skill = fs.readFileSync(new URL('../../skills/codex/SKILL.md', import.meta.url), 'utf8');
   for (const text of [renderCollaborationRule(), skill]) {
+    assert.match(
+      text,
+      /explicit user request.*--service-tier fast\|standard\|inherit.*service_tier/u
+    );
     assert.match(
       text,
       /Engineering Track.*routine tasks.*file scope.*acceptance commands.*visual polish/u

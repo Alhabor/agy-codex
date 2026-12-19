@@ -60,9 +60,10 @@ async function runTool({ cwd, cli, capture, env }, name, args, flags) {
   assert.equal(result.isError, false, text);
   const argv = JSON.parse(fs.readFileSync(capture, 'utf8'));
   let output = text;
-  let id;
+  let launch;
   if (name !== 'cospan_ask' && !args.wait) {
-    id = JSON.parse(text).job_id;
+    launch = JSON.parse(text);
+    const id = launch.job_id;
     const wait = await callTool(COSPAN_BIN, 'cospan_wait', { cwd, id, timeout: '30s' }, { env });
     output = wait.content[0].text;
     if (output.includes('exit_code=2 status=running')) {
@@ -75,7 +76,7 @@ async function runTool({ cwd, cli, capture, env }, name, args, flags) {
     flags,
     name
   );
-  return { id, output, argv };
+  return { id: launch?.job_id, launch, output, argv };
 }
 
 function assertCodexPermissions(name, output, expected, mode = 'read-only') {
@@ -226,6 +227,55 @@ test('MCP forwards originals, grants, creative mode and persistent effort', asyn
   }
   for (const { output } of [send, continued]) {
     assert.ok(output.includes('sandbox_workspace_write.network_access=true'));
+  }
+});
+
+test('MCP rejects non-string, blank or unknown service tiers before launch', async (t) => {
+  const ctx = fixture(t, 'restricted');
+  const args = { cwd: ctx.cwd, to: 'codex', prompt: 'check' };
+  for (const service_tier of [
+    false,
+    1,
+    null,
+    {},
+    ['fast'],
+    '',
+    '  ',
+    ' fast ',
+    'default',
+    'flex',
+  ]) {
+    const result = await callTool(ctx.cli, 'cospan_send', { ...args, service_tier }, ctx);
+    assert.equal(result.isError, true);
+    assert.match(result.content[0].text, /service_tier.*fast.*standard.*inherit/u);
+  }
+  assert.equal(fs.existsSync(ctx.capture), false);
+});
+
+test('MCP reports an explicit speed override only on the requested Codex turn', async (t) => {
+  const ctx = fixture(t, 'restricted');
+  const send = await runTool(ctx, 'cospan_send', { to: 'codex', service_tier: 'standard' }, []);
+  assert.equal(send.launch.service_tier, 'standard');
+  assert.match(send.output, /configs=.*service_tier="default"/u);
+  const args = { cwd: ctx.cwd, id: send.id };
+  for (const name of ['cospan_status', 'cospan_observe']) {
+    const result = await callTool(COSPAN_BIN, name, args, ctx);
+    const record = JSON.parse(result.content[0].text);
+    assert.equal(record.service_tier, 'standard');
+    if (name === 'cospan_status') {
+      const log = fs.readFileSync(record.log_file, 'utf8');
+      assert.match(log, /\[cospan\] target=codex .*service_tier=standard .*duration=/u);
+    }
+  }
+  for (const [name, options] of [
+    ['cospan_continue', { id: send.id }],
+    ['cospan_fork', { job_id: send.id }],
+    ['cospan_restart', { id: send.id }],
+    ['cospan_restart', { id: send.id, service_tier: 'inherit' }],
+  ]) {
+    const { launch, output } = await runTool(ctx, name, options, []);
+    assert.equal(Object.hasOwn(launch, 'service_tier'), false, name);
+    assert.doesNotMatch(output, /service_tier=/u);
   }
 });
 

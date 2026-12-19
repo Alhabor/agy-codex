@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { CODEX_SPEED_GUIDANCE } from '../../agy-codex/rule-content.mjs';
 import { renderCodexDelegationTracks, renderCodexPolicy } from '../../agy-codex/rule-profiles.mjs';
 import {
   cliCommandPrefix,
@@ -254,6 +255,15 @@ function renderAgyLaunchAndWaitSections(targetId, cmd, doc, useInlineWait, defau
   );
 }
 
+function codexSkillGuidance(cmd, waitFlag) {
+  return [
+    renderCodexDelegationTracks(cmd, waitFlag),
+    renderCodexPolicy(cmd),
+    CODEX_SPEED_GUIDANCE,
+    '',
+  ].join('\n\n');
+}
+
 export function renderAgyHostTargetSkill({
   targetId,
   cospanBin = COSPAN_BIN_PATH,
@@ -287,9 +297,7 @@ export function renderAgyHostTargetSkill({
     `rely on hidden role personas—state what you want inspected, reviewed, or changed directly ` +
     `in \`--prompt\`, and choose workspace write intent explicitly (\`--readonly\` vs default ` +
     `writable).\n\n` +
-    (targetId === 'codex'
-      ? `${renderCodexDelegationTracks(cmd, waitFlag)}\n\n${renderCodexPolicy(cmd)}\n\n`
-      : '') +
+    (targetId === 'codex' ? codexSkillGuidance(cmd, waitFlag) : '') +
     renderAgyLaunchAndWaitSections(targetId, cmd, doc, useInlineWait, defaultPermissions) +
     `## 3. Multi-Turn Continuation & Result Discipline\n\n` +
     `- **Follow up in the exact same ${targetId} session:**\n` +
@@ -492,9 +500,7 @@ export function renderCodexHostTargetSkill({ targetId, cospanBin }) {
       ? 'Use `restricted: true` to ensure OS sandboxing even on older installations.\n\n'
       : 'Runs `unrestricted` by default unless `restricted: true` or `config.json` opts into ' +
         'OS sandboxing.\n\n') +
-    (targetId === 'codex'
-      ? `${renderCodexDelegationTracks(cmd)}\n\n${renderCodexPolicy(cmd)}\n\n`
-      : '') +
+    (targetId === 'codex' ? codexSkillGuidance(cmd) : '') +
     renderCodexMcpDetails(targetId, doc, cmd) +
     `4. **Result Handling & Evidence Boundaries:**\n` +
     `   - Preserve ${targetId}'s \`file:line\` citations, observed facts vs inferences, ` +

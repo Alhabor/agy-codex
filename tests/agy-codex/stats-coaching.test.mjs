@@ -47,6 +47,7 @@ test('coaching flags ultra, high audit ratio, small-task leakage, and heavy buil
   assert.match(hints, /1 run\(s\) used ultra effort \(subagent fan-out without reasoning gain\)/u);
   assert.match(hints, /Read-only audits are 40% of runs \(4\/10\)/u);
   assert.match(hints, /3\/6 writable jobs changed <=2 files/u);
+  assert.match(hints, /mechanical edits in AGY.*tricky logic even in a single file/u);
   assert.match(hints, /5\/6 writable builds used high\/max effort\. Prefer flagship\/medium/u);
 });
 
@@ -103,6 +104,7 @@ test('finished writable worker persists changed_files_count into state.json', (t
 });
 
 test('autopilot scales flagship efforts when healthy and never falls back to ultra', (t) => {
+  assert.equal(planAstraEfforts(['persistent', 'ultra']), null);
   const ultraFirst = planAstraEfforts(['ultra', 'high']);
   assert.equal(ultraFirst.low, 'high');
   assert.equal(ultraFirst.medium, 'high');

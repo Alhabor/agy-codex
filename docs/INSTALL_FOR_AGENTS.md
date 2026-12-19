@@ -29,10 +29,10 @@ Follow this guide top to bottom. Report the final outcome **in the user's langua
 
 On a **first-time install**, if the user did not already state their Codex subscription tier or profile preference, briefly ask which tier fits their quota before installing:
 
-- `auto` _(default)_: **Hands-off dual-engine autopilot** — uses the latest `flagship` (e.g., `gpt-6.3-astra`) at scaled efforts (`low` Q&A, `medium` scoped builds, `high` design/audits) while quota is healthy, automatically steps down to `workhorse` (`sol`) in `conserve`/`tight`, and balances local Codex vs AGY Gemini. Best for **ChatGPT Pro** or regular quota budgets.
+- `auto` _(default)_ — Route by risk, judgment and complexity, with no file or line threshold. AGY handles visuals, layout, copy, docs, trivial edits under two minutes, unclear requirements and routine changes that follow known patterns, even across files. Delegate tricky self-contained logic or fixes with unknown causes even in one file to `flagship/medium` (`workhorse` in `conserve` or `tight`). Follow `autopilot.balance`. Honor quota pauses first, then let `codex_only` override local preferences for eligible work. Only offload substantial routine nonvisual modules or worktree tasks when `autopilot.offload_routine` is true.
 - `eco`: **ChatGPT Plus / strict quota conservation / accounts without `astra`** (`sol` only — avoids burning tight quotas quickly on flagship models).
 - `balanced`: static `sol`-first daily ROI (`sol/medium` builds, `sol/high` or `astra/high` audits).
-- `thorough`: ChatGPT Pro / max rigor (`sol/high` builds, `astra/high` audits).
+- `thorough` — Use `astra/medium` for routine builds and unknown causes, `sol/medium` for known fixes and as the unpinned `send` fallback, and `astra/high` for high-stakes reviews. Escalate to `xhigh` for conflicting evidence and then to `max` for a critical blocker with a new hypothesis, only where supported.
 - `astra`: all delegated tasks on Astra.
 
 Optional flags the user may request:
@@ -124,7 +124,7 @@ Before spending any model tokens, ask the user if they want to run a quick live 
 
 Summarize in the user's language:
 
-1. Installation/upgrade status, installed skills (`cospan-codex`, `cospan-jobs`, and `cospan-flow` if enabled), active profile (`eco` / `balanced` / `thorough`), and sandbox/silent-notify defaults.
+1. Installation/upgrade status, installed skills (`cospan-codex`, `cospan-jobs`, and `cospan-flow` if enabled), active profile (`auto` / `eco` / `balanced` / `thorough` / `astra`), and sandbox/silent-notify defaults.
 2. `doctor --check` results (Codex version, contract status, plugin readiness, any local model-cache or conflict warnings).
 3. Remind the user to **reload or restart Antigravity** so `rules/AGENTS.md`, skills, and (in **Antigravity Desktop App**) the `Cospan` sidebar panel take effect.
-4. Mention handy day-2 commands (on POSIX with `~/.local/bin` on `PATH`: `agy-codex ...`; on Windows or any shell without PATH shims: `node "<REPO>/bin/agy-codex.mjs" ...`): `profile <eco|balanced|thorough>`, `stats --days 7`, and `uninstall`.
+4. Mention handy day-2 commands (on POSIX with `~/.local/bin` on `PATH`: `agy-codex ...`; on Windows or any shell without PATH shims: `node "<REPO>/bin/agy-codex.mjs" ...`): `profile <auto|eco|balanced|thorough|astra>`, `stats --days 7`, and `uninstall`.
