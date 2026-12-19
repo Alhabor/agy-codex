@@ -107,6 +107,18 @@ const WORKER_TIMEOUT = {
     'explicit Codex effort persistent on a supported model defaults to 4h, max 12h.',
 };
 
+const SERVICE_TIER = {
+  type: 'string',
+  enum: ['fast', 'standard', 'inherit'],
+  description: 'Codex only, current turn only. Omit to inherit. Use fast only on explicit request.',
+};
+
+const MODEL_OPTIONS = {
+  model: { type: 'string', description: MODEL_PARAM_DESC },
+  service_tier: SERVICE_TIER,
+  effort: { type: 'string', enum: EFFORT_ENUM, description: EFFORT_PARAM_DESC },
+};
+
 export const TOOLS = [
   {
     name: 'cospan_send',
@@ -136,12 +148,7 @@ export const TOOLS = [
             'Use Codex Guardian automatic review in workspace-write on this initial send only. ' +
             'Incompatible with readonly or unrestricted.',
         },
-        model: { type: 'string', description: MODEL_PARAM_DESC },
-        effort: {
-          type: 'string',
-          enum: EFFORT_ENUM,
-          description: EFFORT_PARAM_DESC,
-        },
+        ...MODEL_OPTIONS,
         timeout: WORKER_TIMEOUT,
       },
       required: ['cwd', 'to', 'prompt'],
@@ -225,8 +232,7 @@ export const TOOLS = [
             'Set true to request OS sandboxing on the continued turn. False or omitted leaves ' +
             'the previous job permissions (or cospan config default) unless unrestricted is true.',
         },
-        model: { type: 'string', description: MODEL_PARAM_DESC },
-        effort: { type: 'string', enum: EFFORT_ENUM, description: EFFORT_PARAM_DESC },
+        ...MODEL_OPTIONS,
         timeout: WORKER_TIMEOUT,
       },
       required: ['cwd', 'prompt'],
@@ -254,8 +260,7 @@ export const TOOLS = [
         ...PERMISSION_PROPERTIES,
         ...TURN_PROPERTIES,
         ...PROMPT_MODE,
-        model: { type: 'string', description: MODEL_PARAM_DESC },
-        effort: { type: 'string', enum: EFFORT_ENUM, description: EFFORT_PARAM_DESC },
+        ...MODEL_OPTIONS,
         timeout: WORKER_TIMEOUT,
         wait: {
           type: 'boolean',
@@ -279,8 +284,7 @@ export const TOOLS = [
         readonly: { type: 'boolean', description: 'Tighten the replay to read-only access.' },
         ...PERMISSION_PROPERTIES,
         permissions: TURN_PROPERTIES.permissions,
-        model: { type: 'string', description: MODEL_PARAM_DESC },
-        effort: { type: 'string', enum: EFFORT_ENUM, description: EFFORT_PARAM_DESC },
+        ...MODEL_OPTIONS,
         timeout: WORKER_TIMEOUT,
       },
       required: ['cwd', 'id'],
@@ -335,8 +339,7 @@ export const TOOLS = [
         readonly: { type: 'boolean', description: 'Ask is always read-only.' },
         restricted: { type: 'boolean', description: 'Ask always runs restricted.' },
         unrestricted: { type: 'boolean', description: 'Must be false or omitted for ask.' },
-        model: { type: 'string', description: MODEL_PARAM_DESC },
-        effort: { type: 'string', enum: EFFORT_ENUM, description: EFFORT_PARAM_DESC },
+        ...MODEL_OPTIONS,
         timeout: { type: 'string', description: 'Optional timeout (default "2m").' },
       },
       required: ['cwd', 'to', 'prompt'],
@@ -465,6 +468,9 @@ async function runExecTool(cospanBin, cliArgs, args, cwd, env) {
   const error = appendPaths(cliArgs, args) || appendTurnFlags(cliArgs, args);
   if (error) return error;
   if (args.model) cliArgs.push('--model', String(args.model));
+  if (args.service_tier !== undefined) {
+    cliArgs.push('--service-tier', args.service_tier);
+  }
   if (args.effort) cliArgs.push('--effort', String(args.effort));
   if (args.timeout) cliArgs.push('--timeout', String(args.timeout));
   const res = await runCliAsync(cospanBin, cliArgs, {

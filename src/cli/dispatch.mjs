@@ -52,7 +52,11 @@ function dispatchDriver(target, opts) {
   if (requestsPersistent(opts) && String(target).toLowerCase() !== 'codex') {
     die(`--effort persistent is only supported for codex, not "${target}".`);
   }
-  return getDriver(target);
+  const driver = getDriver(target);
+  if (opts.serviceTier !== undefined && driver.id !== 'codex') {
+    die('--service-tier is only supported for codex.');
+  }
+  return driver;
 }
 
 function launchBudget(opts, target, prior, restart = false) {
@@ -125,6 +129,7 @@ export async function cmdSend(opts) {
     ...native,
     model: opts.model,
     effort: opts.effort,
+    serviceTier: opts.serviceTier,
     ...budget,
     cwd: process.cwd(),
   });
@@ -368,6 +373,7 @@ export async function cmdAsk(opts) {
     prompt,
     model: resolvedCfg.model,
     effort: resolvedCfg.effort,
+    serviceTier: opts.serviceTier,
     timeout,
     workspace,
     readonly: true,
@@ -485,6 +491,7 @@ function dispatchFollowUp(opts, command) {
     creative: Boolean(opts.creative),
     model: opts.model,
     effort: opts.effort,
+    serviceTier: opts.serviceTier,
     prior: prev,
     ...budget,
     ...(fork
@@ -558,6 +565,7 @@ export async function cmdRestart(opts) {
     creative: spec.creative,
     model: opts.model,
     effort: opts.effort ?? (budget.persistentLane ? 'persistent' : undefined),
+    serviceTier: opts.serviceTier,
     prior: spec,
     ...budget,
     forkedFrom: spec.forked_from,

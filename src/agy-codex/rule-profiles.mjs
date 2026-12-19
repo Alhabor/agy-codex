@@ -274,12 +274,22 @@ export const PROFILE_DETAILS = {
     defaultEffort: 'high',
     summary: 'Use Astra for adversarial review and the most complex implementation.',
     bestFor: 'High-stakes projects with complex refactors or frequent review gates.',
-    routing: routing([
-      quick,
-      { model: 'astra', effort: 'high' },
-      { model: 'sol', effort: 'high' },
-      { model: 'astra', effort: 'high' },
-    ]),
+    routing: [
+      ['Quick factual check', 'ask', 'sol', 'low'],
+      ['Routine autonomous development or unknown cause', 'send', 'astra', 'medium'],
+      ['Mechanical checks, packaging or existing tests', 'send', 'sol', 'low'],
+      ['Known fix or approved implementation plan', 'send', 'sol', 'medium'],
+      ['Small low-risk change requiring judgment', 'send', 'astra', 'low'],
+      ['High-stakes design or diff review', audit, 'astra', 'high'],
+      ['Concurrency, data integrity or deep refactors', 'continue', 'astra', 'high'],
+      ['Conflicting evidence after high, if supported', 'continue', 'astra', 'xhigh'],
+      [
+        'Critical blocker with a new hypothesis after xhigh, if supported',
+        'continue',
+        'astra',
+        'max',
+      ],
+    ].map(([task, command, model, effort]) => ({ task, command, model, effort })),
   },
   astra: {
     label: 'Astra-first',
@@ -291,9 +301,13 @@ export const PROFILE_DETAILS = {
       ['Scoped logic, scripts, tests or interaction fixes', 'send', 'medium'],
       ['Multi-file implementation (default)', 'send', 'high'],
       ['Adversarial plan/diff review or empirical verification', audit, 'high'],
-      ['High-stakes architecture, security or persistence review', audit, 'max'],
+      ['High-stakes architecture, security or persistence review', audit, 'high'],
       ['Concurrency, state machines, algorithms or deep refactors', 'continue', 'max'],
-      ['Repo-wide health, chaos/fuzz or parallel architecture blueprints', audit, 'ultra'],
+      [
+        'Repo-wide health, chaos/fuzz or parallel architecture blueprints (explicit request only)',
+        audit,
+        'ultra',
+      ],
     ].map(([task, command, effort]) => ({ task, command, model: 'astra', effort })),
   },
 };
@@ -421,8 +435,8 @@ function renderProactiveTriggers(profile, tier) {
       (profile === 'eco'
         ? 'Stay on the profile’s Sol audit tier.'
         : `Use \`astra\`/\`${tier('high')}\` for verification or ` +
-          `\`astra\`/\`${tier('ultra')}\` for large audits when ` +
-          'available and quota allows. Otherwise use the profile’s audit tier.'),
+          `\`astra\`/\`${tier('ultra')}\` for large audits only on explicit request, ` +
+          'subject to availability and quota. Otherwise use the profile’s audit tier.'),
   ];
 }
 
@@ -445,6 +459,17 @@ const ANTI_BUSYWORK_LINES = [
     'verification once at the end in a single writable Codex run instead of testing after ' +
     'every edit or chaining explore → write → re-check.',
 ];
+
+const PARALLEL_GUIDANCE =
+  'Prefer independent workers when parallel work saves elapsed time or preserves Gemini ' +
+  'context for follow-up. Keep shared writes serialized. In auto, codex_only takes ' +
+  'precedence over local-first preferences for eligible work. Respect quota pauses.';
+
+const ROUTING_GUIDANCE =
+  'Use explicit model and effort from the selected row. Risk overrides task size. ' +
+  'Keep the same worker for known fixes. For access or environment failures, resolve the ' +
+  'blocker instead of escalating effort. Use only supported levels. Preserve the two-failure ' +
+  'diagnostic handoff for unresolved technical causes. Stop when acceptance checks pass.\n';
 
 export function renderCollaborationRule({
   profile = DEFAULT_PROFILE,
@@ -503,7 +528,10 @@ export function renderCollaborationRule({
     'Check quota and the anti-triggers below. Invoke `cospan-codex` proactively when any ' +
       'of these signals applies.',
     '',
+    ROUTING_GUIDANCE,
     ...renderProactiveTriggers(profile, tier),
+    '',
+    PARALLEL_GUIDANCE,
     '',
     '**Anti-triggers.** Keep trivial edits under two minutes, renames, copy or docs, visual ' +
       'design polish, and unaligned requirements in AGY. Stop automatic delegation after ' +
@@ -534,6 +562,9 @@ export function renderCollaborationRule({
     `**${details.label}.** ${details.summary} ${details.bestFor}`,
     '',
     renderRoutingTable(rows),
+    '',
+    'Codex speed is independent of effort. Only on explicit request pass --service-tier fast ' +
+      'or --service-tier standard on each applicable turn (MCP: service_tier). Otherwise omit it.',
     '',
     '## Mandatory Prompt Guardrails',
     '',

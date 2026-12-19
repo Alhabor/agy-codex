@@ -17,13 +17,23 @@ test('each profile renders its routing and a round-trippable header', () => {
     auto: ['flagship/low', 'flagship/medium', 'flagship/high', 'flagship/high', 'flagship/high'],
     eco: ['sol/low', 'sol/medium', 'sol/low', 'sol/high'],
     balanced: ['sol/low', 'sol/high', 'sol/medium', 'sol/high'],
-    thorough: ['sol/low', 'astra/high', 'sol/high', 'astra/high'],
+    thorough: [
+      'sol/low',
+      'astra/medium',
+      'sol/low',
+      'sol/medium',
+      'astra/low',
+      'astra/high',
+      'astra/high',
+      'astra/xhigh',
+      'astra/max',
+    ],
     astra: [
       'astra/low',
       'astra/medium',
       'astra/high',
       'astra/high',
-      'astra/max',
+      'astra/high',
       'astra/max',
       'astra/ultra',
     ],
@@ -70,7 +80,10 @@ test('Astra separates writable implementation tiers from restricted reviews and 
   assert.match(rule, /Scoped logic.*interaction fixes.*`send` \(writable\).*--effort medium/u);
   assert.match(rule, /Multi-file.*default.*`send` \(writable\).*--effort high/u);
   assert.match(rule, /Adversarial.*empirical.*`send --readonly --restricted`.*--effort high/u);
-  assert.match(rule, /architecture.*security.*persistence.*--readonly --restricted.*--effort max/u);
+  assert.match(
+    rule,
+    /architecture.*security.*persistence.*--readonly --restricted.*--effort high/u
+  );
   assert.match(
     rule,
     /Concurrency.*state machines.*read-only review.*continue.*fork.*--effort max/u

@@ -20,11 +20,15 @@
 
 Check quota and the anti-triggers below. Invoke `cospan-codex` proactively when any of these signals applies.
 
+Use explicit model and effort from the selected row. Risk overrides task size. Keep the same worker for known fixes. For access or environment failures, resolve the blocker instead of escalating effort. Use only supported levels. Preserve the two-failure diagnostic handoff for unresolved technical causes. Stop when acceptance checks pass.
+
 1. **High-Stakes Read-Only Gate.** Audit plans or diffs involving persistence or migrations, concurrency, locks, state machines, auth, security, permissions, payments, external APIs, or core shared modules. Use `send --readonly --restricted` with `flagship`/`high` (or `workhorse`/`medium` in `tight`). Skip Codex read-only audits for routine features, UI, scripts, tests, docs, or refactors; focus on P0/P1 only, cap at 1 pre-merge audit, and stop once P0/P1 = 0 (never auto-launch Round 3+ convergence waves for P2/P3 nits).
 2. **Adaptive Implementation Split (Local-First + Pacing-Driven).** Use `autopilot.balance` for routing and `autopilot.recommended` for model/effort. Keep small local work (<=2 files or < ~80 lines, single-file fixes, or edits whose context is already loaded in AGY) directly in AGY even in `codex_lean`. Offload substantial, self-contained non-visual modules (>=3 files or >=100 lines, or parallel worktrees) at `flagship`/`medium` (stepping down to `workhorse` in `conserve`/`tight`) only when `autopilot.offload_routine` is true. Never split simple work or invent busywork just to hit a balance ratio. Honor pauses first.
 3. **Stuck-Loop Circuit Breaker.** After two failed attempts at the same bug, test, or runtime error, stop retrying. Use `send --readonly --restricted` with the exact repro command and both failed hypotheses.
 4. **Conflict-Free Parallel Fan-Out.** When two or more tasks have disjoint file ownership and `autopilot.fanout` allows it, dispatch independently using the platform’s wait recipe below. Trim fan-out first in `conserve`.
 5. **Large-Repo Empirical Verification & Simulation Audits.** Dispatch full-repo link/reference audits, large query-plan verification, chaos/fuzz testing and other I/O- or compute-heavy checks in the background with `send --readonly --restricted`. Use in-memory scripts to keep raw data out of Gemini’s context. Use `flagship`/`high` for verification; never auto-use `ultra` unless explicitly requested by the user.
+
+Prefer independent workers when parallel work saves elapsed time or preserves Gemini context for follow-up. Keep shared writes serialized. In auto, codex_only takes precedence over local-first preferences for eligible work. Respect quota pauses.
 
 **Anti-triggers.** Keep trivial edits under two minutes, renames, copy or docs, visual design polish, and unaligned requirements in AGY. Stop automatic delegation after two rework or review rounds.
 
@@ -81,6 +85,8 @@ When the user says “Update agy-codex” or “帮我更新一下 agy-codex”,
 | High-stakes plan/diff adversarial audit                                 | `send --readonly --restricted`               | `--model flagship --effort high` (P0/P1 only, max 1 pre-merge audit; `workhorse`/`medium` in `tight`)                                |
 | Complex architecture, concurrency, algorithms, creative ceiling         | After read-only review, `continue` or `fork` | `--model flagship --effort high` (up to `max` only for hard tasks in `surplus`/`balanced`)                                           |
 | Repo-wide empirical verification / chaos audits                         | `send --readonly --restricted`               | `--model flagship --effort high` (keep at `high`; use `ultra` only on explicit user request)                                         |
+
+Codex speed is independent of effort. Only on explicit request pass --service-tier fast or --service-tier standard on each applicable turn (MCP: service_tier). Otherwise omit it.
 
 ## Mandatory Prompt Guardrails
 

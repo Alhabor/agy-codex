@@ -21,6 +21,7 @@ const VALUE_FLAGS = new Set([
   '--job',
   '--model',
   '--effort',
+  '--service-tier',
   '--timeout',
   '--prompt',
   '--prompt-file',
@@ -84,6 +85,7 @@ const BOOL_FLAG_ALIASES = {
 };
 
 const VALUE_FLAG_ALIASES = {
+  '--service-tier': 'serviceTier',
   '--prompt-file': 'promptFile',
   '--job': 'id',
   '--image': 'images',
@@ -104,6 +106,16 @@ function assignValueFlag(opts, flag, val) {
     return;
   }
   opts[key] = val;
+}
+
+function validateServiceTier(command, tier) {
+  if (tier === undefined) return;
+  if (!['send', 'ask', 'continue', 'fork', 'restart'].includes(command)) {
+    die('--service-tier requires send, ask, continue, fork or restart.');
+  }
+  if (!['fast', 'standard', 'inherit'].includes(tier)) {
+    die('--service-tier must be fast, standard or inherit.');
+  }
 }
 
 function validateSessionFlags(subcmd, opts) {
@@ -127,6 +139,7 @@ function validateSessionFlags(subcmd, opts) {
 
 function validateTurnFlags(subcmd, opts) {
   validateSessionFlags(subcmd, opts);
+  validateServiceTier(subcmd, opts.serviceTier);
   if (opts.creative && opts.raw) die('cannot combine `--creative` and `--raw`');
   if (opts.creative && !['send', 'fork'].includes(subcmd)) {
     die('`--creative` is only supported on `cospan send` or `cospan fork`');
@@ -414,6 +427,7 @@ export function printHelp() {
     '  Repeat images and network flags as needed. restart replays saved grants.',
     '  On continue, --worktree creates a fresh checkout. Inspect partial edits first.',
     '  --creative (--goal-only) delegates design and verification to the worker.',
+    '  Codex send, ask, continue, fork, restart: --service-tier fast|standard|inherit (per turn).',
     '  Background timeout: 60m (max 120m). Explicit --effort persistent: 4h (max 12h).',
     '',
     'Exit codes for `wait` / `--wait` / `status <id>`:',

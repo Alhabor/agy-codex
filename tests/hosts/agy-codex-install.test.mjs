@@ -96,7 +96,7 @@ test('direct Antigravity installs suggest the rule profile’s scoped build tier
     const { run } = cliFixture(dir);
     for (const [profile, tier] of [
       ['astra', '--model astra --effort medium'],
-      ['thorough', '--model sol --effort high'],
+      ['thorough', '--model astra --effort medium'],
       ['eco', '--model sol --effort low'],
     ]) {
       const result = run(
@@ -366,9 +366,9 @@ test('effective disableNotify reaches foreground ask, doctor ping and detached j
     });
 
     for (const args of [
-      ['ask', '--to', 'codex', '--prompt', 'hello'],
+      ['ask', '--to', 'codex', '--service-tier', 'standard', '--prompt', 'hello'],
       ['doctor', '--ping', '--offline', '--json'],
-      ['send', '--to', 'codex', '--wait', '--prompt', 'hello'],
+      ['send', '--to', 'codex', '--service-tier', 'fast', '--wait', '--prompt', 'hello'],
       ['continue', '--last', '--to', 'codex', '--wait', '--prompt', 'follow-up'],
     ]) {
       const result = run(...args);
@@ -385,5 +385,9 @@ test('effective disableNotify reaches foreground ask, doctor ping and detached j
     const disabled = calls.map((args) => args.includes('notify=[]'));
     assert.deepEqual(disabled, [true, true, true, true, false]);
     assert.equal(calls[3][1], 'resume');
+    assert.deepEqual(
+      calls.map((args) => args.filter((arg) => arg.startsWith('service_tier='))),
+      [['service_tier="default"'], [], ['service_tier="fast"'], [], []]
+    );
   });
 });

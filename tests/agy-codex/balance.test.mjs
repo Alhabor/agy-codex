@@ -63,6 +63,7 @@ test('weekly differences steer work unless urgency overrides the split', () => {
     ['balanced', 1, 12, 5, 'codex_lean'],
     ['surplus', 9, 0, 0, 'codex_only'],
     ['surplus', -12, 100, 90, 'agy_lean'],
+    ['balanced', 7.9, 100, 50, 'even'],
     ['balanced', 8, 100, 50, 'codex_lean'],
     ['conserve', -7, 0, 0, 'codex_only'],
     ['conserve', -7, 12, 5, 'codex_lean'],
@@ -83,7 +84,7 @@ test('weekly differences steer work unless urgency overrides the split', () => {
     assert.equal(result.balance.bias, bias);
     assert.equal(result.agy_share_target, target);
     assert.equal(result.balance.agy_share_target, target);
-    assert.equal(result.offload_routine, target !== null && target < 50);
+    assert.equal(result.offload_routine, ['codex_lean', 'codex_only'].includes(bias));
     if (target === null) assert.equal(result.fanout, 'pause');
   }
   for (const agy of [null, { ok: false }, { ok: true, stale: true, windows }]) {

@@ -159,6 +159,13 @@ function buildPermissionFlags({
   return [...flags, '-c', 'approval_policy="never"', ...network];
 }
 
+function serviceTierArgs(tier) {
+  if (tier === undefined || tier === 'inherit') return [];
+  if (tier === 'fast') return ['-c', 'service_tier="fast"'];
+  if (tier === 'standard') return ['-c', 'service_tier="default"'];
+  throw new Error('Unsupported Codex service tier');
+}
+
 export const codexDriver = {
   id: 'codex',
   displayName: 'OpenAI Codex CLI',
@@ -212,6 +219,7 @@ export const codexDriver = {
       ...permFlags,
       ...(model ? ['-m', model] : []),
       ...(effort ? ['-c', `model_reasoning_effort="${effort}"`] : []),
+      ...serviceTierArgs(options.serviceTier),
       ...(disableNotify ? ['-c', 'notify=[]'] : []),
       ...(command ? [forkFromConversationId || conversationId] : []),
       '-',

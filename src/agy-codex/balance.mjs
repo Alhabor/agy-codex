@@ -146,7 +146,7 @@ function distribution(base, balance) {
     agy_share: shareLabel(target),
     agy_share_target: target,
     agy_share_note,
-    offload_routine: target !== null && target < 50,
+    offload_routine: balance.bias === 'codex_lean' || balance.bias === 'codex_only',
     fanout: target === null ? 'pause' : base.fanout,
     balance,
   };
