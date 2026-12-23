@@ -42,14 +42,33 @@ export function sh(cmd, args, opts = {}) {
   return { code: r.error ? -1 : (r.status ?? -1), out: (r.stdout || '').trim(), err };
 }
 
-// Keep the leading index column intact. A partial snapshot cannot establish a delta.
-export function gitPorcelain(cwd) {
+// A damaged .git directory can produce the same discovery error as a scratch folder.
+function outsideRepository(cwd, result) {
+  if (result.error || result.status !== 128 || process.env.GIT_DIR) return false;
+  if (!/^fatal: not a git repository(?: \(or any |\s*$)/u.test(result.stderr)) return false;
+  try {
+    let dir = fs.realpathSync(cwd);
+    for (;;) {
+      if (fs.lstatSync(path.join(dir, '.git'), { throwIfNoEntry: false })) return false;
+      const parent = path.dirname(dir);
+      if (parent === dir) return true;
+      dir = parent;
+    }
+  } catch {
+    return false;
+  }
+}
+
+// A string preserves the index column, undefined skips tracking, null signals a failed probe.
+export function gitPorcelain(cwd, { expectWorktree = false } = {}) {
   const r = spawnSync('git', ['--no-optional-locks', 'status', '--porcelain=v1', '-uall'], {
     ...WORKER_GIT_OPTIONS,
+    env: { ...process.env, LC_ALL: 'C' },
     cwd,
     windowsHide: true,
   });
   if (!r.error && r.status === 0) return r.stdout.trimEnd();
+  if (!expectWorktree && outsideRepository(cwd, r)) return undefined;
   const cause = r.error?.code || r.signal || `exit ${r.status}`;
   const warning = `git status failed (${cause}). Workspace changes could not be verified.`;
   process.stderr.write(`cospan warning: ${warning}\n`);

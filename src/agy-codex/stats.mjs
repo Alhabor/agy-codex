@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { MAX_RETAINED_JOBS } from '../runtime/jobs/contract.mjs';
+import { readJobHistory } from '../runtime/jobs/history.mjs';
 import { liveJobStatus } from '../runtime/jobs/store.mjs';
 import { cospanHomeDir } from '../runtime/targets/config.mjs';
 import { readCodexSessions } from './codex-sessions.mjs';
@@ -64,7 +65,7 @@ function jobDuration(job) {
 function knownNotify(job, spec) {
   const value = spec?.disable_notify ?? job.disable_notify;
   if (typeof value === 'boolean') return value;
-  // Current job specs omit disable_notify when notifications are enabled.
+  // Older job specs omit disable_notify when notifications are enabled.
   return spec ? false : null;
 }
 
@@ -112,15 +113,27 @@ function sessionId(record) {
   );
 }
 
-function indexTrackedIds(index, state) {
-  // state.sessions may outlive the 50 retained jobs, including their spec files.
-  for (const entry of Object.values(state?.sessions ?? {})) {
-    const id = sessionId(entry);
-    if (id && entry.target === 'codex') index.tracked.add(id);
+function trackSession(index, entry) {
+  const id = sessionId(entry);
+  if (id && entry.target === 'codex') index.tracked.add(id);
+}
+
+function* trajectoryJobs(trajectory, state, index) {
+  // Legacy session mappings can outlive both jobs and specs.
+  if (index) {
+    for (const entry of Object.values(state?.sessions ?? {})) trackSession(index, entry);
   }
-  for (const job of Array.isArray(state?.jobs) ? state.jobs : []) {
-    const id = sessionId(job);
-    if (id && job.target === 'codex') index.tracked.add(id);
+  // Read current jobs first so they win over history even when the filter excludes them.
+  const current = Array.isArray(state?.jobs) ? state.jobs : [];
+  const seen = new Set();
+  for (const jobs of [current, readJobHistory(trajectory)]) {
+    for (const job of jobs) {
+      if (!job || seen.has(job.id)) continue;
+      seen.add(job.id);
+      if (job.target !== 'codex') continue;
+      if (index) trackSession(index, job);
+      yield { job, retained: jobs === current };
+    }
   }
 }
 
@@ -132,19 +145,19 @@ function* codexJobs(root, { cutoff, filter, index }) {
   for (const { name } of trajectoryDirectories(root)) {
     const trajectory = path.join(root, name);
     const state = readRecord(path.join(trajectory, 'state.json'));
-    if (index) indexTrackedIds(index, state);
-    if (!Array.isArray(state?.jobs)) continue;
-    for (const job of state.jobs) {
-      if (job?.target !== 'codex') continue;
+    let rootFromSpec;
+    for (const { job, retained } of trajectoryJobs(trajectory, state, index)) {
       const start = Date.parse(job.started_at || job.finished_at);
       const inWindow = cutoff === null || start >= cutoff;
       if (!inWindow && !index) continue;
-      const spec = readJobSpec(trajectory, job.id);
+      const spec = retained ? readJobSpec(trajectory, job.id) : null;
+      // Pruning removes old specs. A retained spec still identifies the trajectory root.
+      rootFromSpec ||= spec?.root;
       const merged = { ...spec, ...job, cwd: job.cwd || spec?.cwd };
-      const info = jobWorkspace(spec?.root || merged.cwd, trajectory, name);
+      const info = jobWorkspace(spec?.root || rootFromSpec || merged.cwd, trajectory, name);
       if (!matchesWorkspace(filter, info.cwd ? info.key : null, merged.cwd, name)) continue;
       if (index) {
-        const id = sessionJobId(job, state.sessions, spec);
+        const id = sessionJobId(job, state?.sessions, spec);
         addSessionJob(index, id, merged, start, inWindow);
       }
       if (!inWindow) continue;
@@ -542,7 +555,8 @@ export function formatStatsReport(stats, { days, workspace } = {}) {
   return [
     ...(stats.codex_sessions ? ['Cospan-tracked usage'] : []),
     `Codex job stats (${window})`,
-    `(retained records, up to ${MAX_RETAINED_JOBS} finished/workspace)`,
+    `(Recorded history plus current state, which keeps up to ${MAX_RETAINED_JOBS} ` +
+      'finished jobs per workspace.)',
     ...(workspace ? [`Workspace filter: ${workspace}`] : []),
     `${stats.total_jobs} jobs, ${stats.readonly_jobs} read-only, ` +
       `${stats.writable_jobs} writable, ` +

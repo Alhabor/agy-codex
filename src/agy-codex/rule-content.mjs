@@ -39,6 +39,20 @@ const autoBuild = {
     `\`workhorse\`/\`${t('low', 'workhorse')}\` in \`conserve\`/\`tight\``,
 };
 
+export function autoBuildGuidance(tier) {
+  const build = tier(autoBuild.effort, autoBuild.model);
+  const high = tier('high', 'flagship');
+  const guidance =
+    `Fresh writable builds default to \`flagship\` with \`--effort ${build}\` even in ` +
+    '`surplus`. Step down to `workhorse` in `conserve`/`tight`.';
+  if (high === build) return guidance;
+  return (
+    guidance +
+    ` Reserve \`--effort ${high}\` for high-stakes audits, design reviews, complex architecture, ` +
+    'concurrency or deep refactors.'
+  );
+}
+
 export const PROFILE_DETAILS = {
   auto: {
     label: 'Autopilot',

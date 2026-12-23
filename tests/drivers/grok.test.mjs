@@ -249,6 +249,7 @@ test('grok foreground and stream protocol enforce end_turn and correlate tool ca
   assert.equal(snap.recent_activities[0].status, 'done');
   assert.equal(snap.recent_activities[1].tool, 'run_terminal_cmd');
   assert.equal(snap.recent_activities[3].status, 'error');
+  assert.match(snap.warnings[0], /File change failed/);
   assert.deepEqual(snap.touched_files, ['src/a.mjs', 'src/a2.mjs', 'src/old.mjs', 'src/b.mjs']);
 
   session.acceptEvent({ type: 'usage', usage: { input_tokens: 10, output_tokens: 4 } });

@@ -426,12 +426,28 @@ test('writeSettledJobResponse delivers stored result under transient EBUSY/EACCE
   }
 });
 
-test('finishJob publishes terminal status only after the result is readable', (t) =>
+test('finishJob publishes the result, then status and index, then unlocked history', (t) =>
   withTempWorkspace(({ repo }) => {
-    const resultFile = path.join(workspaceStateDir(repo), 'jobs', 'completed.result.md');
+    const dir = workspaceStateDir(repo);
+    const resultFile = path.join(dir, 'jobs', 'completed.result.md');
     const job = { id: 'completed', status: 'running', pid: process.pid, result_file: resultFile };
     updateState((state) => state.jobs.push(job), repo);
     const rename = fs.renameSync;
+    const open = fs.openSync;
+    const observations = [];
+    t.mock.method(fs, 'openSync', (file, ...args) => {
+      if (file === path.join(dir, 'history.jsonl')) {
+        // Assert outside the hook because best-effort history catches I/O failures.
+        observations.push({
+          resultLocked: fs.existsSync(resultFile + '.lock'),
+          stateLocked: fs.existsSync(path.join(dir, 'state.lock')),
+          body: fs.readFileSync(resultFile, 'utf8'),
+          marker: JSON.parse(fs.readFileSync(resultFile + '.status.json', 'utf8')).status,
+          indexed: loadState(repo).jobs[0].status,
+        });
+      }
+      return open(file, ...args);
+    });
     let resultRenames = 0;
     t.mock.method(fs, 'renameSync', (from, to) => {
       if (to === resultFile) {
@@ -446,6 +462,15 @@ test('finishJob publishes terminal status only after the result is readable', (t
     assert.ok(resultRenames >= 2);
     assert.equal(liveJobStatus(job), 'done');
     assert.equal(fs.readFileSync(resultFile, 'utf8'), 'complete\n');
+    assert.deepEqual(observations, [
+      {
+        resultLocked: false,
+        stateLocked: false,
+        body: 'complete\n',
+        marker: 'done',
+        indexed: 'done',
+      },
+    ]);
   }));
 
 test('finishJob keeps the committed answer through lock timeout and error recovery', (t) =>
@@ -454,7 +479,12 @@ test('finishJob keeps the committed answer through lock timeout and error recove
     const file = path.join(dir, 'jobs', 'answer.result.md');
     const job = { id: 'answer', status: 'running', pid: process.pid, result_file: file };
     updateState((state) => state.jobs.push(job), repo);
-    const fields = { status: 'done', warnings: true, native: { id: 'original' } };
+    const fields = {
+      status: 'done',
+      warnings: true,
+      changed_files_count: 2,
+      native: { id: 'original' },
+    };
     const recover = () => finishJob(job.id, 'failed', { status: 'error', reason: 'io' }, repo);
     const marker = `${file}.status.json`;
     let committed;
@@ -474,6 +504,7 @@ test('finishJob keeps the committed answer through lock timeout and error recove
         committed = fs.readFileSync(marker, 'utf8');
         assert.equal(JSON.parse(committed).status, 'done');
         assert.throws(recover, /Timed out acquiring/);
+        assert.equal(fs.existsSync(path.join(dir, 'history.jsonl')), false);
         assert.equal(fs.readFileSync(file, 'utf8'), 'answer\n');
         assert.equal(fs.readFileSync(marker, 'utf8'), committed);
       } finally {
@@ -485,6 +516,7 @@ test('finishJob keeps the committed answer through lock timeout and error recove
     assert.equal(recovered.status, 'done');
     assert.equal(recovered.finished_at, JSON.parse(committed).finished_at);
     assert.equal(recovered.warnings, true);
+    assert.equal(recovered.changed_files_count, 2);
     assert.deepEqual(recovered.native, fields.native);
     assert.deepEqual(loadState(repo).jobs[0], recovered);
     assert.equal(fs.readFileSync(marker, 'utf8'), committed);
@@ -495,6 +527,27 @@ test('finishJob keeps the committed answer through lock timeout and error recove
     assert.deepEqual(recover(), recovered);
     assert.equal(fs.existsSync(marker), false);
     assert.equal(fs.readFileSync(file, 'utf8'), 'answer\n');
+    const history = fs.readFileSync(path.join(dir, 'history.jsonl'), 'utf8');
+    assert.deepEqual(JSON.parse(history), {
+      id: job.id,
+      status: 'done',
+      finished_at: recovered.finished_at,
+      warnings: true,
+      changed_files_count: 2,
+    });
+  }));
+
+test('unwritable history never prevents terminal state or result publication', () =>
+  withTempWorkspace(({ repo }) => {
+    const dir = workspaceStateDir(repo);
+    fs.mkdirSync(path.join(dir, 'history.jsonl'));
+    const file = path.join(dir, 'jobs', 'answer.result.md');
+    const job = { id: 'answer', status: 'running', pid: process.pid, result_file: file };
+    updateState((state) => state.jobs.push(job), repo);
+    const done = finishJob(job.id, 'complete\n', { status: 'done' }, repo);
+    assert.equal(done.status, 'done');
+    assert.equal(loadState(repo).jobs[0].status, 'done');
+    assert.equal(fs.readFileSync(file, 'utf8'), 'complete\n');
   }));
 
 test('failed state replacement leaves pruned job artifacts and flow rosters intact', (t) =>
@@ -505,10 +558,12 @@ test('failed state replacement leaves pruned job artifacts and flow rosters inta
       id: 'old',
       target: 'flow',
       status: 'done',
+      progress_file: `${base}.progress.json`,
       spec_file: `${base}.spec.json`,
       result_file: `${base}.result.md`,
     };
     const paths = [
+      old.progress_file,
       old.spec_file,
       old.result_file,
       `${old.result_file}.status.json`,

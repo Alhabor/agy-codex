@@ -12,9 +12,9 @@ import {
   replaceFile,
   withStateLock,
 } from './state-lock.mjs';
-import { die, MAX_RETAINED_JOBS } from './contract.mjs';
+import { die, MAX_RETAINED_JOBS, TERMINAL_STATUSES } from './contract.mjs';
+import { appendJobHistory } from './history.mjs';
 
-const TERMINAL_STATUSES = new Set(['done', 'canceled', 'error', 'attention']);
 const BATCH_RETRY_TTL_MS = 60 * 60 * 1000;
 const MAX_BATCH_RETRIES = 16;
 const repoRootCache = new Map();
@@ -377,6 +377,9 @@ function terminalMetadata(job) {
     reason: job.reason || null,
     finished_at: job.finished_at,
     warnings: Boolean(job.warnings),
+    ...(Number.isInteger(job.changed_files_count)
+      ? { changed_files_count: job.changed_files_count }
+      : {}),
     ...(job.native ? { native: job.native } : {}),
     ...(job.usage ? { usage: job.usage } : {}),
   };
@@ -400,12 +403,21 @@ function publishResult(current, bodyOrBuilder, fieldsOrBuilder) {
 function indexResult(current, fields, root) {
   return updateState((state) => {
     const job = state.jobs.find((j) => j.id === current.id);
-    if (!job) return { ...current, ...fields };
-    if (TERMINAL_STATUSES.has(job.status)) return job;
-    const seq = (Number.isInteger(state.completed_seq) ? state.completed_seq : 0) + 1;
-    state.completed_seq = seq;
-    Object.assign(job, fields, { completed_seq: seq });
-    return job;
+    if (job && TERMINAL_STATUSES.has(job.status)) return { job };
+    // The first indexer owns the upgrade snapshot even if a later worker appends first.
+    // Capture it before pruning, without touching the ledger under either lock.
+    const history = state.history_started
+      ? []
+      : state.jobs.filter((entry) => TERMINAL_STATUSES.has(entry.status));
+    state.history_started = true;
+    if (job) {
+      const seq = (Number.isInteger(state.completed_seq) ? state.completed_seq : 0) + 1;
+      state.completed_seq = seq;
+      Object.assign(job, fields, { completed_seq: seq });
+    }
+    const finished = job ?? { ...current, ...fields };
+    history.push(finished);
+    return { job: finished, history };
   }, root);
 }
 
@@ -415,13 +427,15 @@ export function finishJob(jobId, bodyOrBuilder, fieldsOrBuilder, root) {
 
   // Serialize competing publishers independently of state.lock. Re-read after waiting
   // so a stale recovery attempt cannot replace another worker's committed answer.
-  return withStateLock(`${found.job.result_file}.lock`, () => {
+  const { job, history } = withStateLock(`${found.job.result_file}.lock`, () => {
     const current = findJob(jobId, found.root);
-    if (TERMINAL_STATUSES.has(current.status)) return current;
+    if (TERMINAL_STATUSES.has(current.status)) return { job: current };
     const final = readFinalStatusMeta(current, { strict: true });
     const fields = TERMINAL_STATUSES.has(final?.status)
       ? terminalMetadata(final)
       : publishResult(current, bodyOrBuilder, fieldsOrBuilder);
     return indexResult(current, fields, found.root);
   });
+  if (history) appendJobHistory(found.root, history);
+  return job;
 }

@@ -1,6 +1,7 @@
 import { cliCommandPrefix } from '../runtime/targets/package-bin.mjs';
 import {
   ANTI_BUSYWORK_LINES,
+  autoBuildGuidance,
   CODEX_DISPATCH_RULE,
   CODEX_SPEED_GUIDANCE,
   DEFAULT_PROFILE,
@@ -241,9 +242,9 @@ function renderProactiveTriggers(profile, tier) {
         'algorithms, parsers, state machines, subtle few-line changes and bugs with an unknown ' +
         'root cause. For routine work, delegate substantial self-contained non-visual modules ' +
         'or parallel worktrees only when `autopilot.offload_routine` is true. Follow ' +
-        '`autopilot.balance` and `autopilot.recommended.build`. Use ' +
-        `\`flagship\`/\`${tier('medium', 'flagship')}\`, stepping down to \`workhorse\` in ` +
-        '`conserve`/`tight`. Never split simple work or invent busywork to hit a balance ratio.',
+        '`autopilot.balance` and `autopilot.recommended.build`. ' +
+        autoBuildGuidance(tier) +
+        ' Never split simple work or invent busywork to hit a balance ratio.',
       '3. **Stuck-Loop Circuit Breaker.** After two failed attempts at the same bug, test, or ' +
         'runtime error, stop retrying. Use `send --readonly --restricted` with the exact repro ' +
         'command and both failed hypotheses.',

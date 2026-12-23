@@ -1,9 +1,7 @@
-import { createActivityTracker, excerpt } from '../observation.mjs';
+import { createActivityTracker, excerpt, isFileMutationTool } from '../observation.mjs';
 import { createSessionCapturer, resolveDriverModelAndEffort, parseJsonStdout } from './shared.mjs';
 import { createStreamOutcome, assertForegroundExitOk } from './stream-outcome.mjs';
 
-const FILE_MUTATION_TOOL_RE =
-  /^(?:write|write_file|edit|edit_file|search_replace|hashline_edit|strreplace|multiedit|notebookedit|editnotebook|patch|delete)$/i;
 const FILE_MUTATION_KINDS = new Set(['edit', 'delete', 'move']);
 const READONLY_DISALLOWED_TOOLS = 'search_replace,task';
 const READONLY_BASH_DENY_FLAGS = ['--deny', 'Bash(mkdir*)', '--deny', 'Bash(touch*)'];
@@ -99,10 +97,7 @@ function grokResultMetadata(event) {
 }
 
 function isGrokFileMutation(toolName, kind) {
-  return (
-    FILE_MUTATION_KINDS.has(String(kind || '').toLowerCase()) ||
-    FILE_MUTATION_TOOL_RE.test(toolName || '')
-  );
+  return FILE_MUTATION_KINDS.has(String(kind || '').toLowerCase()) || isFileMutationTool(toolName);
 }
 
 function extractGrokTouchedFiles(toolName, input, kind) {
@@ -159,6 +154,7 @@ function projectGrokToolCall(event, ctx) {
     key: id,
     tool: name,
     status: 'running',
+    fileMutation: isGrokFileMutation(name, event.kind),
     input,
     touchedFiles,
   });
@@ -175,6 +171,7 @@ function projectGrokToolUpdate(event, ctx) {
     key: id,
     tool: name,
     status: resolveGrokUpdateStatus(event),
+    fileMutation: isGrokFileMutation(name, kind),
     ...(output !== undefined ? { output } : {}),
     ...(touchedFiles.length ? { touchedFiles } : {}),
   });

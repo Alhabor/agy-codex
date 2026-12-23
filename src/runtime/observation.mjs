@@ -102,16 +102,21 @@ export function boundSnapshot(snapshot) {
 const VERIFICATION_CMD_RE =
   /\b(tests?|lint|build|type-?check|check|verify|validate|pytest|jest|vitest|tsc|eslint|ruff)\b/i;
 
-function inferPhaseFromTool(toolName, inputPreview) {
-  const t = String(toolName || '').toLowerCase();
+export function isFileMutationTool(toolName) {
+  // Use the final component of a qualified MCP name so "dispatch" cannot match "patch".
+  const name = String(toolName || '')
+    .split(/[/:]/u)
+    .at(-1);
+  return (
+    /^(?:file_change|(?:apply_)?patch|(?:write|edit|delete)(?:_file)?)$/iu.test(name) ||
+    /^(?:multiedit|notebookedit|editnotebook|search_replace|hashline_edit|strreplace)$/iu.test(name)
+  );
+}
+
+function inferPhaseFromTool(toolName, inputPreview, mutation) {
+  if (mutation) return 'editing';
   if (
-    /file_change|write_file|edit_file|patch|multiedit|notebookedit|editnotebook/.test(t) ||
-    /search_replace|hashline_edit|strreplace|^(write|edit|delete)$/.test(t)
-  ) {
-    return 'editing';
-  }
-  if (
-    /command|run_terminal_cmd|bash|shell/.test(t) &&
+    /command|run_terminal_cmd|bash|shell/i.test(toolName) &&
     VERIFICATION_CMD_RE.test(String(inputPreview || ''))
   ) {
     return 'verifying';
@@ -213,10 +218,14 @@ export function createActivityTracker() {
     input,
     output,
     touchedFiles = [],
+    fileMutation = false,
   }) => {
     const now = touch();
     for (const f of touchedFiles) recordTouchedFile(f);
     let item = data.recent_activities.find((a) => a.key === key);
+    const mutation = fileMutation || isFileMutationTool(tool || item?.tool);
+    // A rejected edit needs review even if the turn succeeds or the activity ages out.
+    if (status === 'error' && mutation) warn('File change failed. See raw output for details.');
     if (!item) {
       if (isStaleActivityStep(data.recent_activities, stepIndex)) return;
       item = { key, ...(stepIndex !== null ? { step_index: stepIndex } : {}), started_at: now };
@@ -224,8 +233,7 @@ export function createActivityTracker() {
       if (data.recent_activities.length > 5) data.recent_activities.shift();
     }
     populateActivityItem(item, { tool, status, input, output, now });
-    data.phase = inferPhaseFromTool(item.tool, item.input_preview);
-    if (item.status === 'error') warn('Tool reported an explicit error; see raw output.');
+    data.phase = inferPhaseFromTool(item.tool, item.input_preview, mutation);
   };
 
   const updateText = ({ key, stepIndex = null, text, delta = false, status = 'running' }) => {

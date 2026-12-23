@@ -8,6 +8,8 @@ import test from 'node:test';
 import { getDriver } from '../../src/runtime/drivers/index.mjs';
 import { readGitDiff } from '../../src/runtime/flow/git-delta.mjs';
 import { JOB_EXIT_CODES } from '../../src/runtime/jobs/contract.mjs';
+import { readObservation } from '../../src/runtime/jobs/diagnostics.mjs';
+import { gitPorcelain } from '../../src/runtime/jobs/envelope.mjs';
 import { loadState, repoRoot, workspaceStateDir } from '../../src/runtime/jobs/store.mjs';
 import { runStreaming } from '../../src/runtime/jobs/stream-worker.mjs';
 import {
@@ -37,7 +39,9 @@ function fixture(t, overrides = {}) {
       Object.entries(FAKE_FILES).map(([k, v]) => [k.toUpperCase() + '_BIN', v])
     ),
   };
-  process.chdir(dir);
+  const workspace = path.join(dir, 'workspace');
+  fs.mkdirSync(workspace);
+  process.chdir(workspace);
   const root = repoRoot();
   const stateDir = workspaceStateDir(root);
   const id = 'worker-test';
@@ -77,6 +81,140 @@ function mockSpawnSync(t, intercept) {
     syncBuiltinESMExports();
   });
 }
+
+// Keep cleanup verification independent of host ps permissions and short-lived CIM queries.
+function mockVerifiedCleanup(t) {
+  const spawn = t.mock.method(childProcess, 'spawn');
+  t.after(() => {
+    spawn.mock.restore();
+    syncBuiltinESMExports();
+  });
+  mockSpawnSync(t, (cmd) => {
+    if (cmd !== 'ps' && cmd !== 'powershell') return;
+    const child = spawn.mock.calls.at(-1)?.result;
+    const pids = [process.pid];
+    if (child?.pid && child.exitCode === null) pids.push(child.pid);
+    const born = '2026-12-01T00:00:00Z';
+    const rows = pids.map((pid) =>
+      cmd === 'ps' ? `${pid} 1 ${pid} S ${born}` : `${pid} 1 ${born}`
+    );
+    return { status: 0, stdout: rows.join('\n') };
+  });
+}
+
+for (const readonly of [false, true]) {
+  test(`non-Git workspace finishes cleanly with readonly=${readonly}`, async (t) => {
+    const { job, root, marker } = fixture(t, { readonly, permissions: 'restricted' });
+    mockVerifiedCleanup(t);
+    const logs = t.mock.method(process.stderr, 'write', () => true);
+    await cmdWorker(job.id);
+    const [finished] = loadState(root).jobs;
+    assert.equal(finished.status, 'done');
+    assert.equal(finished.warnings, false);
+    assert.equal(JSON.parse(fs.readFileSync(marker, 'utf8')).warnings, false);
+    assert.equal(Object.hasOwn(finished, 'changed_files_count'), false);
+    assert.equal(fs.existsSync(job.progress_file), false);
+    const result = fs.readFileSync(job.result_file, 'utf8');
+    assert.match(result, /Status: DONE/);
+    assert.doesNotMatch(result, /\[cospan (warning|workspace delta)\]/);
+    assert.ok(!logs.mock.calls.some(({ arguments: [s] }) => /git status failed/.test(s)));
+  });
+}
+
+test('a command exit 1 stays visible until clean completion removes progress', async (t) => {
+  const { job, root } = fixture(t, { env: { FAKE_CODEX_NO_MATCH: '1' } });
+  childProcess.execFileSync('git', ['init', '-q'], { cwd: root, windowsHide: true });
+  mockVerifiedCleanup(t);
+  let snapshot;
+  const unlink = fs.unlinkSync;
+  t.mock.method(fs, 'unlinkSync', (file) => {
+    if (file === job.progress_file) snapshot = readObservation(job);
+    return unlink(file);
+  });
+  await cmdWorker(job.id);
+  const [finished] = loadState(root).jobs;
+  assert.equal(finished.status, 'done');
+  assert.equal(finished.warnings, false);
+  assert.equal(finished.changed_files_count, 0);
+  assert.equal(fs.existsSync(job.progress_file), false);
+  assert.deepEqual(snapshot.warnings, []);
+  const [activity] = snapshot.recent_activities;
+  assert.equal(activity.status, 'error');
+  assert.equal(activity.input_preview, 'rg missing');
+  assert.equal(activity.output_preview, 'exit 1');
+});
+
+test('a failed file_change keeps diagnostics after turn.completed and exit 0', async (t) => {
+  const { job, root, marker } = fixture(t, {
+    env: { FAKE_CODEX_NO_MATCH: '1', FAKE_CODEX_FAILED_EDIT: '1' },
+  });
+  mockVerifiedCleanup(t);
+  await cmdWorker(job.id);
+  const [finished] = loadState(root).jobs;
+  assert.equal(finished.status, 'done');
+  assert.equal(finished.native.exit_code, 0);
+  assert.equal(finished.warnings, true);
+  assert.equal(JSON.parse(fs.readFileSync(marker, 'utf8')).warnings, true);
+  assert.match(fs.readFileSync(job.events_file, 'utf8'), /"turn.completed"/);
+  assert.ok(fs.existsSync(job.progress_file));
+  const snapshot = readObservation(job);
+  assert.equal(snapshot.warnings.length, 1);
+  assert.match(snapshot.warnings[0], /File change failed/);
+  const [command, edit] = snapshot.recent_activities;
+  assert.equal(command.output_preview, 'exit 1');
+  assert.equal(edit.tool, 'file_change');
+  assert.equal(edit.status, 'error');
+  assert.match(edit.input_preview, /example\.mjs/);
+  assert.equal(edit.output_preview, 'Patch context did not match');
+});
+
+test('a recovered stream error still flags the job and keeps diagnostics', async (t) => {
+  const { job, root } = fixture(t, {
+    env: { FAKE_CODEX_NO_MATCH: '1', FAKE_CODEX_RECONNECT: '1' },
+  });
+  mockVerifiedCleanup(t);
+  await cmdWorker(job.id);
+  const [finished] = loadState(root).jobs;
+  assert.equal(finished.status, 'done');
+  assert.equal(finished.warnings, true);
+  assert.deepEqual(readObservation(job).warnings, ['Reconnecting... 1/5']);
+});
+
+test('readonly delta warns about unexpected writes and concurrent edits', async (t) => {
+  const { job, root } = fixture(t, {
+    readonly: true,
+    permissions: 'restricted',
+    env: { FAKE_CODEX_TOUCH_FILE: 'changed.txt' },
+  });
+  childProcess.execFileSync('git', ['init', '-q'], { cwd: root, windowsHide: true });
+  mockVerifiedCleanup(t);
+  await cmdWorker(job.id);
+  const [finished] = loadState(root).jobs;
+  assert.equal(finished.status, 'done');
+  assert.equal(finished.warnings, true);
+  assert.ok(fs.existsSync(job.progress_file));
+  const result = fs.readFileSync(job.result_file, 'utf8');
+  assert.match(result, /Job ran with --readonly.*unexpected write.*concurrent edits/);
+  assert.match(result, /--worktree or separate checkouts/);
+  assert.match(result, /- \?\? changed\.txt/);
+});
+
+test('Git launch failures and status errors remain actionable', (t) => {
+  const { root } = fixture(t);
+  let failure;
+  mockSpawnSync(t, () => failure);
+  const logs = t.mock.method(process.stderr, 'write', () => true);
+  for (const [cause, result, expectWorktree = false] of [
+    ['ENOENT', { error: { code: 'ENOENT' } }],
+    ['exit 128', { status: 128, stderr: 'fatal: Unable to create index.lock' }],
+    ['exit 1', { status: 1, stderr: 'fatal: not a git repository' }],
+    ['exit 128', { status: 128, stderr: 'fatal: not a git repository' }, true],
+  ]) {
+    failure = result;
+    assert.equal(gitPorcelain(root, { expectWorktree }), null);
+    assert.ok(logs.mock.calls.at(-1).arguments[0].includes(`git status failed (${cause})`));
+  }
+});
 
 test('startup failure disposes guards even when onFinally throws', async (t) => {
   const { job, stateFile, marker } = fixture(t);

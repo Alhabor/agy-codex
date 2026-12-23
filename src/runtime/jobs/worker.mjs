@@ -167,7 +167,6 @@ function spawnAndRegisterJob(opts, driver, root) {
     codexHome,
     env: effectiveEnv,
   });
-  const disableNotify = driver.id === 'codex' && resolveCodexDisableNotify(config);
   const effectivePermissions = permissions || resolveEffectivePermissions(config, driver.id);
   const resolvedCfg = resolveJobModelAndEffort({ driver, model, effort, config, prior, codexHome });
   if (opts.persistentLane && (driver.id !== 'codex' || resolvedCfg.effort !== 'persistent')) {
@@ -179,6 +178,7 @@ function spawnAndRegisterJob(opts, driver, root) {
   const baseMeta = {
     readonly: Boolean(readonly),
     permissions: effectivePermissions,
+    ...(driver.id === 'codex' ? { disable_notify: resolveCodexDisableNotify(config) } : {}),
     raw: Boolean(raw),
     images: opts.images ?? [],
     add_dirs: opts.addDirs ?? [],
@@ -211,7 +211,6 @@ function spawnAndRegisterJob(opts, driver, root) {
     conversation_id: conversationId,
     continued_from: continuedFrom,
     restarted_from: restartedFrom,
-    ...(disableNotify ? { disable_notify: true } : {}),
     ...(targetEnv ? { env: targetEnv } : {}),
     root,
     created_at: new Date().toISOString(),
@@ -237,9 +236,16 @@ function spawnAndRegisterJob(opts, driver, root) {
   return record;
 }
 
+async function workspaceDelta(before, probeGit, native) {
+  if (typeof before !== 'string') return before;
+  const after = await probeGit((cwd) => gitPorcelain(cwd, { expectWorktree: true }), native);
+  return after === null ? null : computePorcelainDelta(before, after);
+}
+
 function appendWorkspaceDeltaReport(baseDeliverable, spec, delta, initialWarnings) {
   let deliverable = baseDeliverable;
   let hasWarnings = initialWarnings;
+  if (delta === undefined) return { deliverable, hasWarnings };
   if (delta === null) {
     hasWarnings = true;
     if (!spec.raw || spec.readonly) {
@@ -250,8 +256,9 @@ function appendWorkspaceDeltaReport(baseDeliverable, spec, delta, initialWarning
   } else if (spec.readonly && delta.length > 0) {
     hasWarnings = true;
     deliverable +=
-      `\n\n---\n${FOOTER_WARNING_HEADER} Job ran with --readonly, ` +
-      'but working-tree changes were detected during execution:\n' +
+      `\n\n---\n${FOOTER_WARNING_HEADER} Job ran with --readonly. Working-tree changes may ` +
+      'reflect an unexpected write or concurrent edits by another session or worker sharing ' +
+      'this checkout. Use --worktree or separate checkouts for parallel edits.\n' +
       delta.map((d) => `- ${d}`).join('\n');
   } else if (!spec.readonly && !spec.raw && delta.length > 0) {
     deliverable +=
@@ -314,7 +321,7 @@ function finalizeCompletedWorkerJob({
       }
       return {
         status: 'done',
-        warnings: hasWarnings,
+        warnings: Boolean(current.warnings || hasWarnings),
         native: runResult.native,
         ...(!spec.readonly && !spec.worktree && Array.isArray(delta)
           ? { changed_files_count: delta.length }
@@ -379,12 +386,12 @@ export async function cmdWorker(jobId) {
       };
       // Codex selects its own worktree after launch. Never attribute source-checkout
       // changes from a concurrent turn to that managed worktree.
-      const beforePorcelain = spec.worktree ? '' : await probeGit(gitPorcelain);
-      const needsBranch = !spec.raw && !spec.creative && !spec.conversation_id && !spec.worktree;
+      const beforePorcelain = spec.worktree ? undefined : await probeGit(gitPorcelain);
+      const needsBranch = !spec.raw && !spec.creative && !spec.conversation_id;
       const wrappedPrompt = wrapPrompt({
         prompt: spec.prompt,
         cwd: spec.cwd,
-        branch: needsBranch ? await probeGit(gitBranch) : null,
+        branch: needsBranch && beforePorcelain !== undefined ? await probeGit(gitBranch) : 'none',
         readonly: spec.readonly,
         preExistingPorcelain: beforePorcelain,
         isContinuation: Boolean(spec.conversation_id),
@@ -431,17 +438,12 @@ export async function cmdWorker(jobId) {
       });
       if (runResult.payload?.conversation_id) rememberSession(runResult.payload.conversation_id);
       throwIfWorkerCanceled(signal, job, runResult.native);
-      const afterPorcelain =
-        spec.worktree || beforePorcelain === null
-          ? beforePorcelain
-          : await probeGit(gitPorcelain, runResult.native);
       finalizeCompletedWorkerJob({
         jobId,
         spec,
         driver,
         started,
-        delta:
-          afterPorcelain === null ? null : computePorcelainDelta(beforePorcelain, afterPorcelain),
+        delta: await workspaceDelta(beforePorcelain, probeGit, runResult.native),
         runResult,
         root,
         signal,

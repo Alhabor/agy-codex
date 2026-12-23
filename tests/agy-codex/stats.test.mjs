@@ -197,7 +197,7 @@ test('stats rolls up spec roots, refreshes status without writes and formats its
   const report = formatStatsReport(stats);
   for (const label of [
     'Resolved model (non-inherit)',
-    'retained records, up to 50 finished/workspace',
+    'Recorded history plus current state, which keeps up to 50 finished jobs per workspace',
     '41.0s',
     '6m 20s',
     '2h 31m',

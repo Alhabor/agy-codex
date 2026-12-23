@@ -3,8 +3,21 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { detectLocalRuntime, wrapPrompt } from '../../src/runtime/jobs/envelope.mjs';
+import { detectLocalRuntime, gitPorcelain, wrapPrompt } from '../../src/runtime/jobs/envelope.mjs';
 import { rmTree } from '../helpers/windows.mjs';
+
+test('Git discovery distinguishes a scratch directory from a damaged parent checkout', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cospan-git-discovery-'));
+  t.after(() => rmTree(dir));
+  const nested = path.join(dir, 'nested');
+  fs.mkdirSync(nested);
+  const logs = t.mock.method(process.stderr, 'write', () => true);
+  assert.equal(gitPorcelain(nested), undefined);
+  assert.equal(logs.mock.callCount(), 0);
+  fs.mkdirSync(path.join(dir, '.git'));
+  assert.equal(gitPorcelain(nested), null);
+  assert.match(logs.mock.calls[0].arguments[0], /git status failed \(exit 128\)/);
+});
 
 test('detectLocalRuntime finds repo-relative Python and Node hints without subprocesses', (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cospan-runtime-hints-'));

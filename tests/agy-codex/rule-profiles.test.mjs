@@ -109,6 +109,14 @@ test('auto prioritizes judgment over size and gates only routine builds on pacin
   assert.match(rule, /tricky logic.*one file.*--model flagship --effort medium/u);
   assert.match(rule, /non-visual module.*offload_routine.*--model flagship --effort medium/u);
   assert.match(rule, /autopilot\.balance.*autopilot\.recommended\.build.*workhorse/u);
+  assert.match(
+    rule,
+    /Fresh writable builds default to `flagship` with `--effort medium` even in `surplus`/u
+  );
+  assert.match(
+    rule,
+    /Reserve `--effort high` for high-stakes audits, design reviews, complex architecture, concurrency or deep refactors/u
+  );
   assert.doesNotMatch(rule, /<=2 files|>=3 files|80 lines|100 lines|40\+ lines/u);
   assert.match(rule, /quota pauses.*codex_only takes precedence.*eligible work/u);
   assert.match(rule, /P0\/P1 only.*1 pre-merge audit/u);

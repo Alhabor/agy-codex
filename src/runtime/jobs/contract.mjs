@@ -2,6 +2,7 @@ export const MAX_INLINE_BYTES = 512 * 1024;
 export const MAX_BACKGROUND_TIMEOUT = '120m';
 export const DEFAULT_FLOW_TIMEOUT = MAX_BACKGROUND_TIMEOUT;
 export const MAX_RETAINED_JOBS = 50;
+export const TERMINAL_STATUSES = new Set(['done', 'canceled', 'error', 'attention']);
 export const DEFAULT_SEND_TIMEOUT = '60m';
 export const DEFAULT_PERSISTENT_TIMEOUT = '4h';
 export const PERSISTENT_MAX_TIMEOUT_MS = 12 * 60 * 60 * 1000;

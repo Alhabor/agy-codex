@@ -157,6 +157,23 @@ test('natural exits and signals fail even with confirmed output', () => {
   assert.equal(dshSpecific.finalize(0).streamFailure, 'Provider quota exhausted');
 });
 
+test('only failed mutation activities leave a warning after rolling out of view', () => {
+  for (const tool of ['file_change', 'apply_patch', 'Edit', 'mcp:files/edit_file']) {
+    const tracker = createActivityTracker();
+    tracker.upsertActivity({ key: 'edit', tool, status: 'running' });
+    tracker.upsertActivity({ key: 'edit', status: 'done' });
+    for (const other of ['command_execution', 'Bash', 'dispatch', 'read_file']) {
+      tracker.upsertActivity({ key: other, tool: other, status: 'error' });
+    }
+    assert.deepEqual(tracker.snapshot().warnings, []);
+    tracker.upsertActivity({ key: 'edit', status: 'error' });
+    tracker.upsertActivity({ key: 'later', tool: 'Bash', status: 'done' });
+    const snapshot = tracker.snapshot();
+    assert.ok(snapshot.recent_activities.every((item) => item.tool !== tool));
+    assert.match(snapshot.warnings[0], /File change failed/);
+  }
+});
+
 test('clean recovery fits the observation budget and preserves collection', () => {
   const stream = outcome();
   for (let i = 0; i < 12; i++) {

@@ -25,7 +25,7 @@ export function resolveCodexModelAndEffort(options = {}) {
 }
 
 function mapItemStatus(rawStatus, eventType) {
-  if (rawStatus === 'failed' || rawStatus === 'declined' || rawStatus === 'errored') return 'error';
+  if (['failed', 'declined', 'errored', 'error'].includes(rawStatus)) return 'error';
   if (rawStatus === 'completed' || eventType === 'item.completed') return 'done';
   return 'running';
 }
@@ -36,7 +36,14 @@ function projectFileChangeItem(item, key, status, tracker) {
   const summary = changes
     ? changes.map((c) => `${c.kind || 'edit'} ${c.path}`).join(', ')
     : 'patch';
-  tracker.upsertActivity({ key, tool: 'file_change', status, input: summary, touchedFiles: paths });
+  tracker.upsertActivity({
+    key,
+    tool: 'file_change',
+    status,
+    input: summary,
+    output: status === 'error' ? (item.error?.message ?? item.error ?? item.message) : undefined,
+    touchedFiles: paths,
+  });
 }
 
 const ITEM_PROJECTORS = {
@@ -51,7 +58,7 @@ const ITEM_PROJECTORS = {
     ctx.tracker.upsertActivity({
       key,
       tool: 'command_execution',
-      status,
+      status: Number.isInteger(item.exit_code) && item.exit_code !== 0 ? 'error' : status,
       input: item.command,
       output: item.aggregated_output || fallbackOut,
     });

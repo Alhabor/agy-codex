@@ -431,6 +431,27 @@ test('codex stream session projects ThreadEvents and keeps last agent_message', 
   assert.equal(fin.payload.response, 'Status: DONE\nFound foo in bar.js.');
 });
 
+test('Codex separates command exits and tool failures from explicit diagnostics', () => {
+  const session = codexDriver.createStreamSession();
+  const complete = (item) => session.acceptEvent({ type: 'item.completed', item });
+  complete({
+    id: 'cmd',
+    type: 'command_execution',
+    status: 'completed',
+    exit_code: 1,
+    aggregated_output: 'no matches',
+  });
+  complete({ id: 'tool', type: 'mcp_tool_call', status: 'error', error: 'missing file' });
+  const snap = session.snapshot();
+  assert.deepEqual(
+    snap.recent_activities.map((item) => item.status),
+    ['error', 'error']
+  );
+  assert.deepEqual(snap.warnings, []);
+  complete({ id: 'error', type: 'error', message: 'Unsupported model setting' });
+  assert.deepEqual(session.snapshot().warnings, ['Unsupported model setting']);
+});
+
 test('codex stream recovers from transient errors on turn.completed with exit 0', () => {
   const session = codexDriver.createStreamSession();
   session.acceptEvent({ type: 'thread.started', thread_id: 'thr-rec' });

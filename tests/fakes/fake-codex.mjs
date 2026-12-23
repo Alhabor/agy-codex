@@ -189,19 +189,39 @@ if (overflowBytes > 0 || overflowStderrBytes > 0) {
   process.exit(0);
 }
 
+const noMatch = process.env.FAKE_CODEX_NO_MATCH === '1';
 process.stdout.write(
   JSON.stringify({
     type: 'item.completed',
     item: {
       id: 'item_cmd_1',
       type: 'command_execution',
-      command: 'git status --short',
-      aggregated_output: 'clean',
-      exit_code: 0,
-      status: 'completed',
+      command: noMatch ? 'rg missing' : 'git status --short',
+      aggregated_output: noMatch ? '' : 'clean',
+      exit_code: noMatch ? 1 : 0,
+      status: noMatch ? 'failed' : 'completed',
     },
   }) + '\n'
 );
+
+if (process.env.FAKE_CODEX_FAILED_EDIT === '1') {
+  process.stdout.write(
+    JSON.stringify({
+      type: 'item.completed',
+      item: {
+        id: 'item_edit_1',
+        type: 'file_change',
+        status: 'failed',
+        changes: [{ kind: 'update', path: 'example.mjs' }],
+        error: { message: 'Patch context did not match' },
+      },
+    }) + '\n'
+  );
+}
+
+if (process.env.FAKE_CODEX_RECONNECT === '1') {
+  process.stdout.write(JSON.stringify({ type: 'error', message: 'Reconnecting... 1/5' }) + '\n');
+}
 
 if (delayMs > 0) await sleep(delayMs);
 
